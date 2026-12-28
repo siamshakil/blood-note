@@ -1,0 +1,238 @@
+namespace writer
+
+fn caption(d: Desk) needs { Win } {
+    for i in 0..d.notes.len() {
+        let name = title(d.notes[i].path)
+        let mark = if d.notes[i].dirty { " *" } else { "" }
+        let line = if d.active == i { "• $name$mark" } else { "$name$mark" }
+        set(d.notes[i].tab,line)
+        if d.active == i { set(d.h,"$name$mark  —  Blood Writer") }
+    }
+}
+fn layout(d: Desk) needs { Win } {
+    let r = Vec.filled<i32>(4,0)
+    let _ = Win.rect(d.h,mut r)
+    let u = d.scale
+    let w = r[2]*100/u
+    let h = r[3]*100/u
+    let bar = !d.zen
+    for i in 42u64..=43 { let _ = Win.show(ctrl(d.h,i),0) }
+    let widths: Vec<i32> = [134,58,62,62,60,58,68,60,66,56,58]
+    let x = 6
+    for i in 0..widths.len() {
+        let width = widths[i]
+        place(ctrl(d.h,i+1),x*u/100,5*u/100,width*u/100,34*u/100,bar && x+width <= w)
+        x += width
+    }
+    let tw = if w > 190*d.notes.len().to_i32() { 190 } else { (w-8)/d.notes.len().to_i32() }
+    let top = if !bar { 32 } else if d.find { 146 } else { 96 }
+    let bottom = h - 50
+    let mid = (bottom-top)*d.ratio/100
+    let column = w*d.ratio/100
+    let inset = if w > 930 && d.split != 1 { (w-890)/2 } else { 20 }
+    for i in 0..d.notes.len() {
+        place(d.notes[i].tab,(4+tw*i.to_i32())*u/100,42*u/100,tw*u/100,32*u/100,bar)
+        let right = i == d.other && d.split != 0
+        let visible = right || i == d.active
+        let editor = d.notes[i].edit
+        if d.split == 1 {
+            let left = if right { column+5 } else { inset }
+            let cw = if right { w-column } else { column }
+            place(editor,left*u/100,top*u/100,(cw-inset-6)*u/100,(bottom-top)*u/100,visible)
+        } else if d.split == 2 {
+            let y = if right { top+mid+4 } else { top }
+            let ch = if right { bottom-top-mid } else { mid }
+            place(editor,inset*u/100,y*u/100,(w-2*inset)*u/100,(ch-4)*u/100,visible)
+        } else {
+            place(editor,inset*u/100,top*u/100,(w-2*inset)*u/100,(bottom-top)*u/100,visible)
+        }
+    }
+    if d.numbers && bar && d.photo == 0 {
+        gutter(d,current(d),42)
+        if d.split != 0 { gutter(d,d.notes[d.other].edit,43) }
+    }
+    if d.photo != 0 && bar {
+        place(current(d),inset*u/100,top*u/100,(w/2-inset)*u/100,(bottom-top)*u/100,true)
+        place(ctrl(d.h,41),w*u/200,top*u/100,w*u/200,(bottom-top)*u/100,true)
+    } else { let _ = Win.show(ctrl(d.h,41),0) }
+    let show = d.find && bar
+    let fw = (w-300)/2
+    place(ctrl(d.h,20),16*u/100,86*u/100,fw*u/100,26*u/100,show)
+    place(ctrl(d.h,21),(fw+30)*u/100,86*u/100,fw*u/100,26*u/100,show)
+    for i in 0u64..3 {
+        place(ctrl(d.h,22+i),(w-264+86*i.to_i32())*u/100,82*u/100,84*u/100,31*u/100,show)
+    }
+    place(ctrl(d.h,40),0,(h-44)*u/100,r[2],40*u/100,bar)
+    caption(d)
+}
+fn activate(mut d: Desk, i: u64) needs { Win } {
+    if i == d.other { d.other = d.active }
+    d.offset = 0
+    d.highlighted = false
+    d.active = i
+    layout(d)
+    focus(current(d))
+}
+fn add(mut d: Desk, path: str, body: str) needs { Win } {
+    d.serial += 1
+    let e = make_edit(d,1000+d.serial)
+    let t = child(d.h,100+d.serial,"",d.small,false,false)
+    if e == 0 || t == 0 { let _ = ask(d.h,"Cannot create editor.",16); return }
+    let _ = Win.user(t,-21,d.bar)
+    let content = editor_text(body)
+    if Win.set(e,wide(content)) == 0 || Win.size(e) != wide(content).len()-1 {
+        let _ = Win.destroy(e)
+        let _ = Win.destroy(t)
+        let _ = ask(d.h,"The editor could not load this document in full.",16)
+        return
+    }
+    d.notes.push(Note { edit: e, tab: t, path: path.clone(), original: body.clone(), count: words(body), baseline: words(body) })
+    let i = d.notes.len()-1
+    activate(mut d,i)
+}
+fn open_note(mut d: Desk, path: str) needs { Win, std.sys.Fs } {
+    if path.is_empty() { return }
+    for i in 0..d.notes.len() {
+        if d.notes[i].path == path { activate(mut d,i); return }
+    }
+    let result: Option<str> = try std.sys.Fs.read_text(path)
+    match result {
+        .Some(body) => {
+            if body.contains("\0") { let _ = ask(d.h,"Binary file refused.",48); return }
+            add(mut d,path,body)
+        }
+        .None => { let _ = ask(d.h,"Could not read this UTF-8 file:\n$path",16) }
+    }
+}
+fn backup(d: Desk, i: u64) -> str {
+    if !d.notes[i].rescue.is_empty() { return d.notes[i].rescue.clone() }
+    let folder = d.recovery
+    let token = d.notes[i].tab
+    "$folder\\draft-$token.txt"
+}
+
+fn clear_backup(d: Desk, i: u64) needs { Win } {
+    if !d.recovery.is_empty() { let _ = Win.del(wide(backup(d,i))) }
+}
+fn save(mut d: Desk, i: u64, fresh: bool) -> bool needs { Win, std.sys.Fs } {
+    let old = d.notes[i].path.clone()
+    let path = if fresh || old.is_empty() { choose(d.h,true,old) } else { old.clone() }
+    if path.is_empty() { return false }
+    for j in 0..d.notes.len() {
+        if j != i && d.notes[j].path == path {
+            let _ = ask(d.h,"That file is open in another tab.",48)
+            return false
+        }
+    }
+    if old == path {
+        let disk: Option<str> = try std.sys.Fs.read_text(path)
+        let same = match disk { .Some(s) => s == d.notes[i].original, .None => false }
+        if !same && ask(d.h,"The file changed outside Blood Writer. Overwrite it?",0x134) != 6 { return false }
+    }
+    let raw = text(d.notes[i].edit)
+    let out = if d.notes[i].original.contains("\r\n") { raw.clone() } else { raw.replace("\r\n","\n") }
+    let result = try std.sys.Fs.write_atomic(path,std.bytes.of_str(out))
+    if result is .Err { let _ = ask(d.h,"Save failed. Your draft is still open.",16); return false }
+    d.notes[i].original = out.clone()
+    d.notes[i].path = path.clone()
+    let _ = Win.send(d.notes[i].edit,185,0,0)
+    d.notes[i].dirty = false
+    d.notes[i].pending = false
+    clear_backup(d,i)
+    d.notes[i].rescue = ""
+    caption(d)
+    true
+}
+fn confirm(mut d: Desk, i: u64) -> bool needs { Win, std.sys.Fs } {
+    if !d.notes[i].dirty && Win.send(d.notes[i].edit,184,0,0) == 0 { return true }
+    let name = title(d.notes[i].path)
+    let answer = ask(d.h,"Save changes to $name?",35)
+    if answer == 6 { return save(mut d,i,false) }
+    answer == 7
+}
+fn close_tab(mut d: Desk) needs { Win, std.sys.Fs } {
+    let i = d.active
+    if !confirm(mut d,i) { return }
+    clear_backup(d,i)
+    let _ = Win.destroy(d.notes[i].edit)
+    let _ = Win.destroy(d.notes[i].tab)
+    let next: Vec<Note> = []
+    for j in 0..d.notes.len() {
+        if i != j { next.push(d.notes[j].clone()) }
+    }
+    d.notes = move next
+    d.split = 0
+    d.other = 0
+    if d.notes.len() == 0 { add(mut d,"","") }
+    else { let last = d.notes.len()-1; activate(mut d, if i > last { last } else { i }) }
+}
+
+fn rename_note(mut d: Desk) needs { Win, std.sys.Fs } {
+    let i = d.active
+    let old = d.notes[i].path.clone()
+    if old.is_empty() { let _ = save(mut d,i,true); return }
+    let path = choose(d.h,true,old)
+    if path.is_empty() || path == old { return }
+    if Win.rename(wide(old),wide(path)) == 0 {
+        let _ = ask(d.h,"Rename failed. Choose a new filename on the same drive.",48)
+        return
+    }
+    d.notes[i].path = path.clone()
+    let versions = "$old.versions"
+    if Win.attributes(wide(versions)) != 4294967295 {
+        if Win.rename(wide(versions),wide("$path.versions")) == 0 {
+            let _ = ask(d.h,"Note renamed. Its earlier versions remain at the old location.",48)
+        }
+    }
+    caption(d)
+}
+fn make_edit(d: Desk, id: u64) -> u64 needs { Win } {
+    if d.wrap { return child(d.h,id,"",d.font,true,true) }
+    let c = Win.create(0,wide("EDIT"),wide(""),0x503011c4,0,0,1,1,d.h,id,Win.module(0),0)
+    let _ = Win.set_title(c,wide("DarkMode_Explorer"),0)
+    let _ = Win.send(c,48,d.font,1)
+    let _ = Win.send(c,197,0x7ffffffe,0)
+    let _ = Win.send(c,211,3,0x00100010)
+    c
+}
+fn wrapping(mut d: Desk) needs { Win } {
+    d.wrap = !d.wrap
+    for i in 0..d.notes.len() {
+        let old = d.notes[i].edit
+        let s = text(old)
+        let c = make_edit(d,Win.id(old))
+        if c == 0 { continue }
+        set(c,s)
+        if text(c) != s { let _ = Win.destroy(c); continue }
+        d.notes[i].edit = c
+        let _ = Win.destroy(old)
+    }
+    layout(d)
+    focus(current(d))
+}
+
+fn gutter(d: Desk, edit: u64, id: u64) needs { Win } {
+    let r = Vec.filled<i32>(4,0)
+    let _ = Win.frame(edit,mut r)
+    let _ = Win.client(d.h,mut r)
+    let w = Vec.filled<i32>(4,0)
+    let _ = Win.rect(edit,mut w)
+    let size = 48*d.scale/100
+    if w[2] < size*3 { return }
+    let g = ctrl(d.h,id)
+    let _ = Win.send(g,48,d.font,1)
+    place(g,r[0],r[1],size-8*d.scale/100,w[3],true)
+    place(edit,r[0]+size,r[1],w[2]-size,w[3],true)
+}
+fn line_numbers(d: Desk, edit: u64, id: u64) needs { Win } {
+    let g = ctrl(d.h,id)
+    let first = Win.send(edit,206,0,0)
+    let total = Win.send(edit,186,0,0)
+    let out = ""
+    for i in first..first+120 {
+        if i >= total { break }
+        let n = i+1
+        out.push("$n\r\n")
+    }
+    if text(g) != out { set(g,out) }
+}

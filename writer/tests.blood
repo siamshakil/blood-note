@@ -1,0 +1,32 @@
+namespace writer
+
+test "English and Bangla words exclude logs and formulas" {
+    assert words("Hello বাংলা লেখা\r\n[00:02:33] +00:01:00\r\n🍅") == 3
+    assert words("```table\nx = 123\n```\nA sentence") == 2
+    assert words("") == 0
+}
+test "line endings and filenames" {
+    assert editor_text("a\nb\r\nc") == "a\r\nb\r\nc"
+    assert title("D:\\Notes\\one.md") == "one.md"
+    assert title("") == "Untitled"
+    assert folder_of("one.md") == ".\\"
+    assert stamp(3671) == "01:01:11"
+}
+test "literal punctuation and Unicode find" {
+    let m = regex.Matcher.compile(pattern("বাংলা.",0),regex.CompileOptions {})?
+    assert replace_all(m,"বাংলা. বাংলার","text",0) == "text বাংলার"
+}
+test "ZIP stores linked files" {
+    let z = zip.Archive.new()
+    z.put("one.md",b"[[two]]",.Deflated)?
+    z.put("two.md",b"second",.Deflated)?
+    let saved = zip.Archive.from_bytes(z.to_bytes())?
+    assert saved.entries().len() == 2
+}
+test "native UTF-16 round trip" {
+    provide { Win } {
+        let sample = "A🍅 বাংলা"
+        let w = wide(sample)
+        assert utf(w,w.len()-1) == sample
+    }
+}

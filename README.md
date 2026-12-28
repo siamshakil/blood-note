@@ -1,41 +1,70 @@
-# Blood Writer
+# Blood Writer 0.2.0
 
-A Windows writing desk for timed drafts, linked notes and revision. The default Blood theme uses warm ivory text on deep wine paper with crimson controls. Choose another palette with the theme button.
+A native Windows x64 editor for timed writing and linked notes. The application code on this branch is entirely Blood. It uses Windows controls, GDI+, the Blood standard library and the first-party Blood regex and zip packages. The older Rust/egui version remains on main.
 
-![Blood Writer with a draft open](preview.png)
+![A draft and outline in Blood Writer](preview.png)
 
-## Run
+## Start writing
 
-Extract the entire release ZIP, keep BloodWriter.exe and blood_session.dll together, then open BloodWriter.exe. You can also pass one or more .md or .txt paths on the command line. Settings and recovery files use the Blood Writer application directory. Save a copy before trying calculations or renaming an existing file. Both editors can change the same files if you open them in both.
+Open BloodWriter.exe, or pass UTF-8 .md or .txt paths on its command line. Click the Blood Writer label at top left for the menu. The first button after the menu creates a new tab. A star marks unsaved text.
 
-## A writing session
+| Action | Key |
+|---|---|
+| New, open, save, save as | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S |
+| Rename a file, close tab, next tab | F2, Ctrl+W, Ctrl+Tab |
+| Side-by-side or stacked split | Alt+V, Alt+H |
+| Zen mode | F11, Esc |
+| Find and replace, next match | Ctrl+F, F3 |
+| Start or pause, log time, insert date | F5, Ctrl+P, Ctrl+semicolon |
+| Increase or decrease text size | Ctrl+plus, Ctrl+minus |
+| Save version, next changed line in split | F6, F8 |
+| Nearby notes, follow a link | Ctrl+E, Ctrl+L |
+| Paste an image, hide preview | F7, Esc |
+| Calculate tables | F9 |
 
-1. Open your outline and draft in separate tabs. Press Alt+V for a vertical split or Alt+H for stacked panes.
-2. Click the word count to set a goal. Start the timer or choose a 25-minute Pomodoro. The word details show words left and an estimated finish time once a positive writing speed is available.
-3. Press Ctrl+P to log a checkpoint. The next log includes the interval since the last one.
-4. Use Ctrl+F for plain, wildcard or regex search and replacement. Press F6 to save a version and F8 to walk through changes.
-5. Ctrl+E opens nearby files. Ctrl+click a wiki link to follow it. F9 evaluates formulas. Use Zip it to collect a note and its linked resources.
+Choose View to switch Georgia, Segoe UI and Consolas, turn wrapping or display-line numbers on and off or cycle split proportions. Changing wrapping recreates the text controls and clears their undo history. Split by opening two tabs, then pressing Alt+V or Alt+H. Repeat the shortcut to return to one pane.
 
-Other features include image pasting and preview, Zen mode, custom fonts, line numbers, word wrap and recovery of unsaved work.
+The timer counts up by default. The timer menu offers 5, 15, 30 and 60 minutes and a 25-minute Pomodoro. The word goal can be disabled or set to 150, 250, 500 or 1000. Speed counts net words added since starting. Embedded time logs and table blocks are excluded from the word count.
+
+Choose plain, wildcard or regex in the search menu. The left field is the query and the right field is the replacement. Next selects a match, Replace changes one and All changes all. Regex replacements accept $1 and $2. Copy all matches places them on the clipboard.
+
+## Notes
+
+Use [[outline]] for outline.md or ![[diagram.png]] for a local image. Ctrl+L lists links. Image pasting requires a saved note and a new .png filename in its folder. Zip it exports the active buffer and readable direct same-folder links from disk. Save linked edits before exporting. Subfolders, recursive links and version history are outside this export.
+
+F6 places a snapshot in a .versions folder beside the saved note. Open version creates a separate unsaved draft in a split. F8 compares matching line numbers. Use Save As to keep a separate branch.
+
+Press F9 on this example. Expressions support decimal arithmetic, parentheses and previously assigned names. Clear results removes generated values.
+
+~~~~markdown
+```table
+pages = 12
+minutes = pages * 5
+```
+
+Time needed in minutes: {minutes}
+~~~~
+
+## Files and recovery
+
+Ordinary save checks for external changes and uses an atomic write. The first running instance keeps periodic draft copies under %LOCALAPPDATA%\Blood Writer Native\Recovery, with a roughly five-second interval. Recovered text opens as unsaved tabs. Save it to a file. Additional simultaneous instances have no recovery. Preferences for typeface, size, word goal, wrap, line numbering and split ratio are in preferences.txt under the same application directory.
+
+This experimental release uses the Windows multiline edit control. Its undo and scrolling behavior follow Windows. Compared with TempoWriter, this version lacks animated scrolling and cursor motion, a draggable divider, live all-match highlighting, complete Calc syntax and cross-note formulas, branch history with word-level diffs, inline link suggestions and image pan/zoom. Test on copies before relying on it for important drafts.
 
 ## Build on Windows x64
 
-Requires Rust (MSVC, edition 2024), Blood 0.0.25 on PATH, LLVM/Clang, MSVC Build Tools and Windows SDK. The first Cargo build may need network access for dependencies.
+Blood 0.0.25, LLVM, MSVC Build Tools and Windows SDK are required. The lockfile pins the two Blood packages. The first fetch needs network access.
 
 ~~~powershell
-Set-Location engine
+Set-Location writer
+blood pkg fetch
 blood test
 blood check
 blood lint
-Set-Location ..
-cargo test --release --locked
-cargo build --release --locked
-.\target\release\BloodWriter.exe
+blood build --release -o BloodWriter.exe
+.\BloodWriter.exe
 ~~~
 
-Cargo runs build.rs to compile engine/main.blood as a Windows DLL and link its import library. The Blood module calculates goal progress, session speed and remaining minutes. The Rust/egui application handles the editor, documents, timekeeping and Windows integration. The executable and DLL go together in target/release. Close the app before rebuilding those binaries. The icon sources are included. Pillow is only needed to regenerate them.
+The executable uses Windows system libraries and the Microsoft Visual C++ runtime. Rust, Cargo and blood_session.dll are unnecessary. The build was tested on the development PC. No clean-machine or code-signing test was performed.
 
-## Origin
-
-Adapted from [TempoWriter](https://github.com/siamshakil/tempo-writer) 0.9.12, commit ee96b45ac842e48221d3839918d1af7cbf70441109c64ec7ff21c8fe10ca1a64, by Siam Shakil. Distributed under the included MIT license.
-
+Inspired by [TempoWriter](https://github.com/siamshakil/tempo-writer). MIT license.

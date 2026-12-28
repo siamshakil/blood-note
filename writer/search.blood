@@ -1,0 +1,105 @@
+namespace writer
+
+fn pattern(query: str, mode: u64) -> str {
+    if mode == 2 { return query.clone() }
+    let out = ""
+    let start = 0u64
+    for i in 1u64..=query.len() {
+        if !query.is_char_boundary(i) { continue }
+        let c = query[start..i].clone()
+        start = i
+        if mode == 1 && c == "*" { out.push(".*") }
+        else if mode == 1 && c == "?" { out.push(".") }
+        else {
+            if "\\.^$|()[]{}*+?".contains(c) { out.push("\\") }
+            out.push(c)
+        }
+    }
+    out
+}
+fn expanded(c: regex.Captures, raw: str, replacement: str, mode: u64) -> str {
+    if mode != 2 { return replacement.clone() }
+    regex.expand_template(replacement,std.bytes.of_str(raw),c).to_str() ?? ""
+}
+fn replace_all(m: regex.Matcher, raw: str, replacement: str, mode: u64) -> str {
+    let hits = m.captures_all(raw)
+    let out = ""
+    let pos = 0u64
+    for i in 0..hits.len() {
+        let .Some(span) = hits[i].get(0) else { continue }
+        if !raw.is_char_boundary(span.lo) || !raw.is_char_boundary(span.hi) { continue }
+        out.push(raw[pos..span.lo].clone())
+        out.push(expanded(hits[i],raw,replacement,mode))
+        pos = span.hi
+    }
+    out.push(raw[pos..raw.len()].clone())
+    out
+}
+fn search(mut d: Desk, action: u64) needs { Win } {
+    let q = text(ctrl(d.h,20))
+    if q.is_empty() { focus(ctrl(d.h,20)); return }
+    let edit = current(d)
+    let raw = text(edit)
+    let replacement = text(ctrl(d.h,21))
+    let compiled: Option<regex.Matcher> = try regex.Matcher.compile(pattern(q,d.mode),regex.CompileOptions {})
+    let .Some(m) = compiled else { let _ = ask(d.h,"Invalid pattern.",48); return }
+    if action == 24 {
+        d.highlighted = false
+        let out = replace_all(m,raw,replacement,d.mode)
+        if raw != out { select_range(edit,0,Win.size(edit)); insert(edit,out) }
+        d.offset = 0
+        focus(edit)
+        return
+    }
+    if action == 23 && d.highlighted { d.offset = d.hit }
+    let start = if d.offset > raw.len() || !raw.is_char_boundary(d.offset) { 0u64 } else { d.offset }
+    let hit = m.captures_at(raw,start)
+    let found = if hit is .None { m.captures(raw) } else { move hit }
+    let .Some(c) = found else { let _ = ask(d.h,"No matches.",64); return }
+    let .Some(r) = c.get(0) else { return }
+    if !raw.is_char_boundary(r.lo) || !raw.is_char_boundary(r.hi) { return }
+    let left = wide(raw[0..r.lo].clone()).len()-1
+    let right = wide(raw[0..r.hi].clone()).len()-1
+    focus(edit)
+    select_range(edit,left,right)
+    d.hit = r.lo
+    d.highlighted = action == 22
+    d.offset = r.hi
+    if action == 23 {
+        let value = expanded(c,raw,replacement,d.mode)
+        insert(edit,value)
+        d.offset = r.lo+value.len()
+    }
+}
+test "regex captures and wildcard" {
+    let m = regex.Matcher.compile("(one) (two)",regex.CompileOptions {})?
+    assert replace_all(m,"one two",r"$2 $1",2) == "two one"
+    assert pattern("gr?y.",1) == "gr.y\\."
+}
+
+fn copy_hits(d: Desk) needs { Win } {
+    let q = text(ctrl(d.h,20))
+    if q.is_empty() { let _ = ask(d.h,"Enter a search term first.",64); return }
+    let raw = text(current(d))
+    let compiled: Option<regex.Matcher> = try regex.Matcher.compile(pattern(q,d.mode),regex.CompileOptions {})
+    let .Some(m) = compiled else { return }
+    let hits = m.captures_all(raw)
+    let out = ""
+    for i in 0..hits.len() {
+        let .Some(part) = hits[i].text(raw,0) else { continue }
+        if i > 0 { out.push("\r\n") }
+        out.push(part)
+    }
+    if out.is_empty() { let _ = ask(d.h,"No matches.",64); return }
+    let w = wide(out)
+    let mem = Win.alloc(66,w.len()*2)
+    if mem == 0 { return }
+    let p = Win.clip_lock(mem)
+    if p == 0 { let _ = Win.free(mem); return }
+    Win.copy_out(p,w,w.len()*2)
+    let _ = Win.clip_unlock(mem)
+    if Win.clip(d.h) == 0 { let _ = Win.free(mem); return }
+    let _ = Win.clip_clear()
+    if Win.clip_set(13,mem) == 0 { let _ = Win.free(mem) }
+    let _ = Win.clip_end()
+}

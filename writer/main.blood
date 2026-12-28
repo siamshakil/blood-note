@@ -1,0 +1,287 @@
+namespace writer
+
+@derive(Copy)
+@repr(C, nopad)
+pub struct Callback { priv tag: u8 }
+pub extern service Win {
+    @c_symbol("bw_proc")
+    fn callback() -> std.ffi.CFn<Callback>
+    fn create(a0: u32, @ptr a1: [u16], @ptr a2: [u16], a3: u32, a4: i32, a5: i32, a6: i32, a7: i32, a8: u64, a9: u64, a10: u64, a11: u64) -> u64 = "CreateWindowExW"
+    fn def(a0: u64, a1: u32, a2: u64, a3: u64) -> u64 = "DefWindowProcW"
+    fn hook(a0: u64, a1: i32, a2: std.ffi.CFn<Callback>) -> u64 = "SetWindowLongPtrW"
+    fn get(@ptr mut a0: [u64], a1: u64, a2: u32, a3: u32) -> i32 = "GetMessageW"
+    fn translate(@ptr a0: [u64]) -> u64 = "TranslateMessage"
+    fn dispatch(@ptr a0: [u64]) -> u64 = "DispatchMessageW"
+    fn post(a0: u64, a1: u32, a2: u64, a3: u64) -> u64 = "PostMessageW"
+    fn show(a0: u64, a1: i32) -> u64 = "ShowWindow"
+    fn module(a0: u64) -> u64 = "GetModuleHandleW"
+    fn encode(a0: u32, a1: u32, @ptr a2: [u8], a3: i32, @ptr mut a4: [u16], a5: i32) -> u64 = "MultiByteToWideChar"
+    fn decode(a0: u32, a1: u32, @ptr a2: [u16], a3: i32, @ptr mut a4: [u8], a5: i32, a6: u64, a7: u64) -> u64 = "WideCharToMultiByte"
+    fn send(a0: u64, a1: u32, a2: u64, a3: u64) -> u64 = "SendMessageW"
+    fn set(a0: u64, @ptr a1: [u16]) -> u64 = "SetWindowTextW"
+    fn read(a0: u64, @ptr mut a1: [u16], a2: i32) -> u64 = "GetWindowTextW"
+    fn size(a0: u64) -> u64 = "GetWindowTextLengthW"
+    fn move_win(a0: u64, a1: i32, a2: i32, a3: i32, a4: i32, a5: u32) -> u64 = "MoveWindow"
+    fn rect(a0: u64, @ptr mut a1: [i32]) -> u64 = "GetClientRect"
+    fn focus(a0: u64) -> u64 = "SetFocus"
+    fn current() -> u64 = "GetFocus"
+    fn key(a0: i32) -> i16 = "GetKeyState"
+    fn clock() -> u64 = "GetTickCount64"
+    fn timer(a0: u64, a1: u64, a2: u32, a3: u64) -> u64 = "SetTimer"
+    fn ask(a0: u64, @ptr a1: [u16], @ptr a2: [u16], a3: u32) -> u64 = "MessageBoxW"
+    fn brush(a0: u32) -> u64 = "CreateSolidBrush"
+    fn color(a0: u64, a1: u32) -> u64 = "SetTextColor"
+    fn back(a0: u64, a1: u32) -> u64 = "SetBkColor"
+    fn font(a0: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: u32, a6: u32, a7: u32, a8: u32, a9: u32, a10: u32, a11: u32, a12: u32, @ptr a13: [u16]) -> u64 = "CreateFontW"
+    fn destroy(a0: u64) -> u64 = "DestroyWindow"
+    fn dark(a0: u64, a1: u32, @ptr a2: [u32], a3: u32) -> u64 = "DwmSetWindowAttribute"
+    fn load(@ptr a0: [u16]) -> u64 = "LoadLibraryW"
+    fn open_file(@ptr mut a0: [u64]) -> u64 = "GetOpenFileNameW"
+    fn save_file(@ptr mut a0: [u64]) -> u64 = "GetSaveFileNameW"
+    fn alloc(a0: u32, a1: u64) -> u64 = "GlobalAlloc"
+    fn free(a0: u64) -> u64 = "GlobalFree"
+    fn copy_out(a0: u64, @ptr a1: [u16], a2: u64) -> () = "RtlMoveMemory"
+    fn copy_in(@ptr mut a0: [u16], a1: u64, a2: i32) -> () = "lstrcpynW"
+    fn handle(a0: u64, a1: i32) -> u64 = "GetDlgItem"
+    fn user(a0: u64, a1: i32, a2: u64) -> u64 = "SetWindowLongPtrA"
+    fn get_user(a0: u64, a1: i32) -> u64 = "GetWindowLongPtrW"
+    fn delete(a0: u64) -> u64 = "DeleteObject"
+    fn enable(a0: u64, a1: u32) -> u64 = "EnableWindow"
+    fn dpi(a0: u64) -> u64 = "GetDpiForWindow"
+    fn paint(a0: u64, a1: u64, a2: u32) -> u64 = "InvalidateRect"
+    fn local(@ptr mut a0: [u16]) -> () = "GetLocalTime"
+    fn popup() -> u64 = "CreatePopupMenu"
+    fn item(a0: u64, a1: u32, a2: u64, @ptr a3: [u16]) -> u64 = "AppendMenuW"
+    fn track(a0: u64, a1: u32, a2: i32, a3: i32, a4: i32, a5: u64, a6: u64) -> u64 = "TrackPopupMenu"
+    fn drop(a0: u64) -> u64 = "DestroyMenu"
+    fn pos(@ptr mut a0: [i32]) -> u64 = "GetCursorPos"
+    fn id(a0: u64) -> u64 = "GetDlgCtrlID"
+    fn system(a0: i32) -> u64 = "GetSysColorBrush"
+    fn attributes(@ptr a0: [u16]) -> u64 = "GetFileAttributesW"
+    fn del(@ptr a0: [u16]) -> u64 = "DeleteFileW"
+    fn pid() -> u64 = "GetCurrentProcessId"
+    fn frame(a0: u64, @ptr mut a1: [i32]) -> u64 = "GetWindowRect"
+    fn setpos(a0: u64, a1: u64, a2: i32, a3: i32, a4: i32, a5: i32, a6: u32) -> u64 = "SetWindowPos"
+    fn fill(a0: u64, @ptr a1: [i32], a2: u64) -> u64 = "FillRect"
+    fn paint_begin(a0: u64, @ptr mut a1: [u64]) -> u64 = "BeginPaint"
+    fn paint_end(a0: u64, @ptr a1: [u64]) -> u64 = "EndPaint"
+    fn mutex(a0: u64, a1: u32, @ptr a2: [u16]) -> u64 = "CreateMutexW"
+    fn err() -> u64 = "GetLastError"
+    fn close(a0: u64) -> u64 = "CloseHandle"
+    fn work(a0: u32, a1: u32, @ptr mut a2: [i32], a3: u32) -> u64 = "SystemParametersInfoW"
+    fn icon(a0: u64, a1: i32, a2: i32, a3: u8, a4: u8, @ptr a5: [u8], @ptr a6: [u32]) -> u64 = "CreateIcon"
+    fn destroy_icon(a0: u64) -> u64 = "DestroyIcon"
+    fn scroll(a0: u64, a1: i32, a2: u32) -> u64 = "ShowScrollBar"
+    fn set_title(a0: u64, @ptr a1: [u16], a2: u64) -> u64 = "SetWindowTheme"
+    fn cursor(a0: u64, a1: u64) -> u64 = "LoadCursorW"
+    fn pointer(a0: u64) -> u64 = "SetCursor"
+    fn style(a0: u64, a1: i32) -> u64 = "GetWindowLongW"
+    fn gd_start(@ptr mut a0: [u64], @ptr a1: [u64], a2: u64) -> u64 = "GdiplusStartup"
+    fn gd_stop(a0: u64) -> () = "GdiplusShutdown"
+    fn gd_load(@ptr a0: [u16], @ptr mut a1: [u64]) -> u64 = "GdipLoadImageFromFile"
+    fn gd_free(a0: u64) -> u64 = "GdipDisposeImage"
+    fn gd_width(a0: u64, @ptr mut a1: [u32]) -> u64 = "GdipGetImageWidth"
+    fn gd_height(a0: u64, @ptr mut a1: [u32]) -> u64 = "GdipGetImageHeight"
+    fn gd_canvas(a0: i32, a1: i32, a2: i32, a3: i32, a4: u64, @ptr mut a5: [u64]) -> u64 = "GdipCreateBitmapFromScan0"
+    fn gd_graphics(a0: u64, @ptr mut a1: [u64]) -> u64 = "GdipGetImageGraphicsContext"
+    fn gd_end(a0: u64) -> u64 = "GdipDeleteGraphics"
+    fn gd_draw(a0: u64, a1: u64, a2: i32, a3: i32, a4: i32, a5: i32) -> u64 = "GdipDrawImageRectI"
+    fn gd_bitmap(a0: u64, @ptr mut a1: [u64], a2: u32) -> u64 = "GdipCreateHBITMAPFromBitmap"
+    fn gd_convert(a0: u64, a1: u64, @ptr mut a2: [u64]) -> u64 = "GdipCreateBitmapFromHBITMAP"
+    fn gd_save(a0: u64, @ptr a1: [u16], @ptr a2: [u32], a3: u64) -> u64 = "GdipSaveImageToFile"
+    fn clip(a0: u64) -> u64 = "OpenClipboard"
+    fn clip_end() -> u64 = "CloseClipboard"
+    fn clip_get(a0: u32) -> u64 = "GetClipboardData"
+    fn clip_has(a0: u32) -> u64 = "IsClipboardFormatAvailable"
+    fn clip_set(a0: u32, a1: u64) -> u64 = "SetClipboardData"
+    fn clip_clear() -> u64 = "EmptyClipboard"
+    fn clip_lock(a0: u64) -> u64 = "GlobalLock"
+    fn clip_unlock(a0: u64) -> u64 = "GlobalUnlock"
+    fn rename(@ptr a0: [u16], @ptr a1: [u16]) -> u64 = "MoveFileW"
+    fn style_change(a0: u64, a1: i32, a2: i32) -> u64 = "SetWindowLongW"
+    fn client(a0: u64, @ptr mut a1: [i32]) -> u64 = "ScreenToClient"
+}
+
+// Windows uses UTF-16. Keep files and the document model in UTF-8.
+fn wide(s: str) -> Vec<u16> needs { Win } {
+    let b = std.bytes.of_str(s)
+    let out = Vec.filled<u16>(b.len()+1, 0)
+    if b.len() > 0 {
+        let used = Win.encode(65001, 0, b, b.len().to_i32(), mut out, b.len().to_i32())
+        if used < b.len() { return out.slice(0,used+1) }
+    }
+    out
+}
+fn utf(w: Vec<u16>, n: u64) -> str needs { Win } {
+    if n == 0 { return "" }
+    let b = Vec.filled<u8>(n*4, 0)
+    let cap = b.len().to_i32()
+    let len = Win.decode(65001, 0, w, n.to_i32(), mut b, cap, 0, 0)
+    std.text.from_utf8(b.slice(0,len)) ?? ""
+}
+
+
+fn text(h: u64) -> str needs { Win } {
+    let n = Win.size(h) + 1
+    let buf = Vec.filled<u16>(n,0)
+    let len = Win.read(h, mut buf, n.to_i32())
+    utf(buf,len)
+}
+fn set(h: u64, value: str) needs { Win } {
+    let _ = Win.set(h,wide(value))
+}
+fn memory(s: str) -> u64 needs { Win } {
+    let w = wide(s)
+    let p = Win.alloc(64,w.len()*2)
+    if p != 0 { Win.copy_out(p,w,w.len()*2) }
+    p
+}
+fn ask(h: u64, s: str, flags: u32) -> u64 needs { Win } {
+    Win.ask(h,wide(s),wide("Blood Writer"),flags)
+}
+// OPENFILENAMEW is 152 bytes on x64. Allocate the filename for the modal call.
+fn choose(h: u64, save: bool, initial: str) -> str needs { Win } {
+    let form = Vec.filled<u64>(19,0)
+    let buf = Win.alloc(64,65536)
+    if buf == 0 { return "" }
+    defer { let _ = Win.free(buf) }
+    let name = wide(title(initial))
+    if !initial.is_empty() && name.len() < 32768 { Win.copy_out(buf,name,name.len()*2) }
+    let ext = memory("md")
+    defer { let _ = Win.free(ext) }
+    let dir = if initial.is_empty() { 0u64 } else { memory(folder_of(initial)) }
+    defer { if dir != 0 { let _ = Win.free(dir) } }
+    form[10] = dir
+    form[0] = 152
+    form[1] = h
+    form[6] = buf
+    form[7] = 32768
+    form[12] = if save { 0x8080a } else { 0x81808 }
+    form[13] = ext
+    let ok = if save { Win.save_file(mut form) } else { Win.open_file(mut form) }
+    if ok == 0 { return "" }
+    let w = Vec.filled<u16>(32768,0)
+    let _ = Win.copy_in(mut w,buf,32768)
+    let n = 0u64
+    while n < 32768 && w[n] != 0 { n += 1 }
+    utf(w,n)
+}
+
+// UI callbacks never own application state. Queue commands for the outer loop.
+@c_fn("bw_proc")
+pub fn window_proc(h: u64, m: u32, a: u64, b: u64) -> u64 needs { Win } {
+    if m == 16 || m == 273 || m == 5 {
+        return Win.post(h,32768+m,a,b)
+    }
+    if m == 32 && a != h && Win.id(a) < 1000 && Win.id(a) != 20 && Win.id(a) != 21 {
+        let _ = Win.pointer(Win.cursor(0,32649))
+        return 1
+    }
+    if m == 312 || m == 307 {
+        let id = Win.id(b)
+        let dark = Win.get_user(h,-21)
+        let bg = Win.get_user(b,-21)
+        let c: u32 = if id == 7 { 0x1c061c } else if id == 40 || id == 1 || id == 42 || id == 43 { 0xaaaaff } else { 0xeeeaff }
+        let _ = Win.color(a,c)
+        let _ = Win.back(a,if id == 7 { 0x9470ff } else if id < 1000 && id != 20 && id != 21 && id != 42 && id != 43 { 0x2b152c } else { 0x181016 })
+        if bg != 0 { return bg }
+        return dark
+    }
+    if m == 20 {
+        let r = Vec.filled<i32>(4,0)
+        let _ = Win.rect(h,mut r)
+        let _ = Win.fill(a,r,Win.get_user(h,-21))
+        return 1
+    }
+    Win.def(h,m,a,b)
+}
+
+fn ctrl(h: u64, id: u64) -> u64 needs { Win } { Win.handle(h,id.to_i32()) }
+priv fn child(h: u64, id: u64, label: str, font: u64, edit: bool, multi: bool) -> u64 needs { Win } {
+    let style: u32 = if multi { 0x50201144 } else if edit { 0x50000080 } else { 0x50008301 }
+    let kind = if edit { "EDIT" } else { "STATIC" }
+    let c = Win.create(0,wide(kind),wide(label),style,0,0,1,1,h,id,Win.module(0),0)
+    let _ = Win.send(c,48,font,1)
+    if multi {
+        let _ = Win.set_title(c,wide("DarkMode_Explorer"),0)
+        let _ = Win.send(c,197,0x7ffffffe,0)
+        let _ = Win.send(c,211,3,0x00100010)
+    }
+    c
+}
+fn place(c: u64, x: i32, y: i32, w: i32, h: i32, visible: bool) needs { Win } {
+    if visible && w > 0 && h > 0 {
+        let _ = Win.move_win(c,x,y,w,h,1)
+        let _ = Win.show(c,5)
+    } else {
+        let _ = Win.show(c,0)
+    }
+}
+fn focus(c: u64) needs { Win } { let _ = Win.focus(c) }
+fn insert(c: u64, s: str) needs { Win } {
+    let p = memory(s)
+    if p != 0 {
+        let _ = Win.send(c,194,1,p)
+        let _ = Win.free(p)
+    }
+}
+fn select_range(c: u64, start: u64, end: u64) needs { Win } {
+    let _ = Win.send(c,177,start,end)
+    let _ = Win.send(c,183,0,0)
+}
+fn editor_text(s: str) -> str { s.replace("\r\n","\n").replace("\n","\r\n") }
+fn title(path: str) -> str {
+    if path.is_empty() { return "Untitled" }
+    let parts = path.replace("\\","/").split("/")
+    parts[parts.len()-1].clone()
+}
+fn two(n: u64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+fn stamp(n: u64) -> str {
+    let hh = two(n/3600)
+    let mm = two(n/60%60)
+    let ss = two(n%60)
+    "$hh:$mm:$ss"
+}
+fn words(s: str) -> u64 {
+    if s.contains("[") || s.contains("🍅") || s.contains("```table") {
+        let lines = s.lines()
+        let total = 0u64
+        let table = false
+        for i in 0..lines.len() {
+            let line = lines[i].trim()
+            if line == "```table" { table = true; continue }
+            if table && line == "```" { table = false; continue }
+            if table || line == "🍅" { continue }
+            if line.len() >= 10 && line.byte(0) == 91 && line.byte(3) == 58 && line.byte(6) == 58 && line.byte(9) == 93 && (line.len() == 10 || line.contains("] +")) { continue }
+            total += count_line(line)
+        }
+        return total
+    }
+    count_line(s)
+}
+fn count_line(s: str) -> u64 {
+    let count = 0u64
+    let space = true
+    for c in s.chars() {
+        if c <= 32 || c == 160 || c == 12288 { space = true }
+        else if space { count += 1; space = false }
+    }
+    count
+}
+struct Note {
+    edit: u64, tab: u64, path: str, original: str,
+    baseline: u64 = 0, rescue: str = "", pending: bool = false, dirty: bool = false, count: u64 = 0, last: u64 = 0,
+}
+struct Desk {
+    h: u64, font: u64, small: u64, notes: Vec<Note>,
+    active: u64 = 0, other: u64 = 0, split: u64 = 0,
+    zen: bool = false, find: bool = false, goal: u64 = 250,
+    started: u64 = 0, total: u64 = 0, limit: u64 = 0,
+    tomato: bool = false, serial: u64 = 0, recovery: str, scale: i32, mode: u64 = 0, offset: u64 = 0, last_save: u64 = 0, bar: u64, rose: u64, photo: u64 = 0, diff: u64 = 0, points: i32 = 20, face: str = "Georgia", ratio: i32 = 50, wrap: bool = true, numbers: bool = false, hit: u64 = 0, highlighted: bool = false,
+}
+fn current(d: Desk) -> u64 { d.notes[d.active].edit }
+fn elapsed(d: Desk) -> u64 needs { Win } {
+    if d.started == 0 { d.total } else { d.total + (Win.clock()-d.started) }
+}

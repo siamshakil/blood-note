@@ -1,0 +1,125 @@
+namespace writer
+
+fn date_time(date: bool) -> str needs { Win } {
+    let t = Vec.filled<u16>(8,0)
+    Win.local(mut t)
+    if !date { return stamp(t[4].to_u64()*3600 + t[5].to_u64()*60 + t[6].to_u64()) }
+    let y = t[0]
+    let m = two(t[1].to_u64())
+    let day = two(t[3].to_u64())
+    "$y-$m-$day"
+}
+fn append(c: u64, line: str) needs { Win } {
+    let end = Win.size(c)
+    focus(c)
+    select_range(c,end,end)
+    insert(c,"\r\n$line\r\n")
+}
+fn log_time(mut d: Desk) needs { Win } {
+    let s = elapsed(d)/1000
+    let last = d.notes[d.active].last
+    let time = if d.started == 0 && d.total == 0 { date_time(false) } else { stamp(s) }
+    let delta = if last > 0 && last <= s { let gap = stamp(s-last); " +$gap" } else { "" }
+    append(current(d),"[$time]$delta")
+    d.notes[d.active].last = s
+}
+fn reset(mut d: Desk, limit: u64, tomato: bool) needs { Win } {
+    d.total = 0
+    d.started = 0
+    d.limit = limit
+    d.tomato = tomato
+    for i in 0..d.notes.len() { d.notes[i].baseline = d.notes[i].count }
+    for i in 0..d.notes.len() { d.notes[i].last = 0 }
+    if limit > 0 { d.started = Win.clock() }
+}
+fn update(mut d: Desk) needs { Win } {
+    if d.numbers && !d.zen && d.photo == 0 {
+        line_numbers(d,current(d),42)
+        if d.split != 0 { line_numbers(d,d.notes[d.other].edit,43) }
+    }
+    let elapsed_ms = elapsed(d)
+    let sec = elapsed_ms/1000
+    if d.limit > 0 && sec >= d.limit && d.started != 0 {
+        d.started = 0
+        d.total = d.limit*1000
+        if d.tomato { append(current(d),"🍅") }
+        let _ = ask(d.h,"Writing session complete.",64)
+    }
+    let display = if d.limit == 0 { sec } else if sec >= d.limit { 0u64 } else { d.limit-sec }
+    let time = stamp(display)
+    let n = d.notes[d.active].count
+    let target = d.goal
+    let speed = if sec > 0 && n > d.notes[d.active].baseline { (n-d.notes[d.active].baseline)*60/sec } else { 0u64 }
+    let goal = if target == 0 { "" } else if n >= target { "  •  Goal reached" } else { " / $target" }
+    let eta = if target > n && speed > 0 { let mins = 1+(target-n-1)/speed; "  •  ~$mins min left" } else { "" }
+    let label = if d.started == 0 { "Start" } else { "Pause" }
+    let status = "$n$goal words     |     $speed wpm$eta     |     $time"
+    if status != text(ctrl(d.h,40)) { set(ctrl(d.h,40),status) }
+    if label != text(ctrl(d.h,7)) { set(ctrl(d.h,7),label) }
+}
+fn backups(mut d: Desk) needs { Win, std.sys.Fs } {
+    if d.recovery.is_empty() || Win.clock()-d.last_save < 5000 { return }
+    d.last_save = Win.clock()
+    for i in 0..d.notes.len() {
+        if !d.notes[i].pending { continue }
+        let file = backup(d,i)
+        let raw = text(d.notes[i].edit)
+        let res = try std.sys.Fs.write_atomic(file,std.bytes.of_str(raw))
+        if res is .Ok { d.notes[i].pending = false }
+    }
+}
+fn recover(mut d: Desk) needs { Win, std.sys.Fs } {
+    if d.recovery.is_empty() { return }
+    let folder = d.recovery.clone()
+    let result = try std.sys.Fs.make_dir_all(folder)
+    if result is .Err { d.recovery = ""; return }
+    let files = std.sys.Fs.list(folder) ?? []
+    for i in 0..files.len() {
+        let name = files[i].name
+        if !name.starts_with("draft-") || !name.ends_with(".txt") { continue }
+        let file = "$folder\\$name"
+        let body: Option<str> = try std.sys.Fs.read_text(file)
+        if body is .Some(s) {
+            add(mut d,"",s)
+            d.notes[d.active].dirty = true
+            d.notes[d.active].rescue = file.clone()
+        }
+    }
+    if d.notes.len() > 0 { let _ = ask(d.h,"Recovered unsaved drafts. Save each draft to keep it.",64) }
+}
+fn menu(h: u64) -> u64 needs { Win } {
+    let entries = ["New tab    Ctrl+N","Open…    Ctrl+O","Save    Ctrl+S","Save as…    Ctrl+Shift+S","Close tab    Ctrl+W","Split side by side    Alt+V","Split stacked    Alt+H","Zen mode    F11","Find and replace    Ctrl+F","Plain search","Wildcard search","Regex search","Start / pause    F5","Reset timer","5 min countdown","15 min countdown","25 min Pomodoro","Log time    Ctrl+P","Insert date    Ctrl+;","Goal off","Goal: 150 words","Goal: 250 words","Goal: 500 words","Goal: 1000 words","Save version    F6","Open version…","Select all    Ctrl+A","Undo    Ctrl+Z","Copy","Paste","Calculate    F9","Clear results","Nearby notes    Ctrl+E","Follow link    Ctrl+L","Zip it…","Larger text    Ctrl++","Smaller text    Ctrl+-","Switch typeface","Next tab    Ctrl+Tab","Paste image    F7","Hide preview    Esc","Next changed line    F8","Copy all matches","Rename file…    F2","Resize split","Toggle word wrap","30 min countdown","60 min countdown","Display line numbers"]
+    let p = Win.popup()
+    let sections = ["File","Edit","View","Find and replace","Timer and goal","Notes and versions"]
+    let order: Vec<u64> = [50,51,52,53,93,54,84,0,76,77,78,79,89,68,0,55,56,94,95,98,57,85,86,87,88,90,0,58,59,60,61,92,0,62,63,64,65,96,97,66,67,69,70,71,72,73,0,74,75,91,80,81,82,83,0]
+    let index = 0u64
+    let group = Win.popup()
+    for i in 0..order.len() {
+        let cmd = order[i]
+        if cmd == 0 {
+            let _ = Win.item(p,16,group,wide(sections[index]))
+            index += 1
+            if index < sections.len() { group = Win.popup() }
+        } else { let _ = Win.item(group,0,cmd,wide(entries[cmd-50])) }
+    }
+    let pt = Vec.filled<i32>(2,0)
+    let _ = Win.pos(mut pt)
+    let cmd = Win.track(p,258,pt[0],pt[1],0,h,0)
+    let _ = Win.drop(p)
+    cmd
+}
+fn snapshot(d: Desk) needs { Win, std.sys.Fs } {
+    let path = d.notes[d.active].path
+    if path.is_empty() { let _ = ask(d.h,"Save the note first.",64); return }
+    let folder = "$path.versions"
+    let date = date_time(true)
+    let time = date_time(false).replace(":","-")
+    let unique = Win.clock()
+    let file = "$folder\\$date $time-$unique.md"
+    let made = try std.sys.Fs.make_dir_all(folder)
+    if made is .Ok {
+        let result = try std.sys.write_text(file,text(current(d)))
+        if result is .Ok { let _ = ask(d.h,"Version saved in $folder",64); return }
+    }
+    let _ = ask(d.h,"Could not save version.",16)
+}

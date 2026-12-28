@@ -1,0 +1,68 @@
+namespace writer
+
+fn hide_photo(mut d: Desk) needs { Win } {
+    if d.photo != 0 {
+        let c = ctrl(d.h,41)
+        let _ = Win.show(c,0)
+        let old = Win.send(c,370,0,0)
+        if old != d.photo && old != 0 { let _ = Win.delete(old) }
+        let _ = Win.delete(d.photo)
+        d.photo = 0
+    }
+}
+fn preview(mut d: Desk, file: str) needs { Win } {
+    hide_photo(mut d)
+    let src = Vec.filled<u64>(1,0)
+    if Win.gd_load(wide(file),mut src) != 0 { let _ = ask(d.h,"Cannot preview this image.",48); return }
+    defer { let _ = Win.gd_free(src[0]) }
+    let width = Vec.filled<u32>(1,0)
+    let height = Vec.filled<u32>(1,0)
+    let _ = Win.gd_width(src[0],mut width)
+    let _ = Win.gd_height(src[0],mut height)
+    let w = width[0].to_u64()
+    let h = height[0].to_u64()
+    if w == 0 || h == 0 { return }
+    let rect = Vec.filled<i32>(4,0)
+    let _ = Win.rect(d.h,mut rect)
+    if rect[2] < 100 || rect[3] < 400 { return }
+    let maxw = (rect[2]/2-40).to_u64()
+    let maxh = (rect[3]-360).to_u64()
+    let tw = if maxw*h > maxh*w { maxh*w/h } else { maxw }
+    let th = tw*h/w
+    let bmp = Vec.filled<u64>(1,0)
+    if Win.gd_canvas(tw.to_i32(),th.to_i32(),0,2498570,0,mut bmp) != 0 { return }
+    defer { let _ = Win.gd_free(bmp[0]) }
+    let g = Vec.filled<u64>(1,0)
+    if Win.gd_graphics(bmp[0],mut g) != 0 { return }
+    let _ = Win.gd_draw(g[0],src[0],0,0,tw.to_i32(),th.to_i32())
+    let _ = Win.gd_end(g[0])
+    let result = Vec.filled<u64>(1,0)
+    if Win.gd_bitmap(bmp[0],mut result,0xff161018) != 0 { return }
+    d.photo = result[0]
+    d.split = 0
+    let _ = Win.send(ctrl(d.h,41),370,0,d.photo)
+    layout(d)
+}
+fn paste_picture(d: Desk) needs { Win } {
+    let path = d.notes[d.active].path
+    if path.is_empty() { let _ = ask(d.h,"Save the note before adding an image.",64); return }
+    if Win.clip(d.h) == 0 { return }
+    let handle = Win.clip_get(2)
+    let src = Vec.filled<u64>(1,0)
+    let ok = handle != 0 && Win.gd_convert(handle,0,mut src) == 0
+    let _ = Win.clip_end()
+    if !ok { let _ = ask(d.h,"Copy an image first.",64); return }
+    defer { let _ = Win.gd_free(src[0]) }
+    let folder = folder_of(path)
+    let id = Win.clock()
+    let file = choose(d.h,true,"${folder}image-$id.png")
+    if file.is_empty() { return }
+    if !file.ends_with(".png") || folder_of(file) != folder || Win.attributes(wide(file)) != 4294967295 {
+        let _ = ask(d.h,"Choose a new .png file in the note folder.",48)
+        return
+    }
+    let png: Vec<u32> = [0x557cf406,0x11d31a04,0x0000739a,0x2ef31ef8]
+    if Win.gd_save(src[0],wide(file),png,0) != 0 { let _ = ask(d.h,"Image save failed.",16); return }
+    let name = title(file)
+    insert(current(d),"![[$name]]")
+}

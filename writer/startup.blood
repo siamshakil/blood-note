@@ -1,0 +1,106 @@
+namespace writer
+
+fn run() -> u8 needs { Win, std.sys.Fs, std.sys.Env } {
+    let h = Win.create(0,wide("STATIC"),wide("Blood Writer"),0x02cf0000,80,60,1080,760,0,0,Win.module(0),0)
+    if h == 0 { return 1 }
+    let token = Vec.filled<u64>(1,0)
+    let options: Vec<u64> = [1,0,0]
+    let _ = Win.gd_start(mut token,options,0)
+    let app_icon = ink_drop()
+    let _ = Win.send(h,128,0,app_icon)
+    let _ = Win.send(h,128,1,app_icon)
+    let instance = Win.mutex(0,0,wide("Local\\BloodWriterDrafts02"))
+    let secondary = Win.err() == 183 || instance == 0
+    let root = std.os.env("LOCALAPPDATA") ?? ""
+    let folder = if secondary || root.is_empty() { "" } else { "$root\\Blood Writer Native\\Recovery" }
+    let brush = Win.brush(0x181016)
+    let _ = Win.user(h,-21,brush)
+    let _ = Win.hook(h,-4,Win.callback())
+    let yes: Vec<u32> = [1]
+    let crimson: Vec<u32> = [0x26102f]
+    let _ = Win.dark(h,20,yes,4)
+    let _ = Win.dark(h,35,crimson,4)
+    let scale = Win.dpi(h).to_i32()*100/96
+    let bar = Win.brush(0x2b152c)
+    let rose = Win.brush(0x9470ff)
+    let work = Vec.filled<i32>(4,0)
+    let _ = Win.work(48,0,mut work,0)
+    let aw = work[2]-work[0]
+    let ah = work[3]-work[1]
+    let width = if aw > 1120*scale/100 { 1080*scale/100 } else { aw-40 }
+    let height = if ah > 800*scale/100 { 760*scale/100 } else { ah-60 }
+    let _ = Win.move_win(h,work[0]+(aw-width)/2,work[1]+(ah-height)/2,width,height,1)
+    let small = Win.font(-15*scale/100,0,0,0,500,0,0,0,1,0,0,5,0,wide("Segoe UI"))
+    let font = Win.font(-20*scale/100,0,0,0,400,0,0,0,1,0,0,5,0,wide("Georgia"))
+    let labels = ["☰  Blood Writer","+ New","Open","Save","Split","Find","Start","Reset","25 min","Log","Zen"]
+    for i in 0..labels.len() { let _ = child(h,i+1,labels[i],small,false,false) }
+    let _ = Win.create(0,wide("STATIC"),wide(""),0x4000020e,0,0,1,1,h,41,Win.module(0),0)
+    for i in 42u64..=43 {
+        let _ = Win.create(0,wide("STATIC"),wide(""),0x40000002,0,0,1,1,h,i,Win.module(0),0)
+    }
+    let _ = child(h,20,"",small,true,false)
+    let _ = child(h,21,"",small,true,false)
+    let hint = memory("Find text")
+    let repl = memory("Replace with")
+    let _ = Win.send(ctrl(h,20),5377,1,hint)
+    let _ = Win.send(ctrl(h,21),5377,1,repl)
+    let _ = Win.free(hint)
+    let _ = Win.free(repl)
+    let _ = child(h,22,"Next",small,false,false)
+    let _ = child(h,23,"Replace",small,false,false)
+    let _ = child(h,24,"All",small,false,false)
+    let _ = child(h,40,"",small,false,false)
+    for i in 1u64..=40 {
+        let c = ctrl(h,i)
+        if c != 0 && i != 20 && i != 21 {
+            let _ = Win.user(c,-21,if i == 7 { rose } else { bar })
+        }
+    }
+    let d = Desk { h, font, small, bar, rose, notes: [], recovery: folder.clone(), scale }
+    restore_settings(mut d,preferences(root))
+    recover(mut d)
+    let args = std.os.args()
+    for i in 0..args.len() { open_note(mut d,args[i]) }
+    if d.notes.len() == 0 { add(mut d,"","") }
+    layout(d)
+    update(mut d)
+    let _ = Win.timer(h,1,350,0)
+    let _ = Win.show(h,5)
+    focus(current(d))
+    events(mut d)
+    persist_settings(d,preferences(root))
+    hide_photo(mut d)
+    let _ = Win.destroy(h)
+    if token[0] != 0 { Win.gd_stop(token[0]) }
+    let _ = Win.destroy_icon(app_icon)
+    let _ = Win.delete(d.font)
+    let _ = Win.delete(small)
+    let _ = Win.delete(bar)
+    let _ = Win.delete(rose)
+    let _ = Win.delete(brush)
+    let _ = Win.close(instance)
+    0
+}
+pub fn main() -> u8 { provide { Win, std.sys.Host } { run() } }
+
+// 32-bit bottom-up icon with a fountain-pen slit.
+fn ink_drop() -> u64 needs { Win } {
+    let pixels = Vec.filled<u32>(1024,0)
+    let mask = Vec.filled<u8>(128,0)
+    for y in 0u64..32 {
+        for x in 0u64..32 {
+            let dx = x.to_i32()-16
+            let dy = y.to_i32()-13
+            let width = 30-y.to_i32()
+            let pos = y*32+x
+            pixels[pos] = 0xff2c0c19
+            if dx*dx+dy*dy < 120 || (y > 13 && y < 31 && dx*dx*3 <= width*width) {
+                pixels[pos] = 0xffff375b
+                if (dx == 0 && y > 9 && y < 23) || dx*dx+(dy+3)*(dy+3) <= 5 {
+                    pixels[pos] = 0xfffff1df
+                }
+            }
+        }
+    }
+    Win.icon(Win.module(0),32,32,1,32,mask,pixels)
+}

@@ -1,0 +1,35 @@
+namespace writer
+
+// Only the first running instance owns the settings and recovery directory.
+fn preferences(root: str) -> str {
+    if root.is_empty() { return "" }
+    "$root\\Blood Writer Native\\preferences.txt"
+}
+fn restore_settings(mut d: Desk, file: str) needs { Win, std.sys.Fs } {
+    if file.is_empty() || d.recovery.is_empty() { return }
+    let lines = (std.sys.Fs.read_text(file) ?? "").lines()
+    if lines.len() < 6 { return }
+    let size = std.num.parse_u64(lines[0]) ?? 20
+    let face = lines[1]
+    if size >= 12 && size <= 44 && (face == "Georgia" || face == "Segoe UI" || face == "Consolas") {
+        let font = Win.font(-size.to_i32()*d.scale/100,0,0,0,400,0,0,0,1,0,0,5,0,wide(face))
+        if font != 0 {
+            let _ = Win.delete(d.font)
+            d.font = font
+            d.points = size.to_i32()
+            d.face = face.clone()
+        }
+    }
+    d.wrap = lines[2] == "true"
+    d.numbers = lines[3] == "true"
+    let goal = std.num.parse_u64(lines[4]) ?? 250
+    if goal <= 100000 { d.goal = goal }
+    let ratio = std.num.parse_u64(lines[5]) ?? 50
+    if ratio >= 25 && ratio <= 75 { d.ratio = ratio.to_i32() }
+}
+fn persist_settings(d: Desk, file: str) needs { Win, std.sys.Fs } {
+    if file.is_empty() || d.recovery.is_empty() { return }
+    let values = "${d.points}\n${d.face}\n${d.wrap}\n${d.numbers}\n${d.goal}\n${d.ratio}\n"
+    let result = try std.sys.Fs.write_atomic(file,std.bytes.of_str(values))
+    if result is .Err { let _ = ask(d.h,"Window preferences could not be saved.",48) }
+}

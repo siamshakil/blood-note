@@ -1,7 +1,7 @@
 /target
-# Settings for one computer only.
 /.cargo/local.toml
-
 /*.log
 /engine/*.ll
+/engine/*.dll
+/engine/*.lib
 /dist

@@ -1,0 +1,10 @@
+Package {
+    name: "writer"
+    version: "0.2.0"
+    entry: "writer.main"
+    ffi: Ffi {
+        symbols: ["bw_proc","CreateWindowExW","DefWindowProcW","SetWindowLongPtrW","GetMessageW","TranslateMessage","DispatchMessageW","PostMessageW","ShowWindow","GetModuleHandleW","MultiByteToWideChar","WideCharToMultiByte","SendMessageW","SetWindowTextW","GetWindowTextW","GetWindowTextLengthW","MoveWindow","GetClientRect","SetFocus","GetFocus","GetKeyState","GetTickCount64","SetTimer","MessageBoxW","CreateSolidBrush","SetTextColor","SetBkColor","CreateFontW","DestroyWindow","DwmSetWindowAttribute","LoadLibraryW","GetOpenFileNameW","GetSaveFileNameW","GlobalAlloc","GlobalFree","RtlMoveMemory","lstrcpynW","GetDlgItem","SetWindowLongPtrA","GetWindowLongPtrW","DeleteObject","EnableWindow","GetDpiForWindow","InvalidateRect","GetLocalTime","CreatePopupMenu","AppendMenuW","TrackPopupMenu","DestroyMenu","GetCursorPos","GetDlgCtrlID","GetSysColorBrush","GetFileAttributesW","DeleteFileW","GetCurrentProcessId","GetWindowRect","SetWindowPos","FillRect","BeginPaint","EndPaint","CreateMutexW","GetLastError","CloseHandle","SystemParametersInfoW","CreateIcon","DestroyIcon","ShowScrollBar","SetWindowTheme","LoadCursorW","SetCursor","GetWindowLongW","GdiplusStartup","GdiplusShutdown","GdipLoadImageFromFile","GdipDisposeImage","GdipGetImageWidth","GdipGetImageHeight","GdipCreateBitmapFromScan0","GdipGetImageGraphicsContext","GdipDeleteGraphics","GdipDrawImageRectI","GdipCreateHBITMAPFromBitmap","GdipCreateBitmapFromHBITMAP","GdipSaveImageToFile","OpenClipboard","CloseClipboard","GetClipboardData","IsClipboardFormatAvailable","SetClipboardData","EmptyClipboard","GlobalLock","GlobalUnlock","MoveFileW","SetWindowLongW","ScreenToClient"]
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"], libs: ["user32","kernel32","gdi32","comdlg32","dwmapi","uxtheme","gdiplus"] }
+    }
+    deps: [Dep { name: "regex", source: .Blood }, Dep { name: "zip", source: .Blood }]
+}

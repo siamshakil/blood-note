@@ -1,0 +1,200 @@
+namespace writer
+
+fn action(mut d: Desk, code: u64) needs { Win, std.sys.Fs } {
+    let cmd = if code == 1 { menu(d.h) } else { code }
+    let i = d.active
+    let edit = current(d)
+    let h = d.h
+    if cmd == 0 { return }
+    if d.photo != 0 && (cmd == 90 || cmd == 5 || cmd == 55 || cmd == 56 || cmd == 75) {
+        hide_photo(mut d)
+        layout(d)
+    }
+    if cmd == 2 || cmd == 50 { add(mut d,"","") }
+    else if cmd == 3 || cmd == 51 {
+        let path = choose(h,false,"")
+        open_note(mut d,path)
+    }
+    else if cmd == 4 || cmd == 52 || cmd == 53 { let _ = save(mut d,i,cmd == 53) }
+    else if cmd == 54 { close_tab(mut d) }
+    else if cmd == 5 || cmd == 55 || cmd == 56 {
+        let how = if cmd == 56 { 2u64 } else { 1u64 }
+        if d.split == how { d.split = 0 }
+        else {
+            if d.notes.len() == 1 { add(mut d,"","") }
+            d.other = if d.active == 0 { 1u64 } else { d.active-1 }
+            d.split = how
+        }
+        layout(d)
+        focus(current(d))
+    }
+    else if cmd == 57 || cmd == 11 {
+        d.zen = !d.zen
+        layout(d)
+        focus(edit)
+    }
+    else if cmd == 6 || cmd == 58 || (cmd >= 59 && cmd <= 61) {
+        d.zen = false
+        d.find = !d.find || cmd >= 59
+        if cmd >= 59 { d.mode = cmd-59 }
+        let label = if d.mode == 1 { "Wild *" } else if d.mode == 2 { "Regex" } else { "Find" }
+        set(ctrl(h,6),label)
+        d.offset = 0; d.highlighted = false
+        layout(d)
+        if d.find { focus(ctrl(h,20)) } else { focus(edit) }
+    }
+    else if cmd >= 22 && cmd <= 24 { search(mut d,cmd) }
+    else if cmd == 7 || cmd == 62 {
+        if d.started != 0 { d.total = elapsed(d); d.started = 0 }
+        else {
+            if d.limit > 0 && d.total >= d.limit*1000 { d.total = 0 }
+            if d.total == 0 { for j in 0..d.notes.len() { d.notes[j].baseline = d.notes[j].count } }
+            d.started = Win.clock()
+        }
+    }
+    else if cmd == 8 || cmd == 63 { reset(mut d,0,false) }
+    else if cmd == 64 { reset(mut d,300,false) }
+    else if cmd == 65 { reset(mut d,900,false) }
+    else if cmd == 9 || cmd == 66 { reset(mut d,1500,true) }
+    else if cmd == 10 || cmd == 67 { log_time(mut d) }
+    else if cmd == 68 { insert(edit,date_time(true)) }
+    else if cmd >= 69 && cmd <= 73 {
+        let goals: Vec<u64> = [0,150,250,500,1000]
+        d.goal = goals[cmd-69]
+    }
+    else if cmd == 74 { snapshot(d) }
+    else if cmd == 76 { select_range(edit,0,Win.size(edit)) }
+    else if cmd == 77 { let _ = Win.send(edit,772,0,0) }
+    else if cmd == 78 { let _ = Win.send(edit,769,0,0) }
+    else if cmd == 79 { let _ = Win.send(edit,770,0,0) }
+    else if cmd == 75 || cmd == 82 || cmd == 83 { browse(mut d,cmd) }
+    else if cmd == 80 || cmd == 81 {
+        let raw = text(edit)
+        let result = editor_text(calculate(raw,cmd == 81))
+        if result != raw { select_range(edit,0,Win.size(edit)); insert(edit,result) }
+    }
+    else if cmd == 84 { bundle(d) }
+    else if cmd >= 85 && cmd <= 87 {
+        if cmd == 85 && d.points < 44 { d.points += 2 }
+        if cmd == 86 && d.points > 12 { d.points -= 2 }
+        if cmd == 87 {
+            d.face = if d.face == "Georgia" { "Segoe UI" } else if d.face == "Segoe UI" { "Consolas" } else { "Georgia" }
+        }
+        let font = Win.font(-d.points*d.scale/100,0,0,0,400,0,0,0,1,0,0,5,0,wide(d.face))
+        if font != 0 {
+            for j in 0..d.notes.len() { let _ = Win.send(d.notes[j].edit,48,font,1) }
+            for j in 42u64..=43 { let _ = Win.send(ctrl(h,j),48,font,1) }
+            let _ = Win.delete(d.font)
+            d.font = font
+        }
+    }
+    else if cmd == 88 {
+        let next = (i+1)%d.notes.len()
+        activate(mut d,next)
+    }
+    else if cmd == 89 { paste_picture(d) }
+    else if cmd == 91 { compare(mut d) }
+    else if cmd == 92 { copy_hits(d) }
+    else if cmd == 93 { rename_note(mut d) }
+    else if cmd == 94 {
+        d.ratio = if d.ratio == 50 { 35 } else if d.ratio == 35 { 65 } else { 50 }
+        layout(d)
+    }
+    else if cmd == 95 { wrapping(mut d) }
+    else if cmd == 96 { reset(mut d,1800,false) }
+    else if cmd == 97 { reset(mut d,3600,false) }
+    else if cmd == 98 { d.numbers = !d.numbers; layout(d) }
+    else if cmd >= 100 {
+        for j in 0..d.notes.len() {
+            if Win.id(d.notes[j].tab) == cmd { activate(mut d,j); break }
+        }
+    }
+    update(mut d)
+}
+fn shortcut(key: u64, d: Desk) -> u64 needs { Win } {
+    if Win.key(17) < 0 {
+        if key == 86 && Win.clip_has(2) != 0 && Win.clip_has(13) == 0 { return 89 }
+        if key == 83 && Win.key(16) < 0 { return 53 }
+        if key == 65 {
+            let c = Win.current()
+            select_range(c,0,Win.size(c))
+            return 99
+        }
+        return match key {
+            9 => 88
+            187 | 107 => 85
+            189 | 109 => 86
+            69 => 82
+            76 => 83
+            78 => 50
+            79 => 51
+            83 => 52
+            87 => 54
+            70 => 58
+            80 => 67
+            186 => 68
+            _ => 0
+        }
+    }
+    if Win.key(18) < 0 {
+        if key == 86 { return 55 }
+        if key == 72 { return 56 }
+    }
+    if key == 27 && d.photo != 0 { return 90 }
+    if key == 27 && d.zen { return 57 }
+    if key == 27 && d.find { return 58 }
+    if key == 13 && d.find && Win.current() == ctrl(d.h,20) { return 22 }
+    if key == 13 && d.find && Win.current() == ctrl(d.h,21) { return 23 }
+    match key { 113 => 93, 114 => 22, 116 => 62, 117 => 74, 118 => 89, 119 => 91, 120 => 80, 122 => 57, _ => 0 }
+}
+fn notify(mut d: Desk, a: u64, b: u64) needs { Win, std.sys.Fs } {
+    let id = a & 65535
+    let event = (a >> 16) & 65535
+    if event == 0 { action(mut d,id); return }
+    if id == 20 && event == 768 { d.offset = 0; d.highlighted = false }
+    for i in 0..d.notes.len() {
+        if d.notes[i].edit != b { continue }
+        if event == 768 {
+            d.highlighted = false
+            let s = text(b)
+            d.notes[i].count = words(s)
+            if !d.notes[i].dirty { d.notes[i].dirty = true; caption(d) }
+            d.notes[i].pending = true
+            update(mut d)
+        }
+        if event == 256 && i != d.active && b == Win.current() {
+            d.other = d.active
+            d.active = i
+            if d.numbers { layout(d) }
+            d.offset = 0; d.highlighted = false
+            caption(d)
+            update(mut d)
+        }
+        break
+    }
+}
+fn events(mut d: Desk) needs { Win, std.sys.Fs } {
+    let msg = Vec.filled<u64>(6,0)
+    while Win.get(mut msg,0,0,0) > 0 {
+        let m = msg[1] & 0xffffffff
+        if m == 32784 {
+            let ok = for i in 0..d.notes.len() {
+                if !confirm(mut d,i) { break false }
+            } else { true }
+            if ok {
+                for i in 0..d.notes.len() { clear_backup(d,i) }
+                break
+            }
+            continue
+        }
+        if m == 32773 { layout(d); continue }
+        if m == 33041 { notify(mut d,msg[2],msg[3]); continue }
+        if m == 275 && msg[0] == d.h { update(mut d); backups(mut d); continue }
+        if m == 256 || m == 260 {
+            let code = shortcut(msg[2],d)
+            if code != 0 { action(mut d,code); continue }
+        }
+        let _ = Win.translate(msg)
+        let _ = Win.dispatch(msg)
+    }
+}
