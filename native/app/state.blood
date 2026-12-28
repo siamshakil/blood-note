@@ -139,6 +139,8 @@ pub enum Command {
     SideBySide
     Stacked
     SplitButton
+    /// A small window above all others, and back.
+    Pin
     LineNumbers
     Wrap
     FullWidth
@@ -363,6 +365,10 @@ pub struct App {
     pub focus: Option<app.Focus> = .None
     /// The window, once it exists.
     pub window: Option<win.Hwnd> = .None
+    /// While pinned on top: where the window goes afterwards.
+    pub unpinned: Option<win.Placement> = .None
+    /// Where the pinned window was last, for the next time.
+    pub pinned_at: Option<win.Placement> = .None
     /// Goes up when the recovery copy is out of date.
     pub changes: u64 = 0
     pub look_stale: bool = true

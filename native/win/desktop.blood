@@ -25,6 +25,8 @@ pub service Desktop {
     fn restore_placement(window: win.Hwnd, stored: win.Placement) fails { win.Error };
     fn set_title_bar(window: win.Hwnd, visible: bool) fails { win.Error };
     fn set_title_bar_colors(window: win.Hwnd, dark: bool, background: u32, text: u32) -> bool;
+    /// Above all other windows, also when another one is used.
+    fn set_on_top(window: win.Hwnd, on: bool) fails { win.Error };
     fn pointer(window: win.Hwnd) -> Option<win.Pointer>;
     fn now() -> win.LocalTime fails { win.Error };
     fn process_id() -> u32;
@@ -65,6 +67,7 @@ pub layer Live: win.Desktop needs { win.Api, win.Com, std.sys.Clock } {
     fn restore_placement(window: win.Hwnd, stored: win.Placement) fails { win.Error } { win.restore_window_placement(window, stored)? }
     fn set_title_bar(window: win.Hwnd, visible: bool) fails { win.Error } { win.set_window_title_bar(window, visible)? }
     fn set_title_bar_colors(window: win.Hwnd, dark: bool, background: u32, text: u32) -> bool { win.set_window_colors(window, dark, background, text) }
+    fn set_on_top(window: win.Hwnd, on: bool) fails { win.Error } { win.set_window_on_top(window, on)? }
     fn pointer(window: win.Hwnd) -> Option<win.Pointer> { win.window_pointer(window) }
     fn now() -> win.LocalTime fails { win.Error } { local_now()? }
     fn process_id() -> u32 { win.Api.process_id() }

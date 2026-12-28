@@ -17,7 +17,7 @@ priv fn turn(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host) -> boo
         { h, mut sh =>
             // A remembered place is restored once the window exists.
             let size = ui.app.Size.new(980.0, 740.0)
-            sh.window_with(ui.app.MAIN, h.title, ui.app.WindowSpec { kind: ui.app.WindowKind.Standard { initial_size: size, min: .Some(ui.app.Size.new(480.0, 420.0)) } })
+            sh.window_with(ui.app.MAIN, h.title, ui.app.WindowSpec { kind: ui.app.WindowKind.Standard { initial_size: size, min: .Some(ui.app.Size.new(480.0, 300.0)) } })
             sh.on_change({ info => app.Msg.Size { w: info.w, h: info.h } })
             sh.on_close(app.Msg.CloseRequested)
         },
@@ -337,7 +337,8 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
         h.s.sync_all()
         if h.s.window is .Some(hwnd) {
             try {
-                let p = win.Desktop.placement(hwnd)?
+                // A pinned window starts in its usual size the next time.
+                let p = if h.s.unpinned is .Some(usual) { usual } else { win.Desktop.placement(hwnd)? }
                 h.s.settings.spot = .Some(app.Spot { x: p.x, y: p.y, width: p.width, height: p.height, maximized: p.maximized })
             } catch {
                 // The place from last time stays.

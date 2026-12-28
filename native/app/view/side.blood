@@ -172,7 +172,7 @@ pub fn side_items(s: app.App, mut out: Vec<app.Item>) {
     let p = s.theme.palette()
     let at = s.side_rect()
     if p.paper.a > 0.0 {
-        out.push(Item.Panel { at, fill: p.paper, radius: 14.0, shadow: 12.0, edge: 0.0 })
+        out.push(Item.Panel { at, fill: p.paper, radius: 14.0, shadow: 12.0, edge: s.theme.page_edge() })
     } else {
         out.push(Item.Panel { at, fill: app.Rgba { rgb: 0, a: 0.0 }, radius: 14.0, shadow: 0.0, edge: 1.0 })
     }

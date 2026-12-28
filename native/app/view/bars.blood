@@ -16,8 +16,8 @@ priv fn surface(mut out: Vec<app.Item>, p: app.Palette, at: ui.Rect, radius: f32
     out.push(Item.Panel { at, fill: p.surface, radius, shadow, edge: 1.0 })
 }
 
-/// The room the three tool buttons take.
-const TOOLS_W: f32 = 3.0 * 36.0 + 8.0
+/// The room the four tool buttons take.
+const TOOLS_W: f32 = 4.0 * 36.0 + 8.0
 
 priv fn tools(s: app.App, mut out: Vec<app.Item>, y: f32) {
     let p = s.theme.palette()
@@ -28,6 +28,9 @@ priv fn tools(s: app.App, mut out: Vec<app.Item>, y: f32) {
     let tip = if s.split.is_some() { "Close split view" } else { "Split view (Alt+V)" }
     let icon = if s.split is .Some(split) && split.stacked { ICON_STACKED } else { ICON_SIDE }
     press(mut out, app.Btn { at: rect(x + 76.0, y + 3.0, 36.0, 28.0), label: "Split view", icon, tip, command: .Some(.SplitButton), on: s.split.is_some() })
+    let pinned = s.unpinned.is_some()
+    let pin_tip = if pinned { "Unpin (Alt+P)" } else { "Pin on top (Alt+P)" }
+    press(mut out, app.Btn { at: rect(x + 112.0, y + 3.0, 36.0, 28.0), label: "Pin on top", icon: if pinned { ICON_UNPIN } else { ICON_PIN }, tip: pin_tip, command: .Some(.Pin), on: pinned })
 }
 
 priv fn mode_name(mode: core.search.Mode) -> str {

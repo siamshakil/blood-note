@@ -7,6 +7,34 @@ pub fn App.notify(mut s: app.App, text: str) {
     s.notice_until = s.now_ns + NOTICE_NS
 }
 
+/// Pins the window: small, and above all other windows. Or puts it back as it was.
+pub fn App.toggle_pin(mut s: app.App) needs { win.Desktop } {
+    let .Some(window) = s.window else { return }
+    try {
+        let now = win.Desktop.placement(window)?
+        if s.unpinned is .Some(usual) {
+            win.Desktop.set_on_top(window, false)?
+            s.pinned_at = .Some(now)
+            s.unpinned = .None
+            win.Desktop.restore_placement(window, usual)?
+        } else {
+            let small = if s.pinned_at is .Some(last) { last } else {
+                let dpi = if win.Desktop.pointer(window) is .Some(p) { p.dpi.to_i32() } else { 96i32 }
+                let w = std.num.min(480i32 * dpi / 96i32, now.width)
+                let height = std.num.min(330i32 * dpi / 96i32, now.height)
+                // The top right corner stays where it is.
+                win.Placement { x: now.x + now.width - w, y: now.y, width: w, height, maximized: false }
+            }
+            win.Desktop.set_on_top(window, true)?
+            s.unpinned = .Some(now)
+            win.Desktop.restore_placement(window, small)?
+        }
+    } catch {
+        win.Error.Refused { .. } => s.notify("Leave full screen to pin the window"),
+        _ => s.notify("Windows did not let the window be pinned"),
+    }
+}
+
 /// Goes back to the usual font and says which one could not be used.
 pub fn App.font_failed(mut s: app.App) {
     let name = s.settings.font.clone()

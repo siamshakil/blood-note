@@ -44,6 +44,7 @@ pub fn shortcuts() -> Vec<app.Shortcut> {
     out.push(ctrl_shift('c', .Calc))
     out.push(alt('h', .Stacked))
     out.push(alt('v', .SideBySide))
+    out.push(alt('p', .Pin))
     out.push(ctrl('l', .LineNumbers))
     out.push(plain(.F { n: 6u8 }, .ToggleVersions))
     out.push(plain(.F { n: 8u8 }, .NextChange))
@@ -139,6 +140,10 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         .SplitButton => {
             let stacked = if s.split is .Some(split) { split.stacked } else { false }
             s.toggle_split(stacked)
+        }
+        .Pin => {
+            s.menu = .None
+            s.toggle_pin()
         }
         .LineNumbers => {
             s.settings.line_numbers = !s.settings.line_numbers

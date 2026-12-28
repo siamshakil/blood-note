@@ -53,6 +53,14 @@ pub struct Palette {
     pub removed_line: app.Rgba
 }
 
+/// Calc's results: gold on blood, the accent elsewhere.
+pub fn Theme.result(t: app.Theme) -> app.Rgba {
+    if t == .Sanguine { solid(0xf2c14e) } else { t.palette().accent }
+}
+
+/// Sanguine's page is almost as dark as the top of its background, so it gets an outline.
+pub fn Theme.page_edge(t: app.Theme) -> f32 { if t == .Sanguine { 1.0 } else { 0.0 } }
+
 pub fn themes() -> Vec<app.Theme> {
     let out: Vec<app.Theme> = [.Sky, .Sunset, .Jade, .Sanguine, .Dark, .White]
     out
@@ -123,7 +131,7 @@ pub fn Theme.palette(t: app.Theme) -> app.Palette {
         // blood carries copper instead of iron.
         .Sanguine => Palette {
             dark: true, count: 5,
-            stops: [0x14030a, 0x3d0616, 0x780a20, 0xb4122a, 0xe23a34],
+            stops: [0x2c0512, 0x520a1c, 0x780a20, 0xb4122a, 0xe23a34],
             paper: faint(0x160308, 178), text: solid(0xfdeee4), muted: solid(0xe6bfb8),
             surface: faint(0x1c040b, 204), popup: solid(0x2e0813), field: faint(0x0c0105, 130),
             border: faint(0xff8a7a, 56), hover: faint(0xffd2c8, 30), accent: solid(0x62d2e4),

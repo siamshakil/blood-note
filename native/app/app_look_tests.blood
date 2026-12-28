@@ -468,6 +468,33 @@ test "the_title_bar_has_a_split_view_button" {
     }
 }
 
+test "the_window_can_be_pinned_on_top" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        s.window = .Some(win.Hwnd.from_raw(7u64))
+        let usual = win.Desktop.placement(win.Hwnd.from_raw(7u64))?
+        click(mut s, "Pin on top")
+        let small = win.Desktop.placement(win.Hwnd.from_raw(7u64))?
+        assert s.unpinned.is_some() && small.width == 480i32 && small.height == 330i32
+        assert small.x + small.width == usual.x + usual.width && small.y == usual.y
+        assert win.Control.log().contains("on_top true")
+        key(mut s, ui.KeyIn.Char { ch: 'p' }, ui.Mods { opt: true })
+        assert s.unpinned.is_none() && win.Control.log().contains("on_top false")
+        assert win.Desktop.placement(win.Hwnd.from_raw(7u64))?.width == usual.width
+        assert text_of(s).is_empty()
+    }
+}
+
+test "results_are_gold_on_blood" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        s.theme = .Sanguine
+        assert s.editor_look().result == solid(0xf2c14e).color()
+        s.theme = .Sky
+        assert s.editor_look().result == s.theme.palette().accent.color()
+    }
+}
+
 priv const PART: str = "```table\nthickness = 2 * 3  ==> 111\n```\n"
 priv const PLATE: str = "```table\nthk = [[part]].thickness  ==> 1\n```\nThe plate: {thk = 1}\n"
 

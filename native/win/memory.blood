@@ -147,6 +147,9 @@ pub layer Memory: win.Desktop, win.Control needs { std.sys.Fs } {
         std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.title_bar = visible })
         note(state, "title_bar $visible")
     }
+    fn set_on_top(window: win.Hwnd, on: bool) fails { win.Error } {
+        note(state, "on_top $on")
+    }
     fn set_title_bar_colors(window: win.Hwnd, dark: bool, background: u32, text: u32) -> bool {
         note(state, "title_bar_colors $dark $background $text")
         true

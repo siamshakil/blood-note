@@ -71,6 +71,8 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         sub.push(menu_row(if side { "Close split view" } else { "Side by side" }, ICON_SIDE, "Alt+V", .SideBySide))
         sub.push(menu_row(if stacked { "Close split view" } else { "Stacked" }, ICON_STACKED, "Alt+H", .Stacked))
         sub.push(line())
+        let pinned = s.unpinned.is_some()
+        sub.push(menu_row(if pinned { "Unpin" } else { "Pin on top" }, if pinned { ICON_UNPIN } else { ICON_PIN }, "Alt+P", .Pin))
         sub.push(menu_row("File tree", ICON_FOLDER, "Ctrl+E", .ToggleTree))
         sub.push(menu_row("Full screen", ICON_FULL, "F11", .FullScreen))
         sub.push(menu_row("Zen mode", ICON_ZEN, "F12", .Zen))

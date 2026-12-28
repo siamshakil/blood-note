@@ -16,7 +16,7 @@ pub fn App.editor_look(s: app.App) -> editor.Look {
         number: p.muted.color().with_alpha(0.75),
         number_current: p.text.color(),
         marker: p.removed_line.color(),
-        result: p.accent.color(),
+        result: s.theme.result().color(),
         scrollbar: p.muted.color().with_alpha(0.45),
     }
 }

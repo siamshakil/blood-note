@@ -110,6 +110,15 @@ pub fn set_window_title_bar(window: win.Hwnd, visible: bool) -> () needs { win.A
     if win.Api.set_position(window.raw, 0u64, 0i32, 0i32, 0i32, 0i32, 55u32) == 0i32 { fail failed("SetWindowPos") }
 }
 
+/// Keeps the window above all others, or stops doing so. Refused in full screen.
+pub fn set_window_on_top(window: win.Hwnd, on: bool) -> () needs { win.Api } fails { win.Error } {
+    refuse_full_screen(window.raw)?
+    // HWND_TOPMOST is -1, HWND_NOTOPMOST is -2.
+    let after = if on { std.u64.MAX } else { std.u64.MAX - 1u64 }
+    // SWP_NOSIZE, NOMOVE, NOACTIVATE
+    if win.Api.set_position(window.raw, after, 0i32, 0i32, 0i32, 0i32, 19u32) == 0i32 { fail failed("SetWindowPos") }
+}
+
 /// Dark or light caption buttons, and caption and title text colours as `0xRRGGBB`. The
 /// colours need Windows 11. Returns false if Windows refused any of it.
 pub fn set_window_colors(window: win.Hwnd, dark: bool, background: u32, text: u32) -> bool needs { win.Api } {
