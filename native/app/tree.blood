@@ -1,0 +1,147 @@
+namespace app
+
+// The file tree on the left: the folders and notes around the active one.
+
+pub const TREE_ROW: f32 = 26.0
+const INDENT: f32 = 14.0
+const HEADER: f32 = 30.0
+pub const TREE_MIN: f32 = 160.0
+pub const TREE_MAX: f32 = 420.0
+const HINT: str = "Open or save a note to see the files around it."
+
+pub fn App.tree_shown(s: app.App) -> bool { s.tree_open && !s.zen }
+
+/// The width of the tree, which leaves room for the text in a narrow window.
+pub fn App.tree_width(s: app.App) -> f32 {
+    let most = std.f32.clamp(s.width - 260.0, TREE_MIN, TREE_MAX)
+    std.f32.clamp(s.tree_wanted, TREE_MIN, most)
+}
+
+/// Where the tree is. The sheets start after it.
+pub fn App.tree_area(s: app.App) -> ui.Rect {
+    let top = GAP + s.search_height()
+    rect(GAP, top, s.tree_width(), s.height - top - BOTTOM_H)
+}
+
+priv fn visible_rows(s: app.App) -> u64 {
+    std.num.max(((s.tree_area().h - HEADER - 8.0) / TREE_ROW).to_u64(), 1)
+}
+
+/// Brings the tree up to date with the active note, and keeps the selected row in sight.
+pub fn App.update_tree(mut s: app.App) needs { std.sys.Fs } {
+    if !s.tree_shown() { return }
+    let note: Option<str> = .None
+    if s.tabs[s.active].doc.path is .Some(p) { note = .Some(p.clone()) }
+    let moved = s.tree.go_to(note)
+    s.tree.update()
+    if moved { s.tree_follow(true) }
+}
+
+/// Scrolls so that the selected row can be seen; in the middle for another note.
+pub fn App.tree_follow(mut s: app.App, centre: bool) {
+    let .Some(at) = s.tree.selected_row() else { return }
+    let room = visible_rows(s)
+    if centre && (at < s.tree_first || at >= s.tree_first + room) {
+        s.tree_first = if at > room / 2 { at - room / 2 } else { 0 }
+    }
+    if at < s.tree_first { s.tree_first = at }
+    if at >= s.tree_first + room { s.tree_first = at + 1 - room }
+}
+
+pub fn App.scroll_tree(mut s: app.App, rows: i64) {
+    let count = s.tree.rows.len()
+    let room = visible_rows(s)
+    let most = if count > room { count - room } else { 0 }
+    s.tree_first = std.num.min(std.num.max(s.tree_first.to_i64() + rows, 0i64).to_u64(), most)
+}
+
+pub fn App.toggle_tree(mut s: app.App) {
+    s.menu = .None
+    if s.zen {
+        s.notify("There is no file tree in zen mode")
+        return
+    }
+    s.tree_open = !s.tree_open
+    s.tree.forget()
+    s.look_stale = true
+    if s.tree_open {
+        s.focus = .Some(.Tree)
+        s.in_tree = true
+        s.tree_first = 0
+    } else {
+        s.focus = .Some(.Editor)
+        s.in_tree = false
+    }
+}
+
+priv fn open_chosen(mut s: app.App) needs { std.sys.Fs } {
+    let .Some(path) = s.tree.selected else { return }
+    let chosen: str = path.clone()
+    let .Some(i) = s.tree.selected_row() else { return }
+    match s.tree.rows[i].open {
+        .Some(open) => {
+            s.tree.set_open(chosen, !open)
+            s.tree.update()
+            s.focus = .Some(.Tree)
+            s.in_tree = true
+        }
+        .None => {
+            s.in_tree = false
+            s.open_path(chosen)
+            s.focus = .Some(.Editor)
+        }
+    }
+}
+
+/// A click on a row: folders open and close, notes open.
+pub fn App.tree_click(mut s: app.App, path: str) needs { std.sys.Fs } {
+    s.tree.selected = .Some(path.clone())
+    open_chosen(mut s)
+}
+
+/// The keys of the tree, while it has the keyboard.
+pub fn App.tree_key(mut s: app.App, key: app.TreeKey) needs { std.sys.Fs } {
+    match key {
+        .Up => s.tree.select_next(false)
+        .Down => s.tree.select_next(true)
+        .Right => s.tree.expand()
+        .Left => s.tree.collapse()
+        .Open => {
+            open_chosen(mut s)
+            return
+        }
+    }
+    s.tree.update()
+    s.tree_follow(false)
+}
+
+pub fn tree_items(s: app.App, mut out: Vec<app.Item>) {
+    if !s.tree_shown() { return }
+    let p = s.theme.palette()
+    let at = s.tree_area()
+    let paper = if p.paper.a > 0.0 { p.paper } else { p.surface }
+    out.push(Item.Panel { at, fill: paper, radius: 14.0, shadow: 10.0, edge: 1.0 })
+    out.push(Item.Tree { at })
+    let .Some(name) = s.tree.root_name() else {
+        out.push(Item.Words { at: rect(at.x + 12.0, at.y + 10.0, at.w - 24.0, 60.0), text: HINT, size: 13.0, ink: .Muted, align: 3u8, bold: false, face: 0u8 })
+        out.push(Item.Edge { at: rect(at.x + at.w, at.y, GAP, at.h) })
+        return
+    }
+    out.push(Item.Words { at: rect(at.x + 12.0, at.y + 9.0, at.w - 24.0, 18.0), text: name, size: 13.0, ink: .Muted, align: 0u8, bold: true, face: 0u8 })
+    let active: str = ""
+    if s.tabs[s.active].doc.path is .Some(path) { active = path.clone() }
+    let chosen: str = s.tree.selected ?? ""
+    let last = std.num.min(s.tree.rows.len(), s.tree_first + visible_rows(s))
+    for i in s.tree_first..last {
+        let row = s.tree.rows[i]
+        let indent = row.depth.to_f64().to_f32() * INDENT
+        let y = at.y + HEADER + (i - s.tree_first).to_f64().to_f32() * TREE_ROW
+        let icon = if row.open is .Some(open) { if open { ICON_DOWN } else { ICON_RIGHT } } else { "" }
+        out.push(Item.Press { button: app.Btn {
+            at: rect(at.x + 4.0 + indent, y, at.w - 8.0 - indent, TREE_ROW), label: row.name.clone(), text: row.name.clone(), icon,
+            command: .Some(.TreeClick { path: row.path.clone() }), style: .TreeRow, on: s.in_tree && row.path == chosen,
+            accent: !active.is_empty() && vault.util.same_path(row.path, active),
+        } })
+    }
+    out.push(Item.Edge { at: rect(at.x + at.w, at.y, GAP, at.h) })
+}

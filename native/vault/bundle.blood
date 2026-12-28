@@ -1,0 +1,306 @@
+/// A note and the files it needs, in one zip file.
+namespace vault.bundle
+
+/// Files that are only in here once.
+pub struct Files {
+    pub paths: Vec<str> = []
+    pub bytes: u64 = 0
+}
+
+priv fn Files.add(mut f: Files, path: str) needs { std.sys.Fs } {
+    for known in f.paths {
+        if vault.util.same_path(known, path) { return }
+    }
+    let data = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if data is .Ok(st) {
+        f.bytes += st.len
+    }
+    f.paths.push(path.clone())
+}
+
+/// What to put in besides the note.
+@derive(Copy)
+pub struct Parts {
+    pub images: bool
+    pub notes: bool
+    pub versions: bool
+}
+
+/// Everything a note needs.
+pub struct Bundle {
+    priv note: str
+    // Images in the note.
+    priv own_images: Files = Files {}
+    // These, and those in the linked notes.
+    priv all_images: Files = Files {}
+    /// Notes that are linked to, or needed to calculate.
+    pub notes: Files = Files {}
+    pub versions: Files = Files {}
+    /// Why files for links were not found.
+    pub missing: Vec<str> = []
+    // A link has a folder in it, which counts from the top of the vault.
+    priv from_top: bool = false
+}
+
+/// Why the zip file could not be made.
+pub struct Failed {
+    pub message: str
+}
+
+priv fn has_folder(link: str) -> bool {
+    let name: str = vault.links.target(link)
+    name.contains("/") || name.contains("\\")
+}
+
+/// Finds everything a note needs. `calc` are the notes with values for it.
+pub fn Bundle.find(note: str, text: str, calc: [str], mut finder: vault.links.Finder) -> Bundle needs { std.sys.Fs } {
+    let bundle = Bundle { note: note.clone() }
+    for range in vault.links.find_all(text) {
+        let link: str = text[range.start..range.end].clone()
+        if vault.links.image_name(link).is_some() {
+            if image(mut bundle, note, link, mut finder) is .Some(path) {
+                bundle.own_images.add(path)
+                bundle.all_images.add(path)
+            }
+        } else if !vault.links.target(link).is_empty() {
+            if has_folder(link) {
+                bundle.from_top = true
+            }
+            match finder.find(.Some(note.clone()), link) {
+                .Ok(path) => add_note(mut bundle, path),
+                .Err(e) => miss(mut bundle, e.message()),
+            }
+        }
+    }
+    for path in calc {
+        add_note(mut bundle, path)
+    }
+    // Their own links to notes are not followed, as that could be the whole vault.
+    let notes: Vec<str> = bundle.notes.paths.clone()
+    for path in notes {
+        let read: Option<str> = try vault.util.read_note(path)
+        let .Some(content) = read else { continue }
+        for range in vault.links.find_all(content) {
+            let link: str = content[range.start..range.end].clone()
+            if vault.links.image_name(link).is_none() {
+                if has_folder(link) {
+                    bundle.from_top = true
+                }
+            } else if image(mut bundle, path, link, mut finder) is .Some(found) {
+                bundle.all_images.add(found)
+            }
+        }
+    }
+    for path in vault.versions.files(note) {
+        bundle.versions.add(path)
+    }
+    bundle
+}
+
+priv fn image(mut b: Bundle, note: str, link: str, mut finder: vault.links.Finder) -> Option<str> needs { std.sys.Fs } {
+    if link.contains("[[") && has_folder(link) {
+        b.from_top = true
+    }
+    match finder.find_image(.Some(note.clone()), link) {
+        .Ok(path) => .Some(vault.util.tidy(path)),
+        .Err(e) => {
+            miss(mut b, e.message())
+            .None
+        },
+    }
+}
+
+priv fn add_note(mut b: Bundle, path: str) needs { std.sys.Fs } {
+    let tidied: str = vault.util.tidy(path)
+    if !vault.util.same_path(tidied, vault.util.tidy(b.note)) {
+        b.notes.add(tidied)
+    }
+}
+
+priv fn miss(mut b: Bundle, what: str) {
+    if !b.missing.contains(what) {
+        b.missing.push(what.clone())
+    }
+}
+
+/// How many images belong to these parts, and their size.
+pub fn Bundle.images(b: Bundle, parts: Parts) -> Files {
+    let from: Vec<str> = if parts.notes { b.all_images.paths.clone() } else { b.own_images.paths.clone() }
+    let bytes: u64 = if parts.notes { b.all_images.bytes } else { b.own_images.bytes }
+    Files { paths: from, bytes }
+}
+
+// The name without its ending.
+priv fn stem(path: str) -> str {
+    let name: str = vault.util.file_name(path) ?? ""
+    let dot: u64 = std.text.rfind(name, ".") catch { NotFound { .. } => return name }
+    if dot == 0 { return name }
+    name[0..dot].clone()
+}
+
+priv fn beside(note: str, name: str) -> str {
+    vault.util.join(vault.util.parent(note) ?? "", name)
+}
+
+/// Writes the zip file next to the note, and returns where it is. Never replaces a file. `time`
+/// goes into the name, and `utc_offset` in seconds turns the file times into local ones.
+pub fn Bundle.write(b: Bundle, parts: Parts, time: str, utc_offset: i64) -> str needs { std.sys.Fs } fails { Failed } {
+    let note: str = vault.util.tidy(b.note)
+    let files: Vec<str> = [note.clone()]
+    if parts.images {
+        for path in b.images(parts).paths {
+            files.push(path.clone())
+        }
+    }
+    if parts.notes {
+        for path in b.notes.paths {
+            files.push(path.clone())
+        }
+    }
+    if parts.versions {
+        for path in b.versions.paths {
+            files.push(path.clone())
+        }
+    }
+    let folder: str = vault.util.parent(note) ?? ""
+    let found: Option<str> = vault.links.vault_of(folder)
+    let root: str = folder
+    if b.from_top && found is .Some(v) {
+        root = v.clone()
+    }
+    while !all_under(files, root) {
+        let .Some(up) = vault.util.parent(root) else { fail Failed { message: "The files are on different drives." } }
+        root = up
+    }
+
+    let name: str = stem(note)
+    let top: str = "$name-$time"
+    let number: u64 = 1
+    loop {
+        let path: str = beside(note, "$top.zip")
+        match try std.sys.Fs.open(path, .CreateNew) {
+            .Ok(fd) => {
+                let result = try write_files(fd, top, root, files, found.is_some(), utc_offset)
+                let closed = try std.sys.Fs.close(move fd)
+                let error: Option<str> = .None
+                match result {
+                    .Ok(_) => {},
+                    .Err(e) => error = .Some(e.message.clone()),
+                }
+                if error.is_none() && closed is .Err(e) {
+                    error = .Some(std.text.show(e))
+                }
+                if error is .Some(message) {
+                    // The half zip file. The error that matters is reported below, as in TempoWriter.
+                    let _ = try std.sys.Fs.remove(path)
+                    fail Failed { message: message.clone() }
+                }
+                return path
+            },
+            .Err(e) => {
+                if !(e.kind is .Exists) { fail Failed { message: std.text.show(e) } }
+                number += 1
+                top = "$name-$time-$number"
+            },
+        }
+    }
+}
+
+priv fn all_under(files: [str], root: str) -> bool {
+    for file in files {
+        if !vault.util.is_under(file, root) { return false }
+    }
+    true
+}
+
+// A time and date as a zip file keeps them, or none before 1980.
+@derive(Copy)
+priv struct DosTime {
+    time: u16
+    date: u16
+}
+
+priv fn dos_time(path: str, utc_offset: i64) -> Option<DosTime> needs { std.sys.Fs } {
+    let data = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    let .Ok(st) = data else { return .None }
+    let at = std.time.at_offset(st.modified, utc_offset)
+    let year: i32 = at.date.year
+    if year < 1980 || year > 2107 { return .None }
+    let time: u64 = at.time.hour.to_u64() * 2048 + at.time.minute.to_u64() * 32 + at.time.second.to_u64() / 2
+    let date: u64 = (year - 1980).to_u64() * 512 + at.date.month.to_u64() * 32 + at.date.day.to_u64()
+    .Some(DosTime { time: (time & 65535).to_u16(), date: (date & 65535).to_u16() })
+}
+
+priv fn write_files(fd: std.os.Fd, top: str, root: str, files: [str], is_vault: bool, utc_offset: i64) needs { std.sys.Fs } fails { Failed } {
+    let archive = zip.Archive.new()
+    let times: Vec<Option<DosTime>> = []
+    if is_vault {
+        // Marks the top folder, so that links are found from there.
+        archive.put("$top/.obsidian/", [], .Stored) catch { e => fail Failed { message: std.text.show(e) } }
+        times.push(.None)
+    }
+    for path in files {
+        let relative: str = vault.util.relative_to(path, root) ?? path.clone()
+        let inside: str = relative.replace("\\", "/")
+        let data = try std.sys.Fs.read(path)
+        match data {
+            .Ok(bytes) => {
+                archive.put("$top/$inside", bytes, .Deflated) catch { e => fail Failed { message: "$path: ${std.text.show(e)}" } }
+                times.push(dos_time(path, utc_offset))
+            },
+            .Err(e) => fail Failed { message: std.text.show(e) },
+        }
+    }
+    let out: Vec<u8> = archive.to_bytes()
+    set_times(mut out, times)
+    std.sys.Fs.write_all(fd, out) catch { e => fail Failed { message: std.text.show(e) } }
+}
+
+priv fn read_le(bytes: [u8], at: u64, count: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..count {
+        out += bytes[at + i].to_u64() << (8 * i)
+    }
+    out
+}
+
+priv fn put_le16(mut bytes: Vec<u8>, at: u64, value: u16) {
+    bytes[at] = (value & 255).to_u8()
+    bytes[at + 1] = (value >> 8).to_u8()
+}
+
+// The package writes one fixed time for every entry, so the file times are filled in here. They
+// are not part of any checksum.
+priv fn set_times(mut bytes: Vec<u8>, times: [Option<DosTime>]) {
+    if bytes.len() < 22 { return }
+    let end: u64 = bytes.len() - 22
+    while end > 0 && read_le(bytes, end, 4) != 0x06054b50 {
+        end -= 1
+    }
+    if read_le(bytes, end, 4) != 0x06054b50 { return }
+    let at: u64 = read_le(bytes, end + 16, 4)
+    for i in 0..times.len() {
+        // A very large archive keeps the fixed times.
+        if at + 46 > bytes.len() || read_le(bytes, at, 4) != 0x02014b50 { return }
+        let local: u64 = read_le(bytes, at + 42, 4)
+        if times[i] is .Some(t) && local + 30 <= bytes.len() && read_le(bytes, local, 4) == 0x04034b50 {
+            put_le16(mut bytes, at + 12, t.time)
+            put_le16(mut bytes, at + 14, t.date)
+            put_le16(mut bytes, local + 10, t.time)
+            put_le16(mut bytes, local + 12, t.date)
+        }
+        at += 46 + read_le(bytes, at + 28, 2) + read_le(bytes, at + 30, 2) + read_le(bytes, at + 32, 2)
+    }
+}
+
+/// Such as "18 KB" or "2.1 MB".
+pub fn format_size(bytes: u64) -> str {
+    if bytes < 1000 { return "$bytes bytes" }
+    if bytes < 1000000 {
+        let kb: u64 = (bytes + 500) / 1000
+        return "$kb KB"
+    }
+    let out: str = ""
+    std.text.push_f64_ties_even(mut out, bytes.to_f64() / 1000000.0, 1)
+    "$out MB"
+}

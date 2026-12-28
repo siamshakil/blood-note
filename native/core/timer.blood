@@ -1,0 +1,272 @@
+namespace core.timer
+
+/// Nanoseconds in a second.
+pub const SECOND: u64 = 1_000_000_000
+const POMODORO: u64 = 1_500_000_000_000
+/// Ten hours, in seconds.
+pub const MAX_TARGET: u64 = 36_000
+
+/// Which way the timer counts.
+@derive(Copy, Eq, Show)
+pub enum Mode {
+    CountUp
+    CountDown
+}
+
+/// The settings a pomodoro replaced.
+@derive(Copy, Eq)
+pub struct Usual {
+    pub mode: Mode
+    pub target: u64
+}
+
+/// Writing timer. Times and durations are nanoseconds; `now` is any monotonic clock.
+pub struct Timer {
+    priv mode: Mode
+    priv target: u64
+    priv limit: Option<u64>
+    priv accumulated: u64
+    priv started: Option<u64>
+    priv finished: bool
+    priv before_pomodoro: Option<Usual>
+}
+
+/// A stopped timer that counts up, with a countdown length of 40 minutes.
+pub fn Timer.new() -> Timer {
+    Timer {
+        mode: .CountUp,
+        target: 2400 * SECOND,
+        limit: .None,
+        accumulated: 0,
+        started: .None,
+        finished: false,
+        before_pomodoro: .None,
+    }
+}
+
+/// Which way the timer counts.
+pub fn Timer.mode(t: Timer) -> Mode { t.mode }
+
+/// The countdown length in seconds.
+pub fn Timer.target_seconds(t: Timer) -> u64 { t.target / SECOND }
+
+/// Where counting up ends in seconds, or 0 if it goes on until stopped.
+pub fn Timer.limit_seconds(t: Timer) -> u64 { (t.limit ?? 0) / SECOND }
+
+/// Whether a pomodoro is on.
+pub fn Timer.is_pomodoro(t: Timer) -> bool { t.before_pomodoro.is_some() }
+
+/// Starts a 25-minute countdown. The next reset brings back the usual settings.
+pub fn Timer.start_pomodoro(mut t: Timer, now: u64) {
+    t.reset()
+    t.before_pomodoro = .Some(Usual { mode: t.mode, target: t.target })
+    t.mode = .CountDown
+    t.target = POMODORO
+    t.started = .Some(now)
+}
+
+/// Whether time is passing on it.
+pub fn Timer.is_running(t: Timer) -> bool { t.started.is_some() }
+
+/// Whether it reached its end.
+pub fn Timer.is_finished(t: Timer) -> bool { t.finished }
+
+/// Stopped with time on the clock.
+pub fn Timer.is_paused(t: Timer) -> bool {
+    !t.is_running() && !t.finished && t.accumulated > 0
+}
+
+/// Changing the mode resets the timer.
+pub fn Timer.set_mode(mut t: Timer, mode: Mode) {
+    if t.mode != mode {
+        t.reset()
+        t.mode = mode
+    }
+}
+
+/// Changing the countdown length resets the timer.
+pub fn Timer.set_target_seconds(mut t: Timer, seconds: u64) {
+    let mode = t.mode
+    t.reset()
+    t.mode = mode
+    t.target = std.num.clamp(seconds, 1, MAX_TARGET) * SECOND
+}
+
+/// Changing the end of counting up resets the timer. 0 is no end.
+pub fn Timer.set_limit_seconds(mut t: Timer, seconds: u64) {
+    t.reset()
+    if seconds > 0 {
+        t.limit = .Some(std.num.min(seconds, MAX_TARGET) * SECOND)
+    } else {
+        t.limit = .None
+    }
+}
+
+priv fn end_of(t: Timer) -> Option<u64> {
+    match t.mode {
+        .CountUp => t.limit,
+        .CountDown => .Some(t.target),
+    }
+}
+
+/// Starts or pauses. A finished timer starts over.
+pub fn Timer.toggle(mut t: Timer, now: u64) {
+    if t.is_running() {
+        t.accumulated = t.elapsed(now)
+        t.started = .None
+    } else {
+        if t.finished { t.reset() }
+        t.started = .Some(now)
+    }
+}
+
+/// Stops and clears, and ends a pomodoro.
+pub fn Timer.reset(mut t: Timer) {
+    t.accumulated = 0
+    t.started = .None
+    t.finished = false
+    if t.before_pomodoro is .Some(usual) {
+        t.mode = usual.mode
+        t.target = usual.target
+    }
+    t.before_pomodoro = .None
+}
+
+/// Returns true once, at the moment a countdown reaches zero or counting up its end.
+pub fn Timer.tick(mut t: Timer, now: u64) -> bool {
+    if end_of(t) is .Some(end) && t.is_running() && t.elapsed(now) >= end {
+        t.accumulated = end
+        t.started = .None
+        t.finished = true
+        return true
+    }
+    false
+}
+
+/// Running time so far, without pauses.
+pub fn Timer.elapsed(t: Timer, now: u64) -> u64 {
+    let running: u64 = 0
+    if t.started is .Some(s) && now > s { running = now - s }
+    t.accumulated + running
+}
+
+priv fn two(n: u64) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+/// The time to show, as `HH:MM:SS`.
+pub fn Timer.display(t: Timer, now: u64) -> str {
+    let secs: u64 = match t.mode {
+        .CountUp => t.elapsed(now) / SECOND,
+        // Round up, so a countdown shows 00:00:00 only when it is really over.
+        .CountDown => {
+            let elapsed = t.elapsed(now)
+            let left: u64 = 0
+            if t.target > elapsed { left = t.target - elapsed }
+            (left / 1_000_000 + 999) / 1000
+        }
+    }
+    "${two(secs / 3600)}:${two(secs / 60 % 60)}:${two(secs % 60)}"
+}
+
+/// Time since the last log, such as `+30s` or `+1m 30s`.
+pub fn format_gap(seconds: u64) -> str {
+    let parts: Vec<str> = []
+    let h = seconds / 3600
+    let m = seconds / 60 % 60
+    let s = seconds % 60
+    if h > 0 { parts.push("${h}h") }
+    if m > 0 { parts.push("${m}m") }
+    if s > 0 { parts.push("${s}s") }
+    let out: str = "+"
+    out.push(std.text.join(parts, " "))
+    out
+}
+
+priv fn parse_clock(text: str) -> Option<u64> {
+    let parts: Vec<u64> = []
+    for part in std.text.split(text, ":") {
+        let n = std.num.parse_u64(core.trim(part)) catch { std.Malformed {..} => { return .None }
+            std.Overflow {..} => { return .None } }
+        // Far above the longest length, and safe to multiply.
+        parts.push(std.num.min(n, 1_000_000_000))
+    }
+    if parts.len() == 2 { return .Some(parts[0] * 60 + parts[1]) }
+    if parts.len() == 3 { return .Some(parts[0] * 3600 + parts[1] * 60 + parts[2]) }
+    .None
+}
+
+priv fn after_space(text: str, from: u64) -> u64 {
+    let at: u64 = from
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        if !std.text.is_whitespace(d.c) { break }
+        at += d.len
+    }
+    at
+}
+
+// What a number without a unit means: `1h 30` is 30 minutes, `1m 30` is 30 seconds.
+priv fn parse_units(text: str) -> Option<f64> {
+    let total: f64 = 0.0
+    let default_unit: f64 = 60.0
+    let at: u64 = 0
+    while at < text.len() {
+        let end: u64 = at
+        while end < text.len() {
+            let b = text.byte(end)
+            if !(std.text.is_ascii_digit(b) || b == '.') { break }
+            end += 1
+        }
+        let number = std.num.parse_f64(text[at..end]) catch { std.Malformed {..} => { return .None } }
+        let word_start = after_space(text, end)
+        let word: u64 = word_start
+        while word < text.len() {
+            let d = std.text.decode_char(text, word)
+            if !std.text.is_alphabetic(d.c) { break }
+            word += d.len
+        }
+        let name: str = text[word_start..word]
+        let unit: f64 = 0.0
+        if name == "" {
+            unit = default_unit
+        } else if name == "h" || name == "hr" || name == "hour" || name == "hours" {
+            unit = 3600.0
+        } else if name == "m" || name == "min" || name == "mins" || name == "minute" || name == "minutes" {
+            unit = 60.0
+        } else if name == "s" || name == "sec" || name == "secs" || name == "second" || name == "seconds" {
+            unit = 1.0
+        } else {
+            return .None
+        }
+        total += number * unit
+        default_unit = if unit == 3600.0 { 60.0 } else { 1.0 }
+        at = after_space(text, word)
+    }
+    .Some(total)
+}
+
+/// Reads a length such as `27s`, `5m`, `1h 30m`, `1:30` or `40`, in seconds. A number on its own is in minutes.
+pub fn parse_length(text: str) -> Option<u64> {
+    let lower = std.text.lower(core.trim(text))
+    let seconds: f64 = 0.0
+    if lower.contains(":") {
+        let .Some(n) = parse_clock(lower) else { return .None }
+        seconds = n.to_f64()
+    } else {
+        let .Some(n) = parse_units(lower) else { return .None }
+        seconds = n
+    }
+    if !(seconds >= 1.0) { return .None }
+    if seconds >= MAX_TARGET.to_f64() { return .Some(MAX_TARGET) }
+    .Some(std.num.min(std.f64.round(seconds).to_u64(), MAX_TARGET))
+}
+
+/// The opposite of `parse_length`: `40 min`, `27 s` or `1 min 30 s`.
+pub fn format_length(seconds: u64) -> str {
+    let m = seconds / 60
+    let s = seconds % 60
+    if m == 0 { return "$s s" }
+    if s == 0 { return "$m min" }
+    "$m min $s s"
+}

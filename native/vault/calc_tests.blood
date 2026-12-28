@@ -1,0 +1,546 @@
+namespace vault.calc
+
+priv struct Ran {
+    out: str
+    outcome: Outcome
+}
+
+priv struct TestNote {
+    name: str
+    text: str
+}
+
+priv fn note(name: str, text: str) -> TestNote { TestNote { name: name.clone(), text: text.clone() } }
+
+// Calculates the first note. The others can be linked to.
+priv fn run(notes: [TestNote]) -> Result<Ran, Vec<str>> {
+    let text: str = notes[0].text.clone()
+    let key: str = "${notes[0].name}.md"
+    let done = calculate(key, text) { _, link =>
+        let found: Option<str> = .None
+        for n in notes {
+            if n.name == link { found = .Some(n.text.clone()) }
+        }
+        match found {
+            .Some(t) => Result.Ok(Fetched { key: "$link.md", text: t.clone() }),
+            .None => Result.Err("note \"$link\" not found"),
+        }
+    }
+    match done {
+        .Ok(outcome) => .Ok(Ran { out: apply(text, outcome.edits), outcome: outcome.clone() }),
+        .Err(e) => .Err(e.clone()),
+    }
+}
+
+priv fn ran(notes: [TestNote]) -> Ran {
+    match run(notes) {
+        .Ok(r) => r.clone(),
+        .Err(e) => Ran { out: std.text.join(e, "; "), outcome: Outcome { values: 999999 } },
+    }
+}
+
+priv fn run_one(text: str) -> Ran { ran([note("main", text)]) }
+
+priv fn calc(text: str) -> str needs { std.test.Asserts } {
+    let first = run_one(text)
+    std.test.assert_eq("errors: ${first.out}", first.outcome.values != 999999, true)
+    // A second run changes nothing.
+    let again = run_one(first.out)
+    std.test.assert_eq("second run: ${first.out}", again.outcome.edits.len(), 0)
+    first.out.clone()
+}
+
+priv fn failed(notes: [TestNote]) -> Vec<str> {
+    match run(notes) {
+        .Ok(_) => [],
+        .Err(e) => e.clone(),
+    }
+}
+
+priv fn errors(text: str) -> Vec<str> { failed([note("main", text)]) }
+
+priv fn table(lines: str) -> str { "```table\n$lines\n```\n" }
+
+priv fn strs(items: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        out.push(item.clone())
+    }
+    out
+}
+
+// The result of one formula.
+priv fn value_of(formula: str) -> str needs { std.test.Asserts } {
+    let out: str = calc(table("x = $formula"))
+    let lines: Vec<str> = std.text.split(out, "\n")
+    let line: str = lines[1].clone()
+    let parts: Vec<str> = std.text.split(line, "  ==> ")
+    if parts.len() < 2 { return line }
+    parts[1].clone()
+}
+
+priv fn error_of(formula: str) -> str needs { std.test.Asserts } {
+    let found: Vec<str> = errors(table("x = $formula"))
+    std.test.assert_eq("one error for $formula", found.len(), 1)
+    let first: str = found[0].clone()
+    std.test.assert_eq(first, first.starts_with("Line 2: "), true)
+    first[8..first.len()].clone()
+}
+
+test "calc: t1 t2 t3 results in the table and the text" {
+    let text: str = "```table\nvar = 56\nvar2 = var * 5%\n```\nIt is {var2}.\n"
+    let out: str = calc(text)
+    std.test.assert_eq("first", out, "```table\nvar = 56\nvar2 = var * 5%  ==> 2.8\n```\nIt is {var2 = 2.8}.\n")
+    let next: str = calc(out.replace("56", "100"))
+    assert(next.contains("5%  ==> 5\n") && next.contains("{var2 = 5}"))
+}
+
+test "calc: the example in the prd" {
+    let main: str = "```table\n# plate\nvar = 10\nvar2 = var * 5\nthk = [[motor-plate]].thickness\n```\n\nWe need {var2} hours. The plate is {thk} mm, the motor side {[[motor-plate]].thickness} mm.\n"
+    let other: str = table("thickness = 6")
+    let done = ran([note("main", main), note("motor-plate", other)])
+    std.test.assert_eq("out", done.out, "```table\n# plate\nvar = 10\nvar2 = var * 5  ==> 50\nthk = [[motor-plate]].thickness  ==> 6\n```\n\nWe need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-plate]].thickness = 6} mm.\n")
+    std.test.assert_eq("edits", done.outcome.edits.len(), 5)
+    std.test.assert_eq("warnings", done.outcome.warnings, 0)
+}
+
+priv fn check_value(formula: str, expected: str) needs { std.test.Asserts } {
+    std.test.assert_eq(formula, value_of(formula), expected.clone())
+}
+
+test "calc: formulas" {
+    check_value("1 + 2 * 3", "7")
+    check_value("(1 + 2) * 3", "9")
+    check_value("10 - 4 - 3", "3")
+    check_value("100 / 10 / 5", "2")
+    check_value("2 ^ 3 ^ 2", "512")
+    check_value("-2^2", "-4")
+    check_value("2^-1", "0.5")
+    check_value("3 * -2", "-6")
+    check_value("--2", "2")
+    check_value("5%", "0.05")
+    check_value("10 + 5%", "10.05")
+    check_value("(20 + 30)%", "0.5")
+    check_value("sqrt(16) + abs(-3)", "7")
+    check_value("min(3, 1, 2) + max(3, 1, 2)", "4")
+    check_value("round(2.5) + floor(2.9) + ceil(2.1)", "8")
+    check_value("sin(rad(30))", "0.5")
+    check_value("sin(pi) + cos(rad(90)) + tan(pi)", "0")
+    check_value("sin(1e-20) * 1e20", "1")
+    check_value("tan(rad(45))", "1")
+    check_value(".5 + 1.", "1.5")
+    check_value("sum(1, 2, 3) + sum(4)", "10")
+    check_value("diff(5, 7)", "-2")
+    check_value("multi(2, 3, 4)", "24")
+    check_value("div(9, 2)", "4.5")
+    check_value("avg(1, 2, 6)", "3")
+    check_value("1.5e3 * 1", "1500")
+}
+
+priv fn check_number(number: f64, expected: str) needs { std.test.Asserts } {
+    std.test.assert_eq(expected, format_number(number), expected.clone())
+}
+
+test "calc: numbers are short but keep their size" {
+    check_number(0.1 + 0.2, "0.3")
+    check_number(1.0 / 3.0, "0.333")
+    check_number(15.1234, "15.123")
+    check_number(15.1236, "15.124")
+    check_number(25.45, "25.45")
+    check_number(1234567.0, "1234567")
+    check_number(1234567.8912, "1234567.891")
+    check_number(999.9999, "1000")
+    check_number(-0.0, "0")
+    check_number(-0.0001, "0")
+    check_number(-2.50, "-2.5")
+    check_number(0.0004, "0")
+    check_number(0.0005001, "0.001")
+    check_number(3.0000000000000004, "3")
+    check_number(1000000000000000.0, "1000000000000000")
+}
+
+// Not in the Rust: what Rust prints for large numbers and for ties.
+test "calc: large numbers have no exponent and ties go to even" {
+    check_number(1180591620717411303424.0, "1180591620717411300000")
+    check_number(-1180591620717411303424.0, "-1180591620717411300000")
+    check_number(0.0625, "0.062")
+    check_number(0.1875, "0.188")
+    check_number(10000000000000000000000.0, "10000000000000000000000")
+}
+
+test "calc: t5 order does not matter even between tables" {
+    let out: str = calc("```table\nb = a * 2\n```\n{a} {b}\n```table\na = 3\n```")
+    assert(out.contains("b = a * 2  ==> 6\n") && out.contains("{a = 3} {b = 6}"))
+}
+
+test "calc: t6 circles are reported once" {
+    std.test.assert_eq("circles", errors(table("a = b\nb = a\nc = a + b\nd = d")), strs(["Line 2: circular: a > b > a", "Line 5: circular: d > d"]))
+}
+
+test "calc: t7 all errors are listed" {
+    let text: str = "```table\nvar = 5\nx = nope * 2\ny = 3 *\nz = 1 / 0\nvar = 6\nw = y + 1\nwhat\n2b = 3\n```\n{var} {gone = 5} {[[no]].x}\n"
+    let found: Vec<str> = errors(text)
+    std.test.assert_eq(std.text.join(found, "|"), found, strs(["Line 3: \"nope\" is not defined", "Line 4: expected a value after \"*\"", "Line 5: division by zero", "Line 6: \"var\" is already defined on line 2", "Line 8: expected \"name = expression\"", "Line 9: \"2b\" can't be used as a name", "Line 11: \"gone\" is not defined", "Line 11: note \"no\" not found"]))
+}
+
+priv fn check_error(formula: str, expected: str) needs { std.test.Asserts } {
+    std.test.assert_eq(formula, error_of(formula), expected.clone())
+}
+
+test "calc: formulas that cannot be read" {
+    check_error("2 * (3 + 4", "expected \")\" after \"4\"")
+    check_error("2 3", "expected an operator before \"3\"")
+    check_error("10 % 3", "expected an operator before \"3\"")
+    check_error("2)", "unexpected \")\"")
+    check_error("2 & 3", "unexpected \"&\"")
+    check_error("foo(3)", "there is no function \"foo\"")
+    check_error("sqrt(1, 2)", "\"sqrt\" takes one value")
+    check_error("diff(1)", "\"diff\" takes two values")
+    check_error("div(1, 2, 3)", "\"div\" takes two values")
+    check_error("div(1, 0)", "division by zero")
+    check_error("min()", "expected a value after \"(\"")
+    check_error("[[a]] + 1", "expected \".\" after \"[[a]]\"")
+    check_error("sqrt(-1)", "the result is not a finite number")
+    check_error("tan(rad(90))", "the result is not a finite number")
+    check_error("10^400", "the result is not a finite number")
+    check_error("1 / (2 - 2)", "division by zero")
+    let deep: str = std.text.repeat("(", 100000)
+    let found: Vec<str> = errors(table("x = $deep"))
+    assert(found.len() == 1 && found[0].starts_with("Line 2: too many brackets"))
+    let long: str = std.text.repeat("1+", 49999)
+    let out: str = run_one(table("x = ${long}1")).out.clone()
+    assert(out.ends_with("  ==> 50000\n```\n"))
+}
+
+test "calc: thousands of variables in a row" {
+    let lines: str = ""
+    for i in 0..20000 {
+        let next: u64 = i + 1
+        lines.push("v$i = v$next + 1\n")
+    }
+    let text: str = table("${lines}v20000 = 0")
+    let done = run_one(text)
+    assert(done.out.contains("v0 = v1 + 1  ==> 20000\n"))
+}
+
+priv fn check_result(lines: str, expected: str) needs { std.test.Asserts } {
+    let want: str = table(expected).replace("\n\n```", "\n```")
+    let out: str = calc(table(lines)).replace("\n\n```", "\n```")
+    std.test.assert_eq("$lines -> $out", out, want)
+}
+
+test "calc: results are after their formulas" {
+    check_result("x = 2*3", "x = 2*3  ==> 6")
+    check_result("x = 2*3 ==>5", "x = 2*3 ==>6")
+    check_result("x = 2*3  ==>", "x = 2*3  ==> 6")
+    check_result("x = 2*3  # http://a.b", "x = 2*3  # http://a.b  ==> 6")
+    check_result("x = 2*3  # six  ==> 5", "x = 2*3  # six  ==> 6")
+    check_result("x = 2*3  ==> 5  # six", "x = 2*3  # six  ==> 6")
+    check_result("x = 2*3  # a ==> b", "x = 2*3  # a ==> b  ==> 6")
+    check_result("x = 10", "x = 10")
+    check_result("x = -10", "x = -10")
+    // Results that lost their formula.
+    check_result("x = 10  ==> 6", "x = 10")
+    check_result("x = 10  # c  ==> 6", "x = 10  # c")
+    // From version 0.9.3, on the line below.
+    check_result("x = 2*3\n==> 5", "x = 2*3  ==> 6")
+    check_result("x = 2*3\n==>", "x = 2*3  ==> 6")
+    check_result("x = 2*3\n  ==>5  # c", "x = 2*3  ==> 6\n# c")
+    check_result("x = 10\n==> 6", "x = 10")
+    check_result("==> 6\nx = 2*3\n==> 6\n==> 6\ny = 1", "x = 2*3  ==> 6\ny = 1")
+    // From version 0.9.1.
+    check_result("x = 2*3    //5", "x = 2*3  ==> 6")
+    check_result("x = 2*3//", "x = 2*3  ==> 6")
+    check_result("x = 2*3    //6  # six", "x = 2*3  # six  ==> 6")
+    check_result("x = 10    //9  # c", "x = 10  # c")
+    check_result("x = 10 // my note", "x = 10 // my note")
+    check_result("  # only // text ==> 5", "  # only // text ==> 5")
+    check_result("", "")
+    std.test.assert_eq("errors", errors(table("x = 2*3  ==> six\n==> six\ny = nope")), strs(["Line 2: Use # for comments", "Line 3: Use # for comments", "Line 4: \"nope\" is not defined"]))
+}
+
+test "calc: finds results to show at the right" {
+    let text: str = "```table\nx = 2*3   ==> 6\ny = 1  # c ==> 5 \n# ==> 1\nz = 1 ==>\n==> 6\n```\n==> 7\n"
+    let found = results(text)
+    std.test.assert_eq("count", found.len(), 2)
+    std.test.assert_eq("before 0", text[found[0].line..found[0].formula_end].clone(), "x = 2*3 ")
+    std.test.assert_eq("result 0", text[found[0].arrow..found[0].end].clone(), "==> 6")
+    std.test.assert_eq("before 1", text[found[1].line..found[1].formula_end].clone(), "y = 1  # c")
+    std.test.assert_eq("result 1", text[found[1].arrow..found[1].end].clone(), "==> 5 ")
+}
+
+test "calc: only new values are counted" {
+    let first = run_one(table("x = 2*3    //6"))
+    std.test.assert_eq("values", first.outcome.values, 1)
+    std.test.assert_eq("edits", first.outcome.edits.len(), 2)
+    let second = run_one(table("x = 2  ==> 6"))
+    std.test.assert_eq("values", second.outcome.values, 0)
+    std.test.assert_eq("edits", second.outcome.edits.len(), 1)
+}
+
+test "calc: t13 other text after slashes is kept" {
+    std.test.assert_eq("error", error_of("2 * 3 // my note"), "Use # for comments")
+}
+
+priv const DONE_TABLE: str = "```table\nx = 1 + 1  ==> 2\n```\n"
+
+priv fn check_left(text: str) needs { std.test.Asserts } {
+    let whole: str = "$DONE_TABLE$text"
+    std.test.assert_eq(text, calc(whole), whole.clone())
+}
+
+priv fn check_used(text: str) needs { std.test.Asserts } {
+    let out: str = calc("$DONE_TABLE$text")
+    assert(out.ends_with(text.replace("{x}", "{x = 2}")))
+}
+
+test "calc: t12 code and math are left alone" {
+    check_left("`{x}` and ``a ` {x}``")
+    check_left("$$a {x} b$$ and $$$$\n{x}\n\n{x}$$$$")
+    check_left("```\n{x}\n```")
+    check_left("~~~rust\n{x}\n```\n{x}\n~~~")
+    check_left("````markdown\n```table\nx = 5\n```\n{x}\n````")
+    check_left("> ```\n> {x}\n> ```")
+    check_left("{x y} {x = five} {} {1} {x-1}")
+    check_left("```\n{x}")
+    // These only look like code or math.
+    check_used("costs $$5, {x}, $$6")
+    check_used("a ` b {x}")
+    check_used("\\$$a {x} b$$")
+    check_used("`a\n\n{x} `")
+    check_used("> ```\n{x}")
+}
+
+priv fn check_changed(old: str, new: str) needs { std.test.Asserts } {
+    std.test.assert_eq(old, calc("$DONE_TABLE$old"), "$DONE_TABLE$new")
+}
+
+test "calc: only the value in the text changes" {
+    check_changed("{x=5}", "{x=2}")
+    check_changed("{x =   -5.5 }", "{x =   2 }")
+    check_changed("{x = }", "{x = 2}")
+    check_changed("{x=}", "{x= 2}")
+    check_changed("{ x }", "{ x = 2}")
+}
+
+test "calc: pi works in the text and in formulas" {
+    let out: str = calc("${table("area = pi * 10^2")}{pi} {pi = 3} {area}")
+    assert(out.contains("10^2  ==> 314.159\n"))
+    assert(out.ends_with("{pi = 3.142} {pi = 3.142} {area = 314.159}"))
+    std.test.assert_eq("pi", errors(table("pi = 3")), strs(["Line 2: \"pi\" already has a value"]))
+}
+
+test "calc: unknown names may be ordinary text" {
+    let text: str = "${table("x = 1 + 1  ==> 2")}{who} and {what}"
+    let done = run_one(text)
+    std.test.assert_eq("out", done.out, text)
+    std.test.assert_eq("warnings", done.outcome.warnings, 2)
+}
+
+test "calc: an unfinished table is one error" {
+    std.test.assert_eq("errors", errors("{x = 1}\n```table\nx = 5\n\nMore text.\nAnd more."), strs(["Line 2: this table block has no end (```)"]))
+}
+
+test "calc: names in other scripts" {
+    // With a vowel sign and a conjunct, whose marks are not letters.
+    let out: str = calc("${table("দৈর্ঘ্য = 4\nক্ষেত্র = দৈর্ঘ্য ^ 2\nVar = 1\nvar = 2")}মোট {ক্ষেত্র} মিমি {Var}")
+    assert(out.contains("^ 2  ==> 16\n"))
+    assert(out.ends_with("মোট {ক্ষেত্র = 16} মিমি {Var = 1}"))
+}
+
+test "calc: t8 t9 values through several notes" {
+    let a: str = table("x = [[b]].y * 2")
+    let b: str = table("y = [[c]].z + own  ==> 999\nown = 1\nbad = 1 / 0\nbad2 = = 3\ntwice = 1\ntwice = 2")
+    let c: str = table("z = 10 / 4  ==> 111\nback = [[main]].x")
+    let done = ran([note("main", a), note("b", b), note("c", c)])
+    assert(done.out.contains("==> 7\n"))
+}
+
+test "calc: errors in other notes" {
+    let b: str = table("bad = 1 / 0\ntwice = 1\ntwice = 2\nloop = [[main]].l\nok = 1")
+    let main: str = table("a = [[b]].bad\nb = [[b]].twice\nc = [[b]].nope\nd = [[gone]].x\nl = [[b]].loop\ne = [[b]].ok")
+    let found: Vec<str> = failed([note("main", main), note("b", b)])
+    std.test.assert_eq(std.text.join(found, "|"), found, strs(["Line 4: \"nope\" is not defined in b.md", "Line 5: note \"gone\" not found", "Line 6: circular: l > [[b]].loop > l", "b.md, line 2: division by zero", "b.md, line 4: \"twice\" is already defined on line 3"]))
+}
+
+priv fn check_needed(text: str, needed: bool) needs { std.test.Asserts } {
+    std.test.assert_eq(text, is_needed(text), needed)
+}
+
+test "calc: only notes with calc content are processed" {
+    check_needed("plain {x} {y = 5} [[note]]", false)
+    check_needed("```rust\nlet x = 5;\n```", false)
+    check_needed("````md\n```table\nx = 5\n```\n````", false)
+    check_needed("`{[[note]].x}`", false)
+    check_needed("see {[[note]].x}", true)
+    check_needed("see {[[note]].x = 5}", true)
+    check_needed("```table\n```", true)
+}
+
+test "calc: places move with the text" {
+    let text: str = "ab 12345 cd"
+    let edits: Vec<Edit> = [
+        Edit { range: vault.util.Span { start: 2, end: 2 }, text: "XX" },
+        Edit { range: vault.util.Span { start: 3, end: 8 }, text: "7" },
+    ]
+    std.test.assert_eq("apply", apply(text, edits), "abXX 7 cd")
+    let places: Vec<u64> = [0, 2, 3, 4, 6, 8, 9, 11]
+    let got: Vec<u64> = []
+    for at in places {
+        got.push(moved(at, edits))
+    }
+    let want: Vec<u64> = [0, 2, 5, 6, 6, 6, 7, 9]
+    std.test.assert_eq("moved", got, want)
+}
+
+// `|` is the cursor.
+priv fn typing(text: str) -> Option<Typing> {
+    let at: u64 = std.text.find(text, "|") catch { NotFound { .. } => 0 }
+    typing_at("${text[0..at]}${text[at + 1..text.len()]}", at)
+}
+
+priv fn check_typing(text: str, wanted: Wanted, typed: str, ending: str) needs { std.test.Asserts } {
+    let at: u64 = std.text.find(text, "|") catch { NotFound { .. } => 0 }
+    let plain: str = "${text[0..at]}${text[at + 1..text.len()]}"
+    let found = typing(text)
+    std.test.assert_eq("found in $text", found.is_some(), true)
+    let .Some(t) = found else { return }
+    std.test.assert_eq("wanted in $text", t.wanted == wanted, true)
+    std.test.assert_eq("typed in $text", plain[t.range.start..t.range.end].clone(), typed.clone())
+    std.test.assert_eq("ending in $text", t.ending, ending.clone())
+}
+
+priv fn variable(link: str) -> Wanted {
+    .Variable { link: if link.is_empty() { .None } else { .Some(link.clone()) } }
+}
+
+priv fn check_nothing(text: str) needs { std.test.Asserts } {
+    std.test.assert_eq(text, typing(text).is_none(), true)
+}
+
+test "calc: knows what is being typed" {
+    // In the text.
+    check_typing("a {th|", variable(""), "th", "}")
+    check_typing("a {|", variable(""), "", "}")
+    check_typing("a {|}", variable(""), "", "")
+    check_typing("a {t|h = 5} b", variable(""), "th", "")
+    check_typing("a {[[my note]].t|", variable("my note"), "t", "}")
+    check_typing("a {[[my no|", .Note, "my no", "]].")
+    check_typing("a [[my no|", .Note, "my no", "]]")
+    check_typing("a [[my no|]]", .Note, "my no", "")
+    // In a table that has no end yet.
+    check_typing("```table\na = 1\nb = 2 * a|", variable(""), "a", "")
+    check_typing("```table\nb = [[n]].|", variable("n"), "", "")
+    check_typing("```table\nb = 2 + [[|\n```\n", .Note, "", "]].")
+    check_typing("```table\nক্ষেত্র = sqrt(দৈর্ঘ্|\n```", variable(""), "দৈর্ঘ্", "")
+    check_nothing("a word|")
+    check_nothing("x = wor|")
+    check_nothing("`{th|`")
+    check_nothing("```rust\nlet a = b|\n```")
+    check_nothing("$$a {th|}$$")
+    check_nothing("```table\nna|")
+    check_nothing("```table\na = 2 * |")
+    check_nothing("```table\na = 2e|")
+    check_nothing("```table\na = 2  # th|")
+    check_nothing("```table\n# [[no|")
+    check_nothing("```table\na = 2 * 3  ==> th|")
+    assert(typing_at("[[note|label]]", 9).is_none())
+}
+
+test "calc: names of an unfinished table" {
+    let text: str = "```table\na = 1\nb = a *  ==> 5\n# c = 1\n```\nd = 1\n```table\ne = 2\na = 3\n"
+    std.test.assert_eq("names", variable_names(text), strs(["a", "b", "e"]))
+}
+
+test "calc: variables can be set in the text" {
+    let text: str = "Use {set thk = 8} mm, so {set area = thk * width}.\n\n```table\nwidth = 20\ndouble = area * 2\n```\n{area} and { set  half=area/2 } and {pi}\n"
+    let out: str = "Use {set thk = 8} mm, so {set area = thk * width ==> 160}.\n\n```table\nwidth = 20\ndouble = area * 2  ==> 320\n```\n{area = 160} and { set  half=area/2 ==> 80 } and {pi = 3.142}\n"
+    std.test.assert_eq("first", calc(text), out)
+    // A new value updates everything, and a plain number loses its result.
+    let next: str = calc(out.replace("thk = 8", "thk = 10").replace("area/2", "7"))
+    assert(next.contains("width ==> 200}") && next.contains("half=7 }"))
+    // Other notes can use it.
+    std.test.assert_eq("other", ran([note("main", "{[[b]].x}"), note("b", "{set x = 2 + 3}")]).out, "{[[b]].x = 5}")
+    assert(is_needed("{set x = 1 + 1}") && !is_needed("{set} {x}"))
+    let words: str = "a {set x = 2 * 3 ==> 6} b {x = 6}"
+    std.test.assert_eq("counting", for_counting(words, vault.util.Span { start: 0, end: words.len() }), "a x b x")
+    std.test.assert_eq("names", variable_names("{set a = 1}\n```table\nb = 2\n```\n{set c = a}"), strs(["a", "b", "c"]))
+}
+
+priv fn check_unchanged(text: str) needs { std.test.Asserts } {
+    std.test.assert_eq(text, calc(text), text.clone())
+}
+
+test "calc: only real settings in the text count" {
+    // Ordinary text, code and math.
+    check_unchanged("{set of parts = many}")
+    check_unchanged("{set}")
+    check_unchanged("{set x}")
+    check_unchanged("{reset x = 1 + 1}")
+    check_unchanged("`{set x = 1 + 1}`")
+    check_unchanged("```\n{set x = 1 + 1}\n```")
+    check_unchanged("$$$${set x = 1 + 1}$$$$")
+    // A variable that is called "set".
+    let named_set: str = "${table("set = 5")}{set = 1}"
+    std.test.assert_eq("set", calc(named_set), "${table("set = 5")}{set = 5}")
+    std.test.assert_eq("bad name", errors("a\n{set 2x = 1}"), strs(["Line 2: \"2x\" can't be used as a name"]))
+    std.test.assert_eq("circle", errors("{set x = x + 1}").len(), 1)
+    std.test.assert_eq("twice", errors("{set x = 1}\n```table\nx = 2\n```").len(), 1)
+    std.test.assert_eq("pi", errors("{set pi = 3}").len(), 1)
+}
+
+test "calc: suggests in a setting" {
+    let first = typing("a {set area = 2 * th|}")
+    std.test.assert_eq("first", first.is_some(), true)
+    if first is .Some(t) {
+        assert(t.wanted == variable("") && t.ending == "")
+        std.test.assert_eq("defines", t.defines, .Some("area"))
+    }
+    let second = typing("{set a = [[mo|")
+    std.test.assert_eq("second", second.is_some(), true)
+    if second is .Some(t) {
+        assert(t.wanted == .Note && t.ending == "]].")
+    }
+    check_nothing("{set th|")
+    check_nothing("{set a = 2 ==> 5th|")
+    check_nothing("{set a = 2} th|")
+    check_nothing("`{set a = th|`")
+}
+
+test "calc: what is not defined is zero" {
+    let text: str = "${table("a =\nb = nope + 2  # c\nc = inf + nope\nd = [[main]].gone * 5\ne = a + 1")}{old = 7} {who} {[[b]].x} {set f = }\n"
+    let done = ran([note("main", text), note("b", "nothing")])
+    let expected: str = "${table("a =  ==> 0\nb = nope + 2  # c  ==> 2\nc = inf + nope  ==> 0\nd = [[main]].gone * 5  ==> 0\ne = a + 1  ==> 1")}{old = 0} {who} {[[b]].x = 0} {set f = ==> 0 }\n"
+    std.test.assert_eq(done.out, done.out, expected)
+    std.test.assert_eq("undefined", done.outcome.undefined, strs(["nope", "inf", "gone", "old", "x"]))
+    std.test.assert_eq("warnings", done.outcome.warnings, 1)
+    // A second run changes nothing, and a value replaces the 0.
+    let again = ran([note("main", done.out), note("b", "")])
+    std.test.assert_eq("again", again.outcome.edits.len(), 0)
+    std.test.assert_eq("value", calc(table("a = 4  ==> 0\ne = a + 1  ==> 1")), table("a = 4\ne = a + 1  ==> 5"))
+    // With another problem, it is in the list.
+    std.test.assert_eq("list", errors(table("a = nope\nb = 1 / nope")), strs(["Line 2: \"nope\" is not defined", "Line 3: \"nope\" is not defined", "Line 3: division by zero"]))
+}
+
+test "calc: clearing leaves what was written" {
+    let text: str = "${table("w = 2\nx = 2*3  # six\ny =\nz = [[main]].x / 4")}{x} {pi} {set k = x * 2} {who}"
+    let out: str = calc(text)
+    assert(out.contains("==> 6") && out.contains("==> 12"))
+    std.test.assert_eq("cleared", apply(out, clear(out)), text)
+    std.test.assert_eq("nothing", clear(text).len(), 0)
+    // Results in older formats, and in a note with errors.
+    let old: str = "```table\nx = 2*3    //6  # six\ny = 1 +\n==> 7\n```\n`{x = 5}` {x = 6}"
+    let new: str = "```table\nx = 2*3  # six\ny = 1 +\n```\n`{x = 5}` {x}"
+    std.test.assert_eq("old", apply(old, clear(old)), new)
+    // Not in a note without Calc.
+    std.test.assert_eq("no calc", clear("{a = 5} ==> 6").len(), 0)
+}
+
+// Not in the Rust tests: only the values and tables within the part count.
+test "calc: counting a part of the text" {
+    let text: str = "one {x = 6} two\n```table\nx = 6\n```\nthree {x = 6} four"
+    let first: u64 = std.text.find(text, "two") catch { NotFound { .. } => 0 }
+    std.test.assert_eq("start", for_counting(text, vault.util.Span { start: 0, end: first }), "one x ")
+    std.test.assert_eq("end", for_counting(text, vault.util.Span { start: first, end: text.len() }), "two\n\nthree x four")
+    std.test.assert_eq("middle", for_counting(text, vault.util.Span { start: 0, end: 3 }), "one")
+}

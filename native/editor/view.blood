@@ -1,0 +1,206 @@
+namespace editor
+
+// Drawing: only the rows of the frame, as marks and text runs on one node.
+
+/// The id to give `Cmds.focus` for a widget drawn with `key` at the root; nested, use the same path.
+pub fn focus_id(key: str) -> ui.Id { ui.key(key) }
+
+priv fn to_input(dragging: bool, move e: ui.InputEvent) -> Option<editor.Input> {
+    let x = e.x
+    let y = e.y
+    let mods = e.mods
+    let time_ns = e.time_ns
+    match move e.kind {
+        .Down { button, clicks } => if button == .Left { .Some(Input.Down { x, y, mods, clicks, time_ns }) } else { .None }
+        .Move => .Some(Input.Move { x, y })
+        .Up { button: _ } | .Cancel => .Some(Input.Up)
+        .Leave => .Some(Input.Leave)
+        .Wheel { dx, dy, precise } => .Some(Input.Wheel { dx, dy, precise, mods, time_ns })
+        .Key { key, repeat: _ } => if wants(key, mods) { .Some(Input.Key { key, mods, time_ns }) } else { .None }
+        .Text { text } => .Some(Input.Text { text, time_ns })
+        .Composing { text, caret: _ } => .Some(Input.Compose { text })
+        .Focus => .Some(Input.Focus)
+        .Blur => .Some(Input.Blur)
+        _ => .None
+    }
+}
+
+priv fn fill<Msg>(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, color: ui.Color) {
+    if w <= 0.0 || h <= 0.0 { return }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: color })
+}
+
+// x within a frame row of a paragraph offset, clipped to the row.
+priv fn row_x(f: editor.FrameRow, rel: u64) -> f32 {
+    let at = rel
+    if f.comp is .Some(c) {
+        if at > c.0 { at += c.1 }
+    }
+    if at <= f.stops[0] { return f.xs[0] }
+    f.xs[last_le(f.stops.view_of(), at)]
+}
+
+// Paints `range` on one row.
+priv fn band<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow, range: core.TextRange, color: ui.Color) {
+    let from = f.row.at + f.row.start
+    let to = f.row.at + f.row.end
+    if range.end < from || range.start > to { return }
+    let a = std.num.max(range.start, from)
+    let b = std.num.min(range.end, to)
+    let x0 = row_x(f, a - f.row.at)
+    let x1 = row_x(f, b - f.row.at)
+    // A selected line break shows as a short tail.
+    if range.end > to && f.row.end == ed.paras[f.row.p].text.len() { x1 += 6.0 }
+    let a0 = ed.left + std.f32.min(x0, x1) - ed.scroll_x
+    let a1 = ed.left + std.f32.max(x0, x1) - ed.scroll_x
+    if !ed.wrap {
+        a0 = std.f32.max(a0, ed.left)
+        a1 = std.f32.min(a1, ed.left + ed.col_w)
+    }
+    fill(mut v, a0, f.y, a1 - a0, ed.look.line_h, color)
+}
+
+// Text of one row, split where colour changes and at tabs.
+priv fn row_text<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow, look: editor.Look) {
+    let base = f.stops[0]
+    let n = f.stops.len()
+    let font = ui.Font { size_pt: look.size, face: look.face, explicit_face: true }
+    let colors: Vec<editor.Colored> = []
+    ed.links.within(f.row.at + base, f.row.at + f.stops[n - 1], mut colors)
+    let found: Vec<editor.Colored> = []
+    ed.protected.within(f.row.at + f.row.end, f.row.at + f.row.end, mut found)
+    let arrow = std.u64.MAX
+    for m in found {
+        if m.range.start >= f.row.at {
+            arrow = std.text.find_sub_in(ed.paras[f.row.p].text, m.range.start - f.row.at, ed.paras[f.row.p].text.len(), "==>") ?? std.u64.MAX
+        }
+    }
+    let from: u64 = 0
+    let color = look.text
+    // Without wrapping, only what is inside the column is drawn.
+    if !ed.wrap {
+        while from + 1 < n && f.xs[from] < ed.scroll_x - 0.5 { from += 1 }
+        while n > from + 1 && f.xs[n - 1] > ed.scroll_x + ed.col_w + 0.5 { n -= 1 }
+    }
+    let first = from
+    for i in first..n {
+        let tab = i + 1 < n && f.text.byte(f.stops[i] - base) == '\t'
+        let next = look.text
+        if i + 1 < n {
+            // Stops count the composition; colours don't.
+            let rel = f.stops[i]
+            if f.comp is .Some(m) {
+                if rel > m.0 { rel = if rel >= m.0 + m.1 { rel - m.1 } else { m.0 } }
+            }
+            let at = f.row.at + rel
+            for c in colors {
+                if at >= c.range.start && at < c.range.end { next = c.color }
+            }
+            if f.stops[i] >= arrow { next = look.result }
+        }
+        if i == first { color = next }
+        let jump = i > first && i + 1 < n && f.stops[i] == arrow
+        if i + 1 == n || next != color || jump || tab {
+            if i > from {
+                // Right to left text has its first cluster on the right.
+                let x0 = f.xs[from]
+                let x1 = x0
+                for k in from..=i {
+                    let x = if k == i { row_end_x(f, i, arrow) } else { f.xs[k] }
+                    x0 = std.f32.min(x0, x)
+                    x1 = std.f32.max(x1, x)
+                }
+                let at = ui.Rect.new(ed.left + x0 - ed.scroll_x, f.y, x1 - x0 + 40.0, look.line_h)
+                let _ = v.paint_text(f.text[f.stops[from] - base..f.stops[i] - base], ui.PaintText { at, color, font })
+            }
+            from = if tab { i + 1 } else { i }
+            color = next
+        }
+    }
+}
+
+// Where a run ending at stop `i` ends; the stop at the arrow has already moved right.
+priv fn row_end_x(f: editor.FrameRow, i: u64, arrow: u64) -> f32 {
+    if f.stops[i] == arrow && i > 0 { f.xs[i - 1] + 8.0 } else { f.xs[i] }
+}
+
+priv fn marks_of_row<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow, look: editor.Look) {
+    let from = f.row.at + f.row.start
+    let to = f.row.at + f.row.end
+    let backs: Vec<editor.Colored> = []
+    ed.backs.within(from, to, mut backs)
+    for m in backs {
+        if m.range.end > from && m.range.start < to { band(mut v, ed, f, m.range, m.color) }
+    }
+    let sel = ed.selection()
+    if sel.end > sel.start && sel.end > from && sel.start <= to && !(sel.start == to && f.row.end < ed.paras[f.row.p].text.len()) {
+        band(mut v, ed, f, sel, look.selection)
+    }
+    if f.comp is .Some(c) {
+        let x0 = f.xs[last_le(f.stops.view_of(), c.0)]
+        let x1 = f.xs[last_le(f.stops.view_of(), c.0 + c.1)]
+        fill(mut v, ed.left + x0 - ed.scroll_x, f.y + look.line_h - 3.0, x1 - x0, 1.5, look.text)
+    }
+    for at in ed.markers {
+        if at < from || at > to { continue }
+        if at == to && f.row.end < ed.paras[f.row.p].text.len() { continue }
+        fill(mut v, ed.left + row_x(f, at - f.row.at) - ed.scroll_x - 1.0, f.y + 3.0, 2.0, look.line_h - 6.0, look.marker)
+    }
+}
+
+/// Draws the editor as laid out by the last `refresh`, `handle`, `tick` or `work`. `send` turns
+/// an input into a message; pass that to `handle` in the app's update.
+pub fn view<Msg>(ed: editor.Editor, key: str, look: editor.Look, mut v: ui.View<Msg>, send: |move editor.Input| -> Msg) {
+    let style = v.style(ui.Style { bg: .Some(look.background), clip_children: true })
+    let box = ui.Box { w: ui.Sizing.Fixed { pt: ed.width }, h: ui.Sizing.Fixed { pt: ed.height }, style }
+    let g = v.open_stack(key, box)
+    let caret_line = if ed.frame.rows.len() > 0 { caret_para(ed) } else { 0 }
+    for f in ed.frame.rows { marks_of_row(mut v, ed, f, look) }
+    let bar_x = ed.width - BAR
+    let (top, size) = thumb(ed)
+    if size < ed.height { fill(mut v, bar_x + 3.0, top, BAR - 6.0, size, look.scrollbar) }
+    if !ed.wrap && ed.frame.max_x > ed.col_w {
+        let (left, wide) = side_thumb(ed)
+        fill(mut v, left, ed.height - BAR + 3.0, wide, BAR - 6.0, look.scrollbar)
+    }
+    let number_font = ui.Font { size_pt: look.size * 0.75, face: look.face, explicit_face: true, align: .Right }
+    for f in ed.frame.rows {
+        row_text(mut v, ed, f, look)
+    }
+    if ed.numbers {
+        for f in ed.frame.rows {
+            if f.number is .Some(n) {
+                let color = if f.row.p == caret_line { look.number_current } else { look.number }
+                let at = ui.Rect.new(ed.left - ed.gutter, f.y + look.size * 0.15, ed.gutter - 12.0, look.line_h)
+                let _ = v.paint_text(std.text.show(n), ui.PaintText { at, color, font: number_font })
+            }
+        }
+    }
+    if ed.focused && ed.blink_on && ed.outline.len() >= 3 && (ed.wrap || ed.outline[0].x >= ed.left - 3.0) {
+        let ink = look.caret
+        v.canvas_static("caret", ui.Size { w: ed.width, h: ed.height }) { mut c =>
+            let a = ui.canvas.Pt { x: ed.outline[0].x, y: ed.outline[0].y }
+            for i in 1..ed.outline.len() - 1 {
+                let b = ui.canvas.Pt { x: ed.outline[i].x, y: ed.outline[i].y }
+                let d = ui.canvas.Pt { x: ed.outline[i + 1].x, y: ed.outline[i + 1].y }
+                c.tri_solid(a, b, d, ink, 0)
+            }
+        }
+    }
+    v.end(move g)
+    let dragging = ed.drag != .None
+    v.on_input({ move e =>
+        match to_input(dragging, move e) {
+            .Some(input) => .Send(send(move input))
+            .None => .Pass
+        }
+    })
+}
+
+priv fn caret_para(ed: editor.Editor) -> u64 {
+    let off = ed.caret
+    for f in ed.frame.rows {
+        if off >= f.row.at && off <= f.row.at + ed.paras[f.row.p].text.len() { return f.row.p }
+    }
+    std.u64.MAX
+}

@@ -1,0 +1,128 @@
+namespace app
+
+// Editor looks, pane sizes, and the colouring of links, matches and results.
+
+pub fn App.editor_look(s: app.App) -> editor.Look {
+    let p = s.theme.palette()
+    let size = std.f32.round(s.settings.font_size)
+    editor.Look {
+        face: s.face,
+        size,
+        line_h: std.f32.round(size * 1.5),
+        text: p.text.color(),
+        background: ui.Color.clear(),
+        selection: p.accent.color().with_alpha(0.38),
+        caret: p.accent.color(),
+        number: p.muted.color().with_alpha(0.75),
+        number_current: p.text.color(),
+        marker: p.removed_line.color(),
+        result: p.accent.color(),
+        scrollbar: p.muted.color().with_alpha(0.45),
+    }
+}
+
+pub fn App.restyle(mut s: app.App) {
+    let look = s.editor_look()
+    let columns = if s.settings.full_width || !s.settings.wrap { 0 } else { s.settings.text_width }
+    for i in 0..s.tabs.len() {
+        s.tabs[i].ed.set_look(look)
+        s.tabs[i].ed.set_options(s.settings.wrap, columns, s.settings.line_numbers)
+        s.tabs[i].ed.set_motion(s.settings.motion)
+    }
+    if std.mem.take(mut s.versions) is .Some(pane) {
+        pane.reader.set_look(look)
+        pane.reader.set_options(s.settings.wrap, 0u64, false)
+        s.versions = .Some(move pane)
+    }
+    s.look_stale = false
+    s.marked = 0
+}
+
+/// The tabs that are on screen, with the place of their text.
+pub fn App.arrange(mut s: app.App) needs { editor.Measure } {
+    for pane in s.panes() {
+        let at = s.text_area(pane)
+        s.tabs[pane.tab].ed.resize(at.w, at.h)
+        s.tabs[pane.tab].ed.refresh()
+    }
+    let at = s.version_text_area()
+    if std.mem.take(mut s.versions) is .Some(pane) {
+        pane.reader.resize(at.w, at.h)
+        pane.reader.refresh()
+        s.versions = .Some(move pane)
+    }
+}
+
+priv fn colored(start: u64, end: u64, color: ui.Color) -> editor.Colored {
+    editor.Colored { range: core.TextRange { start, end }, color }
+}
+
+priv fn mark_one(mut s: app.App, i: u64) {
+    let p = s.theme.palette()
+    // While a long text waits for its pause, the marks move with the edits.
+    if s.tabs[i].behind { return }
+    let links: Vec<editor.Colored> = []
+    for span in vault.links.find_all(s.tabs[i].doc.text) {
+        links.push(colored(span.start, span.end, p.accent.color()))
+    }
+    s.tabs[i].ed.set_text_colors(move links)
+    let results: Vec<core.TextRange> = []
+    for shown in vault.calc.results(s.tabs[i].doc.text) {
+        results.push(core.TextRange { start: shown.formula_end, end: shown.end })
+    }
+    s.tabs[i].ed.set_results(results)
+    let found: Vec<editor.Colored> = []
+    // What is new or gone, compared with the chosen version.
+    let gone: Vec<u64> = []
+    if i == s.active && s.versions is .Some(pane) && pane.content is .Note { comparison } {
+        for change in comparison.diff.changes {
+            if change.new.end > change.new.start {
+                found.push(colored(change.new.start, change.new.end, p.added.color()))
+            } else {
+                gone.push(change.new.start)
+            }
+        }
+    }
+    s.tabs[i].ed.set_markers(gone)
+    if s.searching && i == s.active {
+        s.search.refresh(s.tabs[i].doc.text)
+        let current = s.search.current()
+        let matches = s.search.matches()
+        for k in 0..matches.len() {
+            let color = if k == current { p.found_current.color() } else { p.found.color() }
+            found.push(colored(matches[k].start, matches[k].end, color))
+        }
+    }
+    s.tabs[i].ed.set_backgrounds(move found)
+}
+
+// The version's text shows what the other one does not have.
+priv fn mark_version(mut s: app.App) needs { editor.Measure } {
+    let p = s.theme.palette()
+    let .Some(pane) = std.mem.take(mut s.versions) else { return }
+    let marks: Vec<editor.Colored> = []
+    match pane.content {
+        .Hint { text: _ } => {}
+        .Note { comparison } => {
+            for change in comparison.diff.changes {
+                if change.old.end > change.old.start { marks.push(colored(change.old.start, change.old.end, p.removed.color())) }
+            }
+        }
+        .Two { marks: both, diff: _, at: _ } => {
+            for m in both { marks.push(colored(m.start, m.end, if m.added { p.added.color() } else { p.removed.color() })) }
+        }
+    }
+    pane.reader.set_backgrounds(marks)
+    pane.reader.refresh()
+    s.versions = .Some(move pane)
+}
+
+pub fn App.mark(mut s: app.App) needs { editor.Measure } {
+    if s.marked != 0 { return }
+    mark_version(mut s)
+    for pane in s.panes() {
+        mark_one(mut s, pane.tab)
+        s.tabs[pane.tab].ed.refresh()
+    }
+    s.marked = 1
+}

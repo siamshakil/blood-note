@@ -1,0 +1,564 @@
+// A single open text document.
+namespace core.document
+
+/// Why something could not be done with a document, in words for the user.
+@derive(Eq, Show)
+pub struct Error {
+    pub message: str
+}
+
+/// An open document. `text` has `\n` at the end of each line.
+pub struct Document {
+    /// Unique for the lifetime of the app; keeps each tab's cursor and undo history separate.
+    pub id: u64
+    pub path: Option<str>
+    pub text: str
+    priv untitled_name: str
+    // Whether the user chose `untitled_name`.
+    priv named: bool
+    priv saved_text: str
+    priv crlf: bool
+    priv bom: bool
+    priv words: u64
+    priv dirty: bool
+    // Fingerprint of the file when we last read or wrote it.
+    priv disk: Option<u64>
+    // Goes up with every change, to see cheaply whether there was one.
+    priv revision: u64
+    // Made once there is something for it, as compiling is too slow for every key.
+    priv counter: Option<core.counting.Counter>
+}
+
+priv fn windows() -> bool { std.os.target() is .Windows }
+
+priv fn error(message: str) -> Error { Error { message: message.clone() } }
+
+priv fn io_error(e: std.sys.IoError) -> Error {
+    let message: str = match e.kind {
+        .NotFound => "The system cannot find the file specified.",
+        .Denied => "Access is denied.",
+        .Exists => "The file exists.",
+        .IsDir => "this is a folder, not a file",
+        .NotDir => "The directory name is invalid.",
+        _ => "${e.kind}",
+    }
+    Error { message }
+}
+
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// A new empty tab, named `doc 01.md` and so on.
+pub fn Document.untitled(id: u64, number: u64) -> Document {
+    Document {
+        id,
+        path: .None,
+        text: "",
+        untitled_name: "doc ${two_digits(number)}.md",
+        named: false,
+        saved_text: "",
+        crlf: windows(),
+        bom: false,
+        words: 0,
+        dirty: false,
+        disk: .None,
+        revision: 0,
+        counter: .None,
+    }
+}
+
+// The text of a file as it would be in a tab, and how to write it back.
+struct Decoded {
+    text: str
+    crlf: bool
+    bom: bool
+}
+
+const BOM: str = "\u{feff}"
+
+priv fn decode(bytes: Vec<u8>) -> Decoded fails { Error } {
+    let raw = std.text.from_utf8(bytes) catch {
+        std.Malformed { .. } => { fail error("this is not a UTF-8 text file") }
+    }
+    let bom = raw.starts_with(BOM)
+    let skip = if bom { BOM.len() } else { 0 }
+    let body: str = "${raw[skip..raw.len()]}"
+    let crlf = body.contains("\r\n") || (windows() && !body.contains("\n"))
+    Decoded { text: body.replace("\r\n", "\n"), crlf, bom }
+}
+
+priv fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.read(path) catch {
+        std.sys.IoError { kind, path: at } => { fail io_error(std.sys.IoError { kind, path: at }) }
+    }
+}
+
+/// The text of a file, as it would be in a tab.
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    let decoded = decode(read_bytes(path)?)?
+    "${decoded.text}"
+}
+
+/// Opens a file. Fails on files that are not UTF-8 text, rather than risk damaging them on save.
+pub fn Document.open(id: u64, path: str) -> Document needs { std.sys.Fs } fails { Error } {
+    let bytes = read_bytes(path)?
+    let disk = fingerprint(bytes.view_of())
+    let decoded = decode(bytes)?
+    let doc = Document.untitled(id, 0)
+    doc.path = .Some(path.clone())
+    doc.text = decoded.text.clone()
+    recount(mut doc)
+    doc.saved_text = decoded.text.clone()
+    doc.untitled_name = ""
+    doc.crlf = decoded.crlf
+    doc.bom = decoded.bom
+    doc.disk = .Some(disk)
+    doc
+}
+
+/// Writes the document to `path`, which becomes its file.
+pub fn Document.save_to(mut d: Document, path: str) needs { std.sys.Fs } fails { Error } {
+    d.save_with(path, { temp, target => swap(temp, target) })?
+}
+
+/// Like `save_to`, with `replace` putting the written `temp` in the place of `target`, such as
+/// Windows' own way that keeps the file's attributes. It is only asked when `target` exists; if
+/// it returns false, the file is written in place.
+pub fn Document.save_with(mut d: Document, path: str, replace: |str, str| -> bool) needs { std.sys.Fs } fails { Error } {
+    let out: str = if d.bom { "${BOM}" } else { "" }
+    if d.crlf {
+        out.push(d.text.replace("\n", "\r\n"))
+    } else {
+        out.push(d.text)
+    }
+    let bytes = std.bytes.of_str(out)
+    write_safely(path, bytes.view_of(), replace)?
+    d.disk = .Some(fingerprint(bytes.view_of()))
+    d.path = .Some(path.clone())
+    d.saved_text = d.text.clone()
+    d.dirty = false
+}
+
+/// Brings back text from a recovery copy.
+pub fn Document.recovered(id: u64, number: u64, unsaved: core.recovery.Unsaved) -> Document needs { std.sys.Fs } {
+    let doc = Document.untitled(id, number)
+    if unsaved.path is .Some(path) {
+        try {
+            doc = Document.open(id, path)?
+        } catch {
+            // The file is gone: the text comes back untitled, as in TempoWriter.
+            Error { .. } => {}
+        }
+    }
+    if doc.path.is_none() {
+        if unsaved.name is .Some(name) {
+            doc.untitled_name = name.clone()
+            doc.named = true
+        }
+    } else {
+        // If the file has changed since the crash, saving will ask.
+        doc.disk = unsaved.disk
+    }
+    doc.text = unsaved.text.clone()
+    doc.text_changed()
+    doc
+}
+
+/// What to keep in the recovery copy.
+pub fn Document.to_unsaved(d: Document) -> core.recovery.Unsaved {
+    let name: Option<str> = .None
+    if d.named { name = .Some(d.untitled_name.clone()) }
+    let path: Option<str> = .None
+    if d.path is .Some(p) { path = .Some(p.clone()) }
+    core.recovery.Unsaved { path, name, text: d.text.clone(), disk: d.disk }
+}
+
+/// Whether another program has changed the file since we last read or wrote it.
+pub fn Document.changed_on_disk(d: Document) -> bool needs { std.sys.Fs } {
+    let .Some(path) = d.path else { return false }
+    let .Some(disk) = d.disk else { return false }
+    try {
+        let now = std.sys.Fs.read(path)?
+        return fingerprint(now.view_of()) != disk
+    } catch {
+        // Unreadable counts as unchanged, as in TempoWriter. Saving reports its own errors.
+        std.sys.IoError { .. } => {}
+    }
+    false
+}
+
+/// Goes up with every change.
+pub fn Document.revision(d: Document) -> u64 { d.revision }
+
+/// Call after `text` changes.
+pub fn Document.text_changed(mut d: Document) {
+    d.revision += 1
+    recount(mut d)
+    d.dirty = d.text != d.saved_text
+}
+
+/// Adds a line at the end, leaving the end of the text on a new line.
+pub fn Document.append_line(mut d: Document, line: str) {
+    if !d.text.is_empty() && !d.text.ends_with("\n") { d.text.push("\n") }
+    d.text.push(line)
+    d.text.push("\n")
+    d.text_changed()
+}
+
+const TOMATO: str = "🍅"
+
+/// Adds a tomato below the text, or next to the ones already there.
+pub fn Document.append_tomato(mut d: Document) {
+    let end = core.trim_end(d.text).len()
+    let line_start = end
+    while line_start > 0 && d.text.byte(line_start - 1) != '\n' { line_start -= 1 }
+    let last: str = "${d.text[line_start..end]}"
+    let has_row = !last.is_empty() && last.replace(TOMATO, "").is_empty()
+    if has_row {
+        let text: str = "${d.text[0..end]}"
+        text.push(TOMATO)
+        text.push(d.text[end..d.text.len()])
+        d.text = "$text"
+    } else {
+        // On a line of its own, even if the text ends with an empty line, because
+        // that is where someone may be about to write.
+        d.text.push("\n")
+        d.text.push(TOMATO)
+    }
+    d.text_changed()
+}
+
+priv fn file_name(path: str) -> Option<str> {
+    try {
+        let name = std.path.file_name_in(std.path.host_flavor(), path)?
+        return .Some(name)
+    } catch {
+        // A path without a last part has no name.
+        std.NotFound { .. } => {}
+    }
+    .None
+}
+
+/// The name on the tab.
+pub fn Document.name(d: Document) -> str {
+    if d.path is .Some(path) && file_name(path) is .Some(name) { return "$name" }
+    d.untitled_name.clone()
+}
+
+priv fn with_file_name(path: str, name: str) -> str {
+    let at = path.len()
+    while at > 0 && path.byte(at - 1) != '/' && path.byte(at - 1) != '\\' { at -= 1 }
+    let out: str = "${path[0..at]}"
+    out.push(name)
+    out
+}
+
+// Renames without ever replacing another file. A change of only the case is allowed.
+priv fn rename_file(from: str, to: str, name: str) needs { std.sys.Fs } fails { Error } {
+    try {
+        let only_case = windows() && std.text.lower(from) == std.text.lower(to)
+        if std.sys.Fs.exists(to)? && !(only_case && same_file(from, to)) {
+            fail error("There is already a file called $name in this folder.")
+        }
+        std.sys.Fs.rename(from, to)?
+    } catch {
+        std.sys.IoError { kind, path } => { fail io_error(std.sys.IoError { kind, path }) }
+        Error { message } => { fail Error { message } }
+    }
+}
+
+/// Changes the name, and that of the file if there is one. Keeps the ending if the new name has none. Unsaved changes stay unsaved.
+pub fn Document.rename(mut d: Document, name: str) needs { std.sys.Fs } fails { Error } {
+    let old = d.name()
+    let wanted = checked_name(name, old)?
+    if wanted == old { return }
+    if d.path is .Some(path) {
+        let new = with_file_name(path, wanted)
+        rename_file(path, new, wanted)?
+        d.path = .Some(move new)
+    } else {
+        d.untitled_name = move wanted
+        d.named = true
+    }
+    // The recovery copy has the name too.
+    d.revision += 1
+}
+
+/// Whether there are changes that are not saved.
+pub fn Document.is_dirty(d: Document) -> bool { d.dirty }
+
+/// The number of words.
+pub fn Document.words(d: Document) -> u64 { d.words }
+
+/// Words in a part of the text, such as the selection.
+pub fn Document.words_in(d: Document, part: core.TextRange) -> u64 { count_part(d, part) }
+
+/// A new tab nobody has typed in or named.
+pub fn Document.is_pristine(d: Document) -> bool {
+    d.path.is_none() && d.text.is_empty() && !d.named
+}
+
+priv fn is_digits(s: str) -> bool {
+    for i in 0..s.len() {
+        if !std.text.is_ascii_digit(s.byte(i)) { return false }
+    }
+    true
+}
+
+// Digits and colons only, with at least one colon.
+priv fn is_clock(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !(std.text.is_ascii_digit(b) || b == ':') { return false }
+    }
+    s.contains(":")
+}
+
+priv fn ends_extension(name: str) -> Option<str> {
+    let at = name.len()
+    while at > 0 && name.byte(at - 1) != '.' { at -= 1 }
+    // No dot, or only the one it starts with.
+    if at <= 1 || name == ".." { return .None }
+    let extension: str = name[at..name.len()]
+    if extension.is_empty() || !std.text.is_ascii_alpha(extension.byte(0)) { return .None }
+    for i in 0..extension.len() {
+        let b = extension.byte(i)
+        if !(std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b)) { return .None }
+    }
+    .Some("$extension")
+}
+
+priv fn is_reserved(name: str) -> bool {
+    let dot = name.find(".") catch { std.NotFound => { name.len() } }
+    let head: str = name[0..dot]
+    let device = std.text.ascii_upper_str("${core.trim_end(head)}")
+    if device == "CON" || device == "PRN" || device == "AUX" || device == "NUL" { return true }
+    (device.starts_with("COM") || device.starts_with("LPT"))
+        && device.len() == 4 && std.text.is_ascii_digit(device.byte(3))
+}
+
+/// A name that Windows accepts, with the ending of the old one if it has none.
+pub fn checked_name(name: str, old: str) -> str fails { Error } {
+    let trimmed = core.trim(name)
+    let end = trimmed.len()
+    while end > 0 && (trimmed.byte(end - 1) == '.' || trimmed.byte(end - 1) == ' ') { end -= 1 }
+    let kept: str = trimmed[0..end]
+    if kept.is_empty() { fail error("The name is empty.") }
+    for c in kept.chars() {
+        if c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'
+            || c < 32 || (c >= 127 && c <= 159) {
+            fail error("A file name can't contain any of these: \\ / : * ? \" < > |")
+        }
+    }
+    if is_reserved(kept) { fail error("Windows doesn't allow this name.") }
+    // The 2 in "draft v1.2" is not a file type.
+    let out: str = "$kept"
+    if ends_extension(kept).is_none() && ends_extension(old) is .Some(extension) {
+        out.push(".")
+        out.push(extension)
+    }
+    out
+}
+
+/// Whether two paths lead to the same file.
+pub fn same_file(a: str, b: str) -> bool needs { std.sys.Fs } {
+    if a == b { return true }
+    try {
+        let x = std.sys.Fs.stat(followed(a))?
+        let y = std.sys.Fs.stat(followed(b))?
+        return x.inode != 0 && x.dev == y.dev && x.inode == y.inode && x.inode_hi == y.inode_hi
+    } catch {
+        // A path that leads nowhere is the same as no other, as in TempoWriter.
+        std.sys.IoError { .. } => {}
+    }
+    false
+}
+
+// FNV-1a. Stays the same between versions of the app, which recovery needs.
+@overflow(wrap)
+priv fn fingerprint(bytes: [u8]) -> u64 {
+    let hash: u64 = 0xcbf2_9ce4_8422_2325
+    for byte in bytes {
+        hash = (hash ^ byte.to_u64()) * 0x0100_0000_01b3
+    }
+    hash
+}
+
+// Where a link leads, so that it keeps pointing to the file.
+priv fn followed(path: str) -> str needs { std.sys.Fs } {
+    try {
+        let target = std.sys.Fs.resolve(path)?
+        return target
+    } catch {
+        // A new file: the path as given, as in TempoWriter.
+        std.sys.IoError { .. } => {}
+    }
+    path.clone()
+}
+
+// Overwrites the file itself, without making another one.
+priv fn write_in_place(target: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(target, .WriteOnly)?
+    try {
+        std.sys.Fs.truncate(fd, 0)?
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, .Stable)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Fs.close_quiet(move fd)
+            fail std.sys.IoError { kind, path }
+        }
+    }
+    std.sys.Fs.close(move fd)?
+}
+
+// Writes `bytes` to the new file `temp` and flushes it.
+priv fn write_temp(move fd: std.os.Fd, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.sync(fd, .Stable)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Fs.close_quiet(move fd)
+            fail std.sys.IoError { kind, path }
+        }
+    }
+    std.sys.Fs.close(move fd)?
+}
+
+priv fn temp_name(target: str) -> str needs { std.sys.Fs } {
+    let name = file_name(target) ?? ""
+    let seed = std.sys.Fs.temp_seed(name)
+    with_file_name(target, ".$name.${seed.0}.tmp")
+}
+
+priv fn remove_quiet(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove(path) catch {
+        // Only a leftover temporary file; TempoWriter ignores this too.
+        std.sys.IoError { .. } => {}
+    }
+}
+
+// False if another program may be holding the file in a way that prevents swapping it. The
+// reason is not needed: the file is then written in place, which reports its own errors.
+priv fn swap(temp: str, target: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.rename(temp, target)).is_ok()
+}
+
+// A read-only file must stay as it is, which swapping in a new one would not do.
+priv fn refuse_special(target: str) needs { std.sys.Fs } fails { Error } {
+    try {
+        let found = std.sys.Fs.stat(target)?
+        if found.kind == .Dir { fail error("this is a folder, not a file") }
+        // 128 is the owner's write permission. Layers without permissions report 0.
+        if found.mode != 0 && found.mode & 128 == 0 { fail error("Access is denied.") }
+    } catch {
+        // A new file.
+        std.sys.IoError { .. } => {}
+        Error { message } => { fail Error { message } }
+    }
+}
+
+// Writes a new file and then swaps it in, so a crash leaves either the old or the new text.
+priv fn write_safely(path: str, bytes: [u8], replace: |str, str| -> bool) needs { std.sys.Fs } fails { Error } {
+    let target = followed(path)
+    refuse_special(target)?
+    let temp = temp_name(target)
+    try {
+        match move (try std.sys.Fs.open(temp, .Truncate)) {
+            // Some folders allow changing files but not adding them.
+            .Err(_) => {
+                if std.sys.Fs.exists(target)? {
+                    write_in_place(target, bytes)?
+                } else {
+                    let made = std.sys.Fs.open(target, .CreateNew)?
+                    write_temp(move made, bytes)?
+                }
+            },
+            .Ok(fd) => {
+                try {
+                    write_temp(move fd, bytes)?
+                } catch {
+                    // For example, the disk is full. The old file is untouched.
+                    std.sys.IoError { kind, path: at } => {
+                        remove_quiet(temp)
+                        fail std.sys.IoError { kind, path: at }
+                    }
+                }
+                let there = std.sys.Fs.exists(target)?
+                let done = if there { replace(temp, target) } else { swap(temp, target) }
+                if !done {
+                    if !std.sys.Fs.exists(target)? {
+                        remove_quiet(temp)
+                        fail std.sys.io_of(std.os.EACCES, target)
+                    }
+                    // If this fails halfway, the temporary file stays, as it has the whole text.
+                    write_in_place(target, bytes)?
+                    remove_quiet(temp)
+                }
+            },
+        }
+    } catch {
+        std.sys.IoError { kind, path: at } => { fail io_error(std.sys.IoError { kind, path: at }) }
+    }
+}
+
+// Leaves out `table` blocks, and counts each `{name = value}` as one word.
+priv fn count_part(d: Document, part: core.TextRange) -> u64 {
+    if !core.counting.has_syntax(d.text) { return count_words(d.text[part.start..part.end]) }
+    if d.counter is .Some(counter) { return count_words(counter.for_counting(d.text, part)) }
+    let counter = core.counting.Counter.new()
+    count_words(counter.for_counting(d.text, part))
+}
+
+priv fn recount(mut d: Document) {
+    if d.counter.is_none() && core.counting.has_syntax(d.text) {
+        d.counter = .Some(core.counting.Counter.new())
+    }
+    d.words = count_part(d, core.TextRange { start: 0, end: d.text.len() })
+}
+
+// `30s` in `+1m 30s`.
+priv fn is_gap_part(word: str) -> bool {
+    if word.len() < 2 { return false }
+    let unit = word.byte(word.len() - 1)
+    (unit == 'h' || unit == 'm' || unit == 's') && is_digits(word[0..word.len() - 1])
+}
+
+// `[9:41` in `[9:41 PM]`.
+priv fn is_clock_start(word: str) -> bool {
+    word.starts_with("[") && is_clock(word[1..word.len()])
+}
+
+priv fn is_logged_time(word: str) -> bool {
+    word.len() >= 2 && word.starts_with("[") && word.ends_with("]") && is_clock(word[1..word.len() - 1])
+}
+
+// Words are separated by whitespace. Standalone punctuation such as `-` and logged times
+// such as `[00:12:34] +1m 30s` and `[9:41 PM]` are not words.
+priv fn count_words(text: str) -> u64 {
+    let words = core.split_whitespace(text)
+    let count: u64 = 0
+    let next: u64 = 0
+    while next < words.len() {
+        let at = next
+        next += 1
+        if is_logged_time(words[at]) {
+            // The time since the last log.
+            if next < words.len() && words[next].starts_with("+") && is_gap_part(words[next][1..words[next].len()]) {
+                next += 1
+                while next < words.len() && is_gap_part(words[next]) { next += 1 }
+            }
+        } else if is_clock_start(words[at]) && next < words.len() && (words[next] == "AM]" || words[next] == "PM]") {
+            // The clock's time.
+            next += 1
+        } else {
+            for c in words[at].chars() {
+                if std.text.is_alphanumeric(c) {
+                    count += 1
+                    break
+                }
+            }
+        }
+    }
+    count
+}

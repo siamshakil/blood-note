@@ -1,0 +1,140 @@
+namespace win
+
+// Pure text helpers: UTF-16, paths, the clock. No Windows calls.
+
+/// UTF-16 with a terminating NUL.
+pub fn wide(s: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in s.chars() {
+        if c < 65536u32 {
+            out.push(c.to_u16())
+        } else {
+            let x = c - 65536u32
+            out.push((55296u32 + x / 1024u32).to_u16())
+            out.push((56320u32 + x % 1024u32).to_u16())
+        }
+    }
+    out.push(0u16)
+    out
+}
+
+fn push_code(mut out: str, c: u32) {
+    if std.text.Char.check(c) is .Some(ch) { out.push_char(ch) }
+}
+
+/// Reads UTF-16 up to the first NUL or the end. A lone surrogate becomes U+FFFD.
+pub fn from_wide(units: [u16]) -> str {
+    let out = ""
+    let high = 0u32
+    for i in 0..units.len() {
+        let u = units[i].to_u32()
+        if u == 0u32 { break }
+        if high != 0u32 {
+            if u >= 56320u32 && u < 57344u32 {
+                push_code(mut out, 65536u32 + (high - 55296u32) * 1024u32 + (u - 56320u32))
+                high = 0u32
+                continue
+            }
+            push_code(mut out, 65533u32)
+            high = 0u32
+        }
+        if u >= 55296u32 && u < 56320u32 {
+            high = u
+        } else if u >= 56320u32 && u < 57344u32 {
+            push_code(mut out, 65533u32)
+        } else {
+            push_code(mut out, u)
+        }
+    }
+    if high != 0u32 { push_code(mut out, 65533u32) }
+    out
+}
+
+pub fn has_nul(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) == 0u8 { return true }
+    }
+    false
+}
+
+/// Windows's own separators.
+pub fn native_path(path: str) -> str { std.text.replace_ascii_byte(path, 47u8, 92u8) }
+
+/// `C:\...` or `\\server\share...`, in native separators.
+pub fn is_absolute_path(p: str) -> bool {
+    if p.len() >= 3u64 && std.text.is_ascii_alpha(p.byte(0u64)) && p.byte(1u64) == 58u8 && p.byte(2u64) == 92u8 {
+        return true
+    }
+    p.starts_with("\\\\") && !p.starts_with("\\\\.\\") && !p.starts_with("\\\\?\\") && p.len() > 2u64
+}
+
+fn has_dot_segment(p: str) -> bool {
+    let parts = p.split("\\")
+    for i in 0..parts.len() {
+        if parts[i] == "." || parts[i] == ".." { return true }
+    }
+    false
+}
+
+/// Adds the `\\?\` prefix to an absolute path too long for the older file calls. Paths with
+/// `.` or `..` parts are left alone, because the prefix would take them literally.
+pub fn long_path(path: str) -> str {
+    let p = native_path(path)
+    if wide(p).len() < 248u64 || !is_absolute_path(p) || has_dot_segment(p) { return p }
+    if p.starts_with("\\\\") { return "\\\\?\\UNC\\${p[2u64..p.len()]}" }
+    "\\\\?\\$p"
+}
+
+/// The extensions TempoWriter shows as pictures.
+pub fn is_picture_name(name: str) -> bool {
+    let p = native_path(name)
+    let parts = p.split("\\")
+    let file = if parts.len() == 0u64 { p.clone() } else { parts[parts.len() - 1u64].clone() }
+    let dots = file.split(".")
+    if dots.len() < 2u64 { return false }
+    let extension = std.text.ascii_lower_str(dots[dots.len() - 1u64])
+    if file.len() == extension.len() + 1u64 { return false }
+    let known = ["png", "jpg", "jpeg", "webp", "bmp", "gif"]
+    for i in 0..known.len() {
+        if extension == known[i] { return true }
+    }
+    false
+}
+
+/// Whether this path may be handed to its default program: an absolute picture path with
+/// nothing that makes Windows run something else. Existence is checked separately.
+pub fn check_open_path(path: str) -> () fails { win.Error } {
+    let p = native_path(path)
+    if has_nul(p) || p.contains("\"") { fail win.Error.Refused { why: "bad character" } }
+    if !is_absolute_path(p) { fail win.Error.Refused { why: "not an absolute path" } }
+    // A colon after the drive names an alternate stream.
+    for i in 2..p.len() {
+        if p.byte(i) == 58u8 { fail win.Error.Refused { why: "alternate stream" } }
+    }
+    // Windows drops trailing dots and spaces, so the extension checked would not be the one opened.
+    if p.ends_with(".") || p.ends_with(" ") { fail win.Error.Refused { why: "trailing dot or space" } }
+    if !is_picture_name(p) { fail win.Error.Refused { why: "not a picture" } }
+}
+
+/// Explorer wants the quotes around the path only.
+pub fn select_argument(path: str) -> str fails { win.Error } {
+    let p = native_path(path)
+    if has_nul(p) || p.contains("\"") { fail win.Error.Refused { why: "bad character" } }
+    "/select,\"$p\""
+}
+
+/// The time of day as TempoWriter's status bar shows it (`%-I:%M %p`).
+pub fn clock_text(hour: u8, minute: u8) -> str {
+    let h = if hour % 12u8 == 0u8 { 12u8 } else { hour % 12u8 }
+    let tens = if minute < 10u8 { "0" } else { "" }
+    let half = if hour < 12u8 { "AM" } else { "PM" }
+    "$h:$tens$minute $half"
+}
+
+/// `0xRRGGBB` as Windows's `0x00BBGGRR`.
+pub fn colorref(rgb: u32) -> u32 {
+    let r = (rgb / 65536u32) % 256u32
+    let g = (rgb / 256u32) % 256u32
+    let b = rgb % 256u32
+    b * 65536u32 + g * 256u32 + r
+}

@@ -1,0 +1,160 @@
+namespace vault.bundle
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(vault.util.parent(path) ?? "")?
+    std.sys.write_text(path, text)?
+}
+
+priv const MAIN: str = "![[wide.png]] ![x](../small%20photo.jpg) [[Costs]] [[work/other|see]] [[gone]]\n![[lost.png]] {[[Costs]].total}\n"
+
+priv fn setup() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/v/.obsidian")?
+    put("/v/work/main.md", MAIN)?
+    put("/v/work/other.md", "![[late.png]] [[far]]")?
+    put("/v/Costs.md", "```table\ntotal = [[Prices]].a * 2\n```\n")?
+    put("/v/deep/Prices.md", "```table\na = 4\n```\n")?
+    put("/v/far.md", "not needed")?
+    put("/v/files/wide.png", "a wide picture")?
+    put("/v/files/late.png", "a late picture")?
+    put("/v/small photo.jpg", "small")?
+    put("/v/work/.versions/main.md/versions.json", "{}")?
+    put("/v/work/.versions/main.md/1 Base.md", "base")?
+}
+
+priv fn zipped(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, zip.Error } {
+    let bytes: Vec<u8> = std.sys.Fs.read(path)?
+    let archive = zip.Archive.from_bytes(bytes)?
+    let out: Vec<str> = []
+    for entry in archive.entries() {
+        out.push(entry.path.clone())
+    }
+    out.sort()
+    out
+}
+
+priv fn unzipped(path: str, entry: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, zip.Error, std.Malformed } {
+    let bytes: Vec<u8> = std.sys.Fs.read(path)?
+    let archive = zip.Archive.from_bytes(bytes)?
+    std.text.from_utf8_slice(archive.bytes(entry, zip.Options.default())?)?
+}
+
+priv fn strs(items: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        out.push(item.clone())
+    }
+    out
+}
+
+test "bundle: a note is zipped with what it needs" {
+    provide { std.sys.MemFs } {
+        setup()?
+        let finder = vault.links.Finder.new()
+        let calc: Vec<str> = ["/v/Costs.md", "/v/deep/Prices.md"]
+        let bundle = Bundle.find("/v/work/main.md", MAIN, calc, mut finder)
+        std.test.assert_eq("missing", bundle.missing, strs(["note \"gone\" not found", "image \"lost.png\" not found"]))
+        std.test.assert_eq("notes", bundle.notes.paths, strs(["/v/Costs.md", "/v/work/other.md", "/v/deep/Prices.md"]))
+        std.test.assert_eq("own images", bundle.images(Parts { images: true, notes: false, versions: false }).paths.len(), 2)
+        std.test.assert_eq("all images", bundle.images(Parts { images: true, notes: true, versions: false }).paths.len(), 3)
+        std.test.assert_eq("versions", bundle.versions.bytes, 6)
+
+        let path: str = bundle.write(Parts { images: true, notes: true, versions: false }, "2026-12-28-170409", 0)?
+        std.test.assert_eq("name", path, "/v/work/main-2026-12-28-170409.zip")
+        let top: str = "main-2026-12-28-170409/"
+        let names: Vec<str> = []
+        for name in zipped(path)? {
+            assert(name.starts_with(top))
+            names.push(name[top.len()..name.len()].clone())
+        }
+        std.test.assert_eq(std.text.join(names, ", "), names, strs([".obsidian/", "Costs.md", "deep/Prices.md", "files/late.png", "files/wide.png", "small photo.jpg", "work/main.md", "work/other.md"]))
+        std.test.assert_eq("main", unzipped(path, "${top}work/main.md")?, MAIN)
+        std.test.assert_eq("image", unzipped(path, "${top}files/wide.png")?, "a wide picture")
+
+        // All links work in the unzipped copy.
+        let archive = zip.Archive.from_bytes(std.sys.Fs.read(path)?)?
+        for entry in archive.entries() {
+            if !entry.path.ends_with("/") {
+                put("/copy/${entry.path}", std.text.from_utf8_slice(archive.bytes(entry.path, zip.Options.default())?)?)?
+            } else {
+                std.sys.Fs.make_dir_all("/copy/${entry.path}")?
+            }
+        }
+        let copied: str = "/copy/${top}work/main.md"
+        let again = vault.links.Finder.new()
+        for link in ["[[Costs]]", "[[work/other|see]]"] {
+            assert(again.find(.Some(copied.clone()), link).is_ok())
+        }
+        for link in ["[[wide.png]]", "![x](../small%20photo.jpg)"] {
+            assert(again.find_image(.Some(copied.clone()), link).is_ok())
+        }
+
+        // Only the note and its versions. A second one in the same second gets another name.
+        let only = Parts { images: false, notes: false, versions: true }
+        let second: str = bundle.write(only, "2026-12-28-170409", 0)?
+        std.test.assert_eq("second", second, "/v/work/main-2026-12-28-170409-2.zip")
+        let top2: str = "main-2026-12-28-170409-2/"
+        let kept: Vec<str> = []
+        for name in zipped(second)? {
+            kept.push(name[top2.len()..name.len()].clone())
+        }
+        std.test.assert_eq(std.text.join(kept, ", "), kept, strs([".obsidian/", "work/.versions/main.md/1 Base.md", "work/.versions/main.md/versions.json", "work/main.md"]))
+    }
+}
+
+test "bundle: without a vault there is no marker and a linked note alone is zipped" {
+    provide { std.sys.MemFs } {
+        put("/p/a.md", "text [[b]]")?
+        put("/p/b.md", "b")?
+        let finder = vault.links.Finder.new()
+        let bundle = Bundle.find("/p/a.md", "text [[b]]", [], mut finder)
+        let path: str = bundle.write(Parts { images: true, notes: true, versions: false }, "t", 0)?
+        std.test.assert_eq("names", zipped(path)?, strs(["a-t/a.md", "a-t/b.md"]))
+    }
+}
+
+test "bundle: file times are kept" {
+    provide { std.sys.MemFs } {
+        put("/p/a.md", "text")?
+        // 2026-12-28 17:04:10 UTC
+        let when: std.time.Timestamp = std.time.Timestamp { ns: 1798477450000000000 }
+        std.sys.Fs.set_times("/p/a.md", .At(when), .At(when))?
+        let finder = vault.links.Finder.new()
+        let bundle = Bundle.find("/p/a.md", "text", [], mut finder)
+        let path: str = bundle.write(Parts { images: false, notes: false, versions: false }, "t", 3600)?
+        let bytes: Vec<u8> = std.sys.Fs.read(path)?
+        // The first local header: 18:04:10 local time on 28 December 2026.
+        std.test.assert_eq("time", read_le(bytes, 10, 2), 18 * 2048 + 4 * 32 + 5)
+        std.test.assert_eq("date", read_le(bytes, 12, 2), 46 * 512 + 12 * 32 + 28)
+        std.test.assert_eq("still readable", unzipped(path, "a-t/a.md")?, "text")
+    }
+}
+
+test "bundle: sizes" {
+    std.test.assert_eq("bytes", format_size(999), "999 bytes")
+    std.test.assert_eq("kb", format_size(18200), "18 KB")
+    std.test.assert_eq("round", format_size(1500), "2 KB")
+    std.test.assert_eq("mb", format_size(2100000), "2.1 MB")
+}
+
+// Not in the Rust tests.
+test "bundle: dots in a path are not part of the names in the zip" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/v/.obsidian")?
+        let text: str = "![x](./pic.png) [[work/other]]"
+        put("/v/work/main.md", text)?
+        put("/v/work/pic.png", "p")?
+        put("/v/work/other.md", "o")?
+        let finder = vault.links.Finder.new()
+        let bundle = Bundle.find("/v/work/main.md", text, [], mut finder)
+        let path: str = bundle.write(Parts { images: true, notes: true, versions: false }, "t", 0)?
+        std.test.assert_eq("names", zipped(path)?, strs(["main-t/.obsidian/", "main-t/work/main.md", "main-t/work/other.md", "main-t/work/pic.png"]))
+    }
+}
+
+test "bundle: tidy paths" {
+    std.test.assert_eq("network", vault.util.tidy("\\\\server\\share\\n\\..\\a.png"), "\\\\server\\share\\a.png")
+    std.test.assert_eq("share stays", vault.util.tidy("\\\\server\\share\\..\\..\\a"), "\\\\server\\share\\a")
+    std.test.assert_eq("drive", vault.util.tidy("C:\\a\\..\\b"), "C:\\b")
+    std.test.assert_eq("dot", vault.util.tidy("C:/a/./b"), "C:/a/b")
+    std.test.assert_eq("plain", vault.util.tidy("/a/b c.md"), "/a/b c.md")
+}

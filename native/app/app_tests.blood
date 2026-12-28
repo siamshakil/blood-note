@@ -1,0 +1,537 @@
+namespace app
+
+// TempoWriter's interface tests, driven through messages and the screen list.
+
+struct Seen {
+    pub copied: Vec<str> = []
+}
+
+priv fn start() -> app.App needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    let s = App.new("/data", app.Settings.new())
+    s.window = .Some(win.Hwnd.from_raw(1))
+    s.handle(.Size { w: 900.0, h: 700.0 })
+    s
+}
+
+priv fn send(mut s: app.App, move command: app.Command) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    s.handle(.Do { command: move command })
+}
+
+priv fn input(mut s: app.App, move event: editor.Input) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    s.handle(.Edit { id: s.active_id(), input: move event })
+}
+
+// Time passes between pieces of typing.
+priv fn typed(mut s: app.App, text: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    s.now_ns += 250000000
+    input(mut s, .Text { text: text.clone(), time_ns: s.now_ns })
+}
+
+priv fn entry(mut s: app.App, what: app.Entry, text: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    s.set_field(what, text)
+    s.handle(.Typed { entry: what, text: text.clone() })
+}
+
+// A key goes to the text if the widget uses it, and to the shortcuts if not.
+priv fn key(mut s: app.App, k: ui.KeyIn, mods: ui.Mods) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    if editor.wants(k, mods) {
+        input(mut s, .Key { key: k, mods, time_ns: s.now_ns })
+    } else if command_for(k, mods) is .Some(command) {
+        send(mut s, command.clone())
+    }
+}
+
+priv fn hit_ctrl(mut s: app.App, c: u32) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    key(mut s, ui.KeyIn.Char { ch: c }, ui.Mods { cmd: true })
+}
+
+priv fn ctrl_f(mut s: app.App) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    send(mut s, .Find)
+}
+
+priv fn press_key(mut s: app.App, k: ui.KeyIn) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    key(mut s, k, ui.Mods {})
+}
+
+priv fn command_at(items: [app.Item], label: str) -> Option<app.Command> {
+    for item in items {
+        match item {
+            .Press { button } => {
+                if button.label == label { return button.command.clone() }
+            }
+            .TabFace { at: _, id, label: shown, tip: _, active: _, dirty: _ } => {
+                if shown == label { return .Some(.Select { id }) }
+            }
+            _ => {}
+        }
+    }
+    .None
+}
+
+priv fn labelled(s: app.App, label: str) -> Option<app.Command> {
+    let screen = s.screen()
+    if command_at(screen.over.view_of(), label) is .Some(command) { return .Some(command.clone()) }
+    if screen.modal { return .None }
+    command_at(screen.base.view_of(), label)
+}
+
+priv fn click(mut s: app.App, label: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    let found = labelled(s, label)
+    assert found.is_some()
+    // Time passes between clicks; the timer counts from the time of one.
+    s.now_ns += 100000000
+    if found is .Some(command) { s.handle(.Click { command: command.clone() }) }
+}
+
+// Whether these words are on screen.
+priv fn shows(s: app.App, text: str) -> bool {
+    let screen = s.screen()
+    for item in screen.base {
+        if item is .Words { at: _, text: t, size: _, ink: _, align: _, bold: _, face: _ } && t == text { return true }
+    }
+    for item in screen.over {
+        if item is .Words { at: _, text: t, size: _, ink: _, align: _, bold: _, face: _ } && t == text { return true }
+    }
+    false
+}
+
+priv fn text_of(s: app.App) -> str { s.tabs[s.active].ed.text() }
+
+priv fn word_count(s: app.App) -> u64 { s.tabs[s.active].doc.words() }
+
+priv fn error_of(s: app.App) -> str {
+    if s.dialog is .Some(dialog) && dialog is .Error { message } { return message.clone() }
+    ""
+}
+
+priv fn file(path: str) -> str needs { std.sys.Fs } {
+    try {
+        let text = std.sys.Fs.read_text(path)?
+        return text
+    } catch {
+        std.sys.IoError { .. } => {}
+        std.Malformed { .. } => {}
+    }
+    "<missing>"
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } {
+    try {
+        if std.path.parent(path)? != "/" { std.sys.Fs.make_dir_all(std.path.parent(path)?)? }
+        std.sys.write_text(path, text)?
+    } catch {
+        std.sys.IoError { .. } => {}
+        std.NotFound => {}
+    }
+}
+
+priv fn copies(mut s: app.App) -> Vec<str> {
+    let out: Vec<str> = []
+    for effect in s.effects {
+        if effect is .Copy { text } { out.push(text.clone()) }
+    }
+    out
+}
+
+test "typing_updates_word_count" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        assert labelled(s, "Words: 0").is_some()
+        typed(mut s, "Editing area here")
+        assert labelled(s, "Words: 3").is_some()
+        assert labelled(s, "doc 01.md*").is_some()
+    }
+}
+
+test "timer_buttons_work" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        click(mut s, "Start")
+        assert s.timer.is_running()
+        click(mut s, "Pause")
+        assert s.timer.is_paused()
+        click(mut s, "Resume")
+        assert s.timer.is_running()
+        click(mut s, "Reset")
+        assert !s.timer.is_running() && !s.timer.is_paused()
+    }
+}
+
+test "tabs_keep_their_own_text" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "first")
+        click(mut s, "New tab")
+        typed(mut s, "second tab")
+        assert labelled(s, "Words: 2").is_some()
+        click(mut s, "doc 01.md*")
+        assert labelled(s, "Words: 1").is_some()
+        assert s.tabs[1].doc.text == "second tab"
+    }
+}
+
+test "closing_unsaved_tab_asks_first" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "keep me")
+        click(mut s, "Close doc 01.md*")
+        click(mut s, "Cancel")
+        assert s.tabs[0].doc.text == "keep me"
+        click(mut s, "Close doc 01.md*")
+        click(mut s, "Don't save")
+        assert text_of(s) == ""
+    }
+}
+
+test "undo_restores_text" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "hello")
+        hit_ctrl(mut s, 'z')
+        assert s.tabs[0].doc.text == ""
+        assert !s.tabs[0].dirty()
+    }
+}
+
+test "saves_an_existing_file_with_shortcut" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.txt", "old")
+        let s = start()
+        s.open_path("/n/a.txt")
+        typed(mut s, "new ")
+        hit_ctrl(mut s, 's')
+        assert !s.tabs[0].dirty()
+        assert file("/n/a.txt") == "new old"
+    }
+}
+
+test "font_can_be_picked_and_cleared" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        win.Control.add_font("Georgia (TrueType)", "georgia.ttf")
+        let s = start()
+        typed(mut s, "hello")
+        click(mut s, "Menu")
+        click(mut s, "Settings")
+        click(mut s, "Appearance…")
+        click(mut s, "Georgia")
+        assert s.settings.font == "Georgia"
+        click(mut s, "Default font")
+        assert s.settings.font == ""
+        assert s.tabs[0].doc.text == "hello"
+    }
+}
+
+test "missing_saved_font_falls_back_to_default" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let settings = app.Settings.new()
+        settings.font = "No Such Font 123"
+        check_font(mut settings)
+        assert settings.font == ""
+    }
+}
+
+test "a_remembered_font_file_is_enough" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/fonts/g.ttf", "font")
+        win.Control.add_font("Georgia (TrueType)", "/fonts/g.ttf")
+        let settings = app.Settings.new()
+        settings.font = "Kept"
+        settings.font_file = "/fonts/g.ttf"
+        check_font(mut settings)
+        assert settings.font == "Kept"
+        // A file that is gone: the name is looked up again.
+        settings.font = "Georgia"
+        settings.font_file = "/fonts/gone.ttf"
+        check_font(mut settings)
+        assert settings.font_file.ends_with("g.ttf")
+    }
+}
+
+test "themes_change_with_the_button_and_in_the_window" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        let order: Vec<app.Theme> = [.Sunset, .Jade, .Sanguine, .Dark, .White, .Sky]
+        for expected in order {
+            click(mut s, "Change theme")
+            assert s.theme == expected
+        }
+        click(mut s, "Menu")
+        click(mut s, "Settings")
+        click(mut s, "Appearance…")
+        click(mut s, "Sunset theme")
+        assert s.theme == .Sunset
+    }
+}
+
+test "log_time_appends_and_typing_continues_below" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "first")
+        click(mut s, "Start")
+        click(mut s, "Log time")
+        typed(mut s, "second")
+        assert text_of(s) == "first\n[00:00:00]\nsecond"
+        assert word_count(s) == 2
+    }
+}
+
+test "log_time_keeps_cursor_when_editing_above_and_can_be_undone" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        click(mut s, "Start")
+        typed(mut s, "text")
+        press_key(mut s, .Home)
+        click(mut s, "Log time")
+        assert text_of(s) == "text\n[00:00:00]\n"
+        typed(mut s, "My ")
+        assert text_of(s) == "My text\n[00:00:00]\n"
+        hit_ctrl(mut s, 'z')
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == "text"
+    }
+}
+
+test "ctrl_scroll_changes_font_size_within_limits" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        let before = s.settings.font_size
+        input(mut s, .Wheel { dx: 0.0, dy: -24.0, precise: false, mods: ui.Mods { cmd: true }, time_ns: 1 })
+        let bigger = s.settings.font_size
+        input(mut s, .Wheel { dx: 0.0, dy: 24.0, precise: false, mods: ui.Mods { cmd: true }, time_ns: 2 })
+        assert bigger != before && s.settings.font_size == before
+        let up = bigger > before
+        for i in 0..90u64 {
+            input(mut s, .Wheel { dx: 0.0, dy: if up { 24.0f32 } else { -24.0 }, precise: false, mods: ui.Mods { cmd: true }, time_ns: 3 + i })
+        }
+        assert s.settings.font_size == FONT_MIN
+    }
+}
+
+test "search_finds_live_and_steps" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "cat dog cat")
+        hit_ctrl(mut s, 'f')
+        entry(mut s, .Find, "ca")
+        assert shows(s, "1 of 2")
+        entry(mut s, .Find, "cat")
+        send(mut s, .FindNext)
+        assert shows(s, "2 of 2")
+        send(mut s, .FindNext)
+        assert shows(s, "1 of 2")
+        send(mut s, .FindPrevious)
+        assert shows(s, "2 of 2")
+        entry(mut s, .Find, "catx")
+        assert shows(s, "No matches")
+        assert text_of(s) == "cat dog cat"
+        press_key(mut s, .Escape)
+        assert !s.searching
+        press_key(mut s, .End)
+        typed(mut s, "s")
+        assert text_of(s) == "cat dog cats"
+    }
+}
+
+test "replace_all_is_one_undo_step" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "cat dog cat")
+        hit_ctrl(mut s, 'f')
+        entry(mut s, .Find, "cat")
+        entry(mut s, .Replace, "bird")
+        click(mut s, "Replace all")
+        assert text_of(s) == "bird dog bird"
+        assert shows(s, "No matches")
+        press_key(mut s, .Escape)
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == "cat dog cat"
+    }
+}
+
+test "replace_one_moves_to_the_next" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "a b a b a")
+        hit_ctrl(mut s, 'f')
+        entry(mut s, .Find, "a")
+        s.search.set_anchor(0)
+        entry(mut s, .Replace, "aa")
+        click(mut s, "Replace")
+        click(mut s, "Replace")
+        assert text_of(s) == "aa b aa b a"
+    }
+}
+
+test "editing_while_searching_keeps_highlights_valid" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "Это cat это cat")
+        hit_ctrl(mut s, 'f')
+        entry(mut s, .Find, "cat")
+        hit_ctrl(mut s, 'a')
+        typed(mut s, "я")
+        assert shows(s, "No matches")
+        typed(mut s, " cat")
+        assert shows(s, "1 of 1")
+        click(mut s, "New tab")
+        assert shows(s, "No matches")
+    }
+}
+
+test "half_typed_regex_shows_an_error" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "one")
+        hit_ctrl(mut s, 'f')
+        click(mut s, "Regex")
+        entry(mut s, .Find, "(on")
+        assert !shows(s, "No matches") && !shows(s, "1 of 1") && s.search.matches().len() == 0
+        assert shows(s, "unclosed group")
+        entry(mut s, .Find, "(on)e")
+        assert shows(s, "1 of 1")
+    }
+}
+
+test "copy_matches_puts_all_matches_on_the_clipboard" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "cat dog Cat")
+        hit_ctrl(mut s, 'f')
+        entry(mut s, .Find, "cat")
+        click(mut s, "Copy matches")
+        let got = copies(mut s)
+        assert got.len() == 1
+        assert got[0] == "cat\nCat"
+        assert labelled(s, "Copied").is_some() || shows(s, "Copied")
+    }
+}
+
+test "undo_goes_back_a_few_words_not_everything" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        for _ in 0..60 { typed(mut s, "word ") }
+        hit_ctrl(mut s, 'z')
+        let left = word_count(s)
+        assert left >= 45 && left < 60
+    }
+}
+
+test "asks_before_overwriting_another_programs_changes" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/c.txt", "mine")
+        let s = start()
+        s.open_path("/n/c.txt")
+        typed(mut s, "x")
+        put("/n/c.txt", "theirs")
+        hit_ctrl(mut s, 's')
+        click(mut s, "Cancel")
+        assert file("/n/c.txt") == "theirs"
+        assert s.tabs[0].dirty()
+        hit_ctrl(mut s, 'w')
+        click(mut s, "Save")
+        assert file("/n/c.txt") == "theirs"
+        click(mut s, "Overwrite")
+        assert file("/n/c.txt") == "xmine"
+        assert s.tabs[0].doc.is_pristine()
+    }
+}
+
+test "quitting_with_a_changed_file_saves_everything_after_yes" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        let paths: Vec<str> = ["/n/a.txt", "/n/b.txt"]
+        for path in paths {
+            put(path, "old")
+            s.open_path(path)
+            typed(mut s, "new")
+        }
+        put("/n/a.txt", "theirs")
+        s.handle(.CloseRequested)
+        click(mut s, "Save")
+        assert !quits(s)
+        click(mut s, "Overwrite")
+        assert quits(s)
+        assert file("/n/a.txt") == "newold"
+        assert file("/n/b.txt") == "newold"
+    }
+}
+
+priv fn quits(s: app.App) -> bool {
+    for effect in s.effects {
+        if effect is .Quit { return true }
+    }
+    false
+}
+
+test "a_file_cannot_end_up_in_two_tabs" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.txt", "a")
+        put("/n/b.txt", "b")
+        let s = start()
+        s.open_path("/n/a.txt")
+        s.open_path("/n/b.txt")
+        win.Control.answer_save("/n/a.txt")
+        click(mut s, "Menu")
+        click(mut s, "Save as…")
+        assert !error_of(s).is_empty()
+        assert file("/n/a.txt") == "a"
+        click(mut s, "OK")
+        s.open_path("/n/a.txt")
+        assert s.tabs.len() == 2
+        assert s.active == 0
+    }
+}
+
+test "ctrl_f_takes_a_new_selection_while_open" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        input(mut s, .Focus)
+        typed(mut s, "cat dog")
+        hit_ctrl(mut s, 'f')
+        input(mut s, .Blur)
+        entry(mut s, .Find, "cat")
+        input(mut s, .Focus)
+        press_key(mut s, .End)
+        for _ in 0..3 { key(mut s, .Left, ui.Mods { shift: true }) }
+        hit_ctrl(mut s, 'f')
+        assert s.search.query == "dog"
+        // From the search bar itself, it keeps the query.
+        input(mut s, .Blur)
+        entry(mut s, .Find, "c")
+        hit_ctrl(mut s, 'f')
+        assert s.search.query == "c"
+    }
+}
+
+test "counts_selected_words_and_speed" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "before ")
+        click(mut s, "Start")
+        let began = s.now_ns
+        typed(mut s, "one two three")
+        s.now_ns = began + 5000000000
+        assert s.speed().is_none()
+        s.now_ns = began + 30000000000
+        assert s.speed() == .Some(6u64)
+        hit_ctrl(mut s, 'a')
+        assert s.selected_words == 4
+    }
+}
+
+/// The command a key asks for.
+priv fn command_for(key: ui.KeyIn, mods: ui.Mods) -> Option<app.Command> {
+    for s in app.shortcuts() {
+        if s.key == key && s.mods == mods { return .Some(s.command.clone()) }
+    }
+    .None
+}
+
+priv fn label_of(items: [app.Item], label: str) -> Option<app.Btn> {
+    for item in items {
+        if item is .Press { button } {
+            if button.label == label { return .Some(button.clone()) }
+        }
+    }
+    .None
+}

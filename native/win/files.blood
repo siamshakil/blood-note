@@ -1,0 +1,35 @@
+namespace win
+
+fn file_error(op: str, code: u32) -> win.Error {
+    if code == 2u32 || code == 3u32 { return win.Error.Missing }
+    // ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS
+    if code == 80u32 || code == 183u32 { return win.Error.Exists }
+    win.Error.Failed { op: op.clone(), code: code.to_u64() }
+}
+
+fn file_name(path: str) -> Vec<u16> fails { win.Error } {
+    if win.has_nul(path) { fail win.Error.Refused { why: "bad character" } }
+    win.wide(win.long_path(path))
+}
+
+/// Puts `temp` in the place of the existing `target` in one step, keeping the target's
+/// permissions and attributes.
+pub fn swap_in_file(temp: str, target: str) -> () needs { win.Api } fails { win.Error } {
+    let from = file_name(temp)?
+    let to = file_name(target)?
+    // REPLACEFILE_IGNORE_MERGE_ERRORS
+    if win.Api.replace_file(to.view_of(), from.view_of(), 0u64, 2u32, 0u64, 0u64) == 0i32 {
+        let code = win.Api.last_error()
+        fail file_error("ReplaceFileW", code)
+    }
+}
+
+/// Renames without ever replacing another file.
+pub fn move_new_file(from: str, to: str) -> () needs { win.Api } fails { win.Error } {
+    let old = file_name(from)?
+    let new = file_name(to)?
+    if win.Api.move_file(old.view_of(), new.view_of(), 0u32) == 0i32 {
+        let code = win.Api.last_error()
+        fail file_error("MoveFileExW", code)
+    }
+}

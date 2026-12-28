@@ -1,0 +1,441 @@
+namespace app
+
+test "t15_notes_that_are_up_to_date_stay_unchanged" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let current: str = "```table\na = 1\nb = a + 1  ==> 2\n```\n{b = 2} {x}\n"
+        let plain: str = "Only {text} and [[links]].\n"
+        put("/v/current.md", current)
+        put("/v/plain.md", plain)
+        let s = start()
+        s.open_path("/v/current.md")
+        s.open_path("/v/plain.md")
+        s.settle()
+        assert s.tabs[0].doc.text == current
+        assert s.tabs[1].doc.text == plain
+        assert !s.tabs[0].dirty() && !s.tabs[1].dirty()
+        assert s.notice == ""
+        press_key(mut s, ui.KeyIn.F { n: 9u8 })
+        assert s.notice == "Calc: up to date"
+    }
+}
+
+test "t10_unsaved_text_of_open_notes_is_used" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/v/plate.md", PLATE)
+        put("/v/part.md", PART)
+        let s = start()
+        s.open_path("/v/part.md")
+        s.open_path("/v/plate.md")
+        s.settle()
+        send(mut s, .Select { id: s.tabs[0].doc.id })
+        let part = text_of(s).replace("2 * 3", "7 * 1")
+        hit_ctrl(mut s, 'a')
+        typed(mut s, part)
+        send(mut s, .Select { id: s.tabs[1].doc.id })
+        press_key(mut s, ui.KeyIn.F { n: 9u8 })
+        assert text_of(s).ends_with("{thk = 7}\n")
+        assert s.tabs[0].doc.text == part
+        assert file("/v/part.md") == PART
+    }
+}
+
+test "errors_on_opening_are_only_a_notice" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/v/.obsidian/app.json", "{}")
+        put("/v/bad.md", "```table\nx = [[twice]].y\nz = 1 / 0\n```\n")
+        put("/v/a/twice.md", "")
+        put("/v/b/twice.md", "")
+        let s = start()
+        s.open_path("/v/bad.md")
+        s.settle()
+        assert s.notice == "Calc: 2 errors. Press F9 for details."
+        assert s.dialog.is_none() && !s.tabs[0].dirty()
+        press_key(mut s, ui.KeyIn.F { n: 9u8 })
+        assert error_of(s).contains("twice.md") && error_of(s).contains("Line 3: division")
+        click(mut s, "OK")
+        send(mut s, .New)
+        typed(mut s, "{[[part]].thickness}")
+        press_key(mut s, ui.KeyIn.F { n: 9u8 })
+        assert error_of(s) == "Line 1: Save this note first"
+    }
+}
+
+test "t19_windows_line_endings_are_kept" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let text = PLATE.replace("[[part]].thickness", "2 * 2").replace("\n", "\r\n")
+        put("/v/plate.md", text)
+        let s = start()
+        s.open_path("/v/plate.md")
+        s.settle()
+        hit_ctrl(mut s, 's')
+        assert file("/v/plate.md") == text.replace("==> 1", "==> 4").replace("= 1}", "= 4}")
+    }
+}
+
+priv fn ctrl_click(mut s: app.App, part: str) needs { std.sys.Fs, editor.Measure, std.sys.Clock } {
+    let text = text_of(s)
+    let at: u64 = 0
+    try {
+        at = text.find(part)? + 2
+    } catch {
+        std.NotFound => {}
+    }
+    s.follow(s.active, link_at(text, at) ?? "")
+    s.settle()
+}
+
+test "t17_t18_ctrl_click_opens_the_right_note" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let main: str = "দৈর্ঘ্য ক্ষেত্র [[one]] মোট [[two|label]] {x}\n[[gone]]\n[[#here]] [[twice]]\n"
+        put("/v/.obsidian/app.json", "{}")
+        put("/v/main.md", main)
+        put("/v/one.md", "1")
+        put("/v/sub/two.md", PART)
+        put("/v/a/twice.md", "")
+        put("/v/b/twice.md", "")
+        let s = start()
+        s.open_path("/v/main.md")
+        s.settle()
+        let first = s.active_id()
+        for _ in 0..2 {
+            ctrl_click(mut s, "[[two|label]]")
+            assert s.tabs.len() == 2 && s.active == 1
+            assert text_of(s).contains("==> 6")
+            send(mut s, .Select { id: first })
+        }
+        ctrl_click(mut s, "[[one]]")
+        assert s.tabs[2].doc.name() == "one.md"
+        send(mut s, .Select { id: first })
+        ctrl_click(mut s, "[[gone]]")
+        assert s.notice == "Note \"gone\" not found"
+        assert file("/v/gone.md") == "<missing>"
+        ctrl_click(mut s, "[[#here]]")
+        ctrl_click(mut s, "[[twice]]")
+        assert error_of(s).starts_with("Several notes are called \"twice\"")
+        assert s.tabs.len() == 3
+        assert s.tabs[0].doc.text == main
+    }
+}
+
+test "old_results_are_converted_on_opening" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let old: str = "```table\na = 2 * 3    //6  # six\n```\n{a = 6}\n"
+        put("/v/old.md", old)
+        let s = start()
+        s.open_path("/v/old.md")
+        s.settle()
+        assert text_of(s) == "```table\na = 2 * 3  # six  ==> 6\n```\n{a = 6}\n"
+        assert s.tabs[0].dirty()
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == old
+    }
+}
+
+test "undefined_names_are_shown_and_results_can_be_cleared" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let text: str = "```table\nx = efort + 2\n```\n{x} mm"
+        put("/v/a.md", text)
+        let s = start()
+        s.open_path("/v/a.md")
+        s.settle()
+        let done: str = "```table\nx = efort + 2  ==> 2\n```\n{x = 2} mm"
+        assert text_of(s) == done
+        assert s.notice == "Calc in a.md: Not defined, so 0: efort"
+        press_key(mut s, ui.KeyIn.F { n: 9u8 })
+        assert s.notice == "Calc: up to date. Not defined, so 0: efort"
+        click(mut s, "Menu")
+        click(mut s, "Clear results")
+        assert text_of(s) == text
+        assert s.notice == "Calc: 2 results cleared"
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == done
+    }
+}
+
+// ---- beyond TempoWriter's tests ----
+
+test "a button does not keep the keyboard" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        s.focus = .None
+        click(mut s, "Change theme")
+        assert s.focus == .Some(.Editor)
+        ctrl_f(mut s)
+        s.focus = .None
+        click(mut s, "Regex")
+        assert s.focus == .Some(.Find)
+    }
+}
+
+test "a_dialog_does_not_swallow_the_end_of_a_drag" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "some words here")
+        input(mut s, .Down { x: 1.0, y: 1.0, mods: ui.Mods {}, clicks: 1u32, time_ns: s.now_ns })
+        s.dialog = .Some(.Error { message: "x" })
+        input(mut s, .Up)
+        s.dialog = .None
+        input(mut s, .Move { x: 100.0, y: 1.0 })
+        assert s.tabs[0].ed.selection().start == s.tabs[0].ed.selection().end
+    }
+}
+
+test "unsaved_text_gets_a_tab_of_its_own" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.txt", "old")
+        let s = start()
+        s.open_path("/n/a.txt")
+        let path: str = "/n/a.txt"
+        if s.tabs[0].doc.path is .Some(p) { path = p.clone() }
+        let unsaved: Vec<core.recovery.Unsaved> = [core.recovery.Unsaved { path: .Some(path), name: .None, text: "newer", disk: .None }]
+        assert s.take_back(unsaved.view_of()) == 1
+        // As in TempoWriter, the recovered text gets a tab of its own, next to the file's.
+        assert s.tabs.len() == 2
+        assert s.active == 1
+        assert text_of(s) == "newer"
+        assert s.tabs[0].doc.text == "old"
+    }
+}
+
+test "settings_from_an_older_version_are_kept" {
+    let s = app.Settings.new()
+    s.theme = "Jade"
+    s.goal = 250
+    let written = std.json.encode(s)
+    let extra = "{\"added_later\":1,${written[1..written.len()]}"
+    assert parse_settings(extra).theme == "Jade"
+    let older = written.replace("\"sound\":true,", "")
+    assert older != written
+    assert parse_settings(older).theme == "Jade"
+    assert parse_settings("{").theme == "Sky"
+}
+
+priv fn long_note(mut s: app.App, text: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    typed(mut s, text)
+    send(mut s, .New)
+    typed(mut s, text)
+}
+
+priv fn settle_scroll(mut s: app.App) needs { editor.Measure } {
+    for _ in 0..200 {
+        s.now_ns += 16000000
+        s.tabs[s.active].ed.tick(s.now_ns)
+    }
+}
+
+priv fn many_lines() -> str {
+    let text: str = ""
+    for i in 0..200 { text.push(if i % 3 == 0 { "\n" } else { "some text\n" }) }
+    text
+}
+
+test "each_wheel_step_glides_three_lines" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        for wrap in [true, false] {
+            let s = start()
+            typed(mut s, many_lines())
+            hit_ctrl(mut s, 'a')
+            press_key(mut s, .Home)
+            if !wrap { send(mut s, .Wrap) }
+            key(mut s, .Home, ui.Mods { cmd: true })
+            settle_scroll(mut s)
+            assert s.tabs[s.active].ed.top_offset() == 0
+            // Four quick steps, still moving when the next one comes.
+            for _ in 0..4 {
+                s.now_ns += 80000000
+                s.tabs[s.active].ed.tick(s.now_ns)
+                input(mut s, .Wheel { dx: 0.0, dy: 24.0, precise: false, mods: ui.Mods {}, time_ns: s.now_ns })
+            }
+            settle_scroll(mut s)
+            assert s.tabs[s.active].ed.row_of(s.tabs[s.active].ed.top_offset(), false).at == s.tabs[s.active].ed.para_start(12)
+        }
+    }
+}
+
+test "page_keys_move_the_cursor_and_the_view" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, many_lines())
+        key(mut s, .Home, ui.Mods { cmd: true })
+        // The second line, five letters in. Every third line is empty, which must not lose the column.
+        press_key(mut s, .Down)
+        for _ in 0..5 { press_key(mut s, .Right) }
+        settle_scroll(mut s)
+        let start_at = s.tabs[s.active].ed.caret()
+        press_key(mut s, .PageDown)
+        settle_scroll(mut s)
+        let line = s.tabs[s.active].ed.para_at(s.tabs[s.active].ed.caret())
+        assert line >= 12 && line < 45
+        assert s.tabs[s.active].ed.top_offset() > 0
+        press_key(mut s, .PageUp)
+        settle_scroll(mut s)
+        assert s.tabs[s.active].ed.caret() == start_at
+        key(mut s, .PageDown, ui.Mods { shift: true })
+        assert s.tabs[s.active].ed.anchor() == start_at
+        for _ in 0..30 { press_key(mut s, .PageDown) }
+        assert s.tabs[s.active].ed.caret() == s.tabs[s.active].ed.len()
+    }
+}
+
+test "line_numbers_make_room_and_count_lines_not_rows" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        let long: str = ""
+        for _ in 0..50 { long.push("word ") }
+        typed(mut s, "$long\n\nthird\n")
+        settle_scroll(mut s)
+        key(mut s, .Home, ui.Mods { cmd: true })
+        settle_scroll(mut s)
+        let without = s.tabs[s.active].ed.rect_of(0).x
+        hit_ctrl(mut s, 'l')
+        assert s.settings.line_numbers
+        assert s.tabs[s.active].ed.rect_of(0).x > without
+        // Four lines of text, more rows than that.
+        assert s.tabs[s.active].ed.line_count() == 4
+        assert s.tabs[s.active].ed.total_rows() > 4
+        let third = s.tabs[s.active].ed.para_start(2)
+        let row = s.tabs[s.active].ed.row_of(third, false)
+        assert s.tabs[s.active].ed.row_number(row) > 2
+    }
+}
+
+test "shortcuts_with_alt_do_not_type_their_letter" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "text")
+        let letters: Vec<u32> = ['v', 'h', 'z']
+        for letter in letters {
+            key(mut s, ui.KeyIn.Char { ch: letter }, ui.Mods { opt: true })
+            typed(mut s, "!")
+        }
+        assert text_of(s) == "text!!!"
+        assert !s.settings.wrap
+        assert s.split is .Some(split) && split.stacked
+    }
+}
+
+test "panes_scroll_on_their_own_and_keep_their_place" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        long_note(mut s, many_lines())
+        hit_ctrl(mut s, 'a')
+        for i in 0..s.tabs.len() { s.tabs[i].ed.set_selection(0, 0) }
+        for i in 0..s.tabs.len() { s.tabs[i].ed.scroll_to(0, false) }
+        key(mut s, ui.KeyIn.Char { ch: 'v' }, ui.Mods { opt: true })
+        let first = s.active
+        let other = 1 - first
+        let still = s.tabs[other].ed.top_offset()
+        input(mut s, .Wheel { dx: 0.0, dy: 160.0, precise: false, mods: ui.Mods {}, time_ns: s.now_ns })
+        settle_scroll(mut s)
+        let moved = s.tabs[first].ed.top_offset()
+        assert moved > 0
+        assert s.tabs[other].ed.top_offset() == still
+        // Going to the other pane scrolls neither, nor does closing the split view.
+        key(mut s, .Tab, ui.Mods { cmd: true })
+        assert s.active == other
+        assert s.tabs[first].ed.top_offset() == moved
+        key(mut s, ui.KeyIn.Char { ch: 'v' }, ui.Mods { opt: true })
+        assert s.split.is_none()
+        assert s.tabs[first].ed.top_offset() == moved
+    }
+}
+
+test "results_are_at_the_right_edge_and_the_cursor_stays_out" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/v/a.md", "```table\nx = 2 * 3\nlong_name = x + 10\n```\n")
+        let s = start()
+        s.open_files(["/v/a.md"])
+        s.settle()
+        assert text_of(s) == "```table\nx = 2 * 3  ==> 6\nlong_name = x + 10  ==> 16\n```\n"
+        let widths: Vec<f32> = [900.0, 800.0]
+        for width in widths {
+            s.handle(.Size { w: width, h: 600.0 })
+            let one = s.tabs[s.active].ed.text().find("==> 6") catch { std.NotFound => { 0 } }
+            let two = s.tabs[s.active].ed.text().find("==> 16") catch { std.NotFound => { 0 } }
+            let a = s.tabs[s.active].ed.rect_of(one + 5)
+            let b = s.tabs[s.active].ed.rect_of(two + 6)
+            assert std.f32.abs(a.x - b.x) < 1.0 && a.y < b.y
+        }
+        // End goes to the end of the formula, and the result stays behind what is typed.
+        key(mut s, .Home, ui.Mods { cmd: true })
+        press_key(mut s, .Down)
+        press_key(mut s, .End)
+        typed(mut s, " + 1")
+        assert text_of(s).contains("x = 2 * 3 + 1  ==> 6\n")
+        press_key(mut s, ui.KeyIn.F { n: 9u8 })
+        assert text_of(s).contains("x = 2 * 3 + 1  ==> 7\nlong_name = x + 10  ==> 17\n")
+        press_key(mut s, .Enter)
+        typed(mut s, "y = 1")
+        assert text_of(s).contains("==> 7\ny = 1\nlong")
+        key(mut s, .Home, ui.Mods { cmd: true })
+        press_key(mut s, .Down)
+        press_key(mut s, .End)
+        press_key(mut s, .Right)
+        typed(mut s, "z")
+        assert text_of(s).contains("==> 7\nzy = 1")
+        press_key(mut s, .Backspace)
+        press_key(mut s, .Left)
+        typed(mut s, "0")
+        assert text_of(s).contains("x = 2 * 3 + 10  ==> 7\ny = 1")
+        press_key(mut s, .Delete)
+        assert text_of(s).contains("x = 2 * 3 + 10\ny = 1")
+        press_key(mut s, ui.KeyIn.F { n: 9u8 })
+        press_key(mut s, .Right)
+        press_key(mut s, .Backspace)
+        assert text_of(s).contains("x = 2 * 3 + 10y = 1\n")
+    }
+}
+
+// The suggestion box is stage 2; this is the calculating half.
+test "variables_set_in_the_text_are_calculated" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "Use {set thk = 8} mm, {set area = thk * 20} and {area}")
+        press_key(mut s, ui.KeyIn.F { n: 9u8 })
+        assert text_of(s) == "Use {set thk = 8} mm, {set area = thk * 20 ==> 160} and {area = 160}"
+        assert s.notice == "Calc: 2 values updated"
+    }
+}
+
+test "text_comes_back_after_a_crash_but_not_after_closing" {
+    provide { std.sys.Host, win.Memory, editor.Measure.Fixed } {
+        let temp = std.r#test.TempDir.with_prefix("blood-note-crash")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir: str = temp.path().clone()
+        crash_with(dir, "precious")?
+        // Another crash, right after the first.
+        come_back(dir, "precious", 2, false)?
+        come_back(dir, "precious", 3, true)?
+        let (recovery, left_behind) = core.recovery.Recovery.start(dir, 7, 9)?.parts()
+        assert left_behind.is_empty()
+        let s = start()
+        adopt(mut s, move recovery, move left_behind).finish()
+        assert s.dialog.is_none()
+    }
+}
+
+priv fn crash_with(dir: str, text: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } fails { std.sys.IoError } {
+    let (recovery, left_behind) = core.recovery.Recovery.start(dir, 7, 1)?.parts()
+    let s = start()
+    let rec = adopt(mut s, move recovery, move left_behind)
+    assert s.dialog.is_none()
+    typed(mut s, text)
+    s.sync(s.active)
+    let written = true
+    try {
+        rec.write(s.unsaved())?
+    } catch {
+        std.sys.IoError { .. } => { written = false }
+    }
+    rec.abandon()
+    assert written
+}
+
+priv fn come_back(dir: str, text: str, time: u64, close: bool) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } fails { std.sys.IoError } {
+    let (recovery, left_behind) = core.recovery.Recovery.start(dir, 7, time)?.parts()
+    let s = start()
+    let rec = adopt(mut s, move recovery, move left_behind)
+    assert s.dialog is .Some(dialog) && dialog is .Recovered { count } && count == 1
+    assert text_of(s) == text && s.tabs[s.active].dirty()
+    if close { rec.finish() } else { rec.abandon() }
+}

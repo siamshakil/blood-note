@@ -1,0 +1,612 @@
+namespace vault.calc
+
+// Reads `name = expression  # comment  ==> result`. `offset` is where the line is in the text.
+priv fn read_line(mut letters: vault.util.Letters, whole_line: str, offset: u64) -> Result<Option<Variable>, str> {
+    let line: str = vault.util.trim_end(whole_line)
+    let first: u64 = vault.util.skip_space(line, 0, line.len())
+    if line.is_empty() || (first < line.len() && line.byte(first) == '#') { return .Ok(.None) }
+    let arrow: Option<Arrow> = find_arrow(line)
+    // Without the result, if that is the last part.
+    let body: str = line.clone()
+    if arrow is .Some(a) && a.whole.end == line.len() {
+        body = vault.util.trim_end(line[0..a.whole.start].clone())
+    }
+    let split = split_line(body)
+    let cut: u64 = split.slashes ?? split.comment
+    if arrow is .Some(a) && a.whole.start < cut {
+        cut = a.whole.start
+    }
+    let content: str = body[0..cut].clone()
+    let .Some(equals) = next_byte(content, 0, content.len(), '=') else { return .Err("expected \"name = expression\"") }
+    let name: str = vault.util.trim(content[0..equals].clone())
+    if name.is_empty() || letters.name_end(name, 0) != name.len() {
+        return .Err("\"$name\" can't be used as a name")
+    }
+    let end: u64 = vault.util.skip_space_back(content, 0, content.len())
+    let expression: str = vault.util.trim(content[equals + 1..content.len()].clone())
+    let is_number: bool = is_result(expression)
+    // Without a value, it is 0.
+    let formula = Formula {}
+    let error: Option<str> = .None
+    match parse(mut letters, if expression.is_empty() { "0" } else { expression }) {
+        .Ok(parsed) => formula = parsed.clone(),
+        .Err(message) => error = .Some(message.clone()),
+    }
+    let old_results: Vec<vault.util.Span> = []
+    let slot: Slot = .New(offset + line.len())
+    if arrow is .Some(a) {
+        match a.number {
+            .None => {
+                if error.is_none() { error = .Some(USE_HASH.clone()) }
+            },
+            .Some(number) => {
+                if a.whole.end == line.len() && !is_number {
+                    slot = .Old(vault.util.Span { start: offset + number.start, end: offset + number.end })
+                } else {
+                    // Before a comment, or after a plain number.
+                    let start: u64 = vault.util.skip_space_back(line, 0, a.whole.start)
+                    old_results.push(vault.util.Span { start: offset + start, end: offset + a.whole.end })
+                }
+            },
+        }
+    }
+    if split.slashes is .Some(at) {
+        let before_arrow: bool = true
+        if arrow is .Some(a) { before_arrow = at < a.whole.start }
+        if before_arrow {
+            // What is between "//" and the comment.
+            let result: str = vault.util.trim_end(body[at + 2..split.comment].clone())
+            if result.is_empty() || is_result(vault.util.trim_start(result)) {
+                old_results.push(vault.util.Span { start: offset + end, end: offset + at + 2 + result.len() })
+            } else if !is_number && error.is_none() {
+                error = .Some(USE_HASH.clone())
+            }
+        }
+    }
+    if name == "pi" {
+        error = .Some("\"pi\" already has a value")
+    }
+    if is_number {
+        slot = .Nowhere
+    }
+    .Ok(.Some(Variable { name, line: 0, formula, error, again: [], slot, space: " ", old_results }))
+}
+
+@derive(Copy)
+priv struct Arrow {
+    // With the number.
+    whole: vault.util.Span
+    // None if there is other text after the arrow.
+    number: Option<vault.util.Span>
+}
+
+// Finds `==> 50` in a line without space at its end. It can be before or after a comment.
+priv fn find_arrow(line: str) -> Option<Arrow> {
+    let comment: u64 = split_line(line).comment
+    let start: u64 = 0
+    let end: u64 = line.len()
+    match std.text.find_sub_in(line, 0, comment, ARROW) {
+        .Some(at) => {
+            start = at
+            end = vault.util.skip_space_back(line, 0, comment)
+        },
+        // A comment can have arrows of its own, so only a number at the end counts.
+        .None => {
+            start = std.text.rfind(line, ARROW) catch { NotFound { .. } => return .None }
+        },
+    }
+    let after: u64 = start + ARROW.len()
+    let a: u64 = vault.util.skip_space(line, after, end)
+    let b: u64 = vault.util.skip_space_back(line, a, end)
+    let empty: bool = a >= b
+    let is_number: bool = (empty && start < comment) || (!empty && is_result(line[a..b].clone()))
+    if !is_number && start >= comment { return .None }
+    // Any space after an arrow without a number belongs to the place for the number.
+    let number: Option<vault.util.Span> = .None
+    if is_number {
+        number = .Some(vault.util.Span { start: if empty { after } else { a }, end })
+    }
+    .Some(Arrow { whole: vault.util.Span { start, end }, number })
+}
+
+/// A result at the end of a line in a table.
+@derive(Copy, Eq)
+pub struct Shown {
+    /// The start of the line.
+    pub line: u64
+    /// Where the part before the result ends, and the cursor stays.
+    pub formula_end: u64
+    pub arrow: u64
+    /// The end of the line.
+    pub end: u64
+}
+
+/// The results that are shown at the right edge, from start to end.
+pub fn results(text: str) -> Vec<Shown> {
+    let out: Vec<Shown> = []
+    // This happens at every redraw, so it first rules out most texts.
+    if !text.contains(ARROW) || !text.contains("```") { return out }
+    for part in regions(text) {
+        if !part.table { continue }
+        for span in vault.util.lines_inclusive(text, part.body.start, part.body.end) {
+            let content: str = text[span.start..span.end].clone()
+            if !content.contains(ARROW) { continue }
+            let trimmed: str = vault.util.trim_end(content)
+            let first: u64 = vault.util.skip_space(trimmed, 0, trimmed.len())
+            if first < trimmed.len() && (trimmed.byte(first) == '#' || trimmed.byte(first) == '=') { continue }
+            let .Some(arrow) = find_arrow(trimmed) else { continue }
+            if arrow.whole.end != trimmed.len() { continue }
+            let .Some(number) = arrow.number else { continue }
+            if vault.util.skip_space(trimmed, number.start, number.end) >= number.end { continue }
+            // Only the space that comes with the arrow, not what is being typed.
+            let before: u64 = arrow.whole.start
+            let space: u64 = 0
+            while space < before && trimmed.byte(before - space - 1) == ' ' {
+                space += 1
+            }
+            let end: u64 = content.len()
+            while end > 0 && (content.byte(end - 1) == '\r' || content.byte(end - 1) == '\n') {
+                end -= 1
+            }
+            out.push(Shown {
+                line: span.start,
+                formula_end: span.start + before - std.num.min(space, 2),
+                arrow: span.start + before,
+                end: span.start + end,
+            })
+        }
+    }
+    out
+}
+
+// What to remove from a line that only has a result, `==> 50  # comment`.
+priv fn read_result(line: str) -> Option<Result<vault.util.Span, str>> {
+    let first: u64 = vault.util.skip_space(line, 0, line.len())
+    if !line[first..line.len()].starts_with(ARROW) { return .None }
+    let start: u64 = first + ARROW.len()
+    let comment: u64 = next_byte(line, start, line.len(), '#') ?? line.len()
+    let result: str = vault.util.trim(line[start..comment].clone())
+    // The comment stays.
+    if result.is_empty() || is_result(result) {
+        .Some(.Ok(vault.util.Span { start: 0, end: comment }))
+    } else {
+        .Some(.Err(USE_HASH.clone()))
+    }
+}
+
+@derive(Copy)
+priv struct Split {
+    // Where the first `//` is.
+    slashes: Option<u64>
+    // Where the comment starts.
+    comment: u64
+}
+
+// Links can have a `#` themselves.
+priv fn split_line(line: str) -> Split {
+    let slashes: Option<u64> = .None
+    let at: u64 = 0
+    while at < line.len() {
+        let b: u8 = line.byte(at)
+        if b == '#' { return Split { slashes, comment: at } }
+        if slashes.is_none() && b == '[' && link_end(line, at) is .Some(end) {
+            at = end
+            continue
+        }
+        if b == '/' && slashes.is_none() && at + 1 < line.len() && line.byte(at + 1) == '/' {
+            slashes = .Some(at)
+        }
+        at += 1
+    }
+    Split { slashes, comment: line.len() }
+}
+
+// ---- Formulas ----
+
+@derive(Copy, Eq)
+priv enum Function {
+    Sqrt
+    Abs
+    Min
+    Max
+    Round
+    Floor
+    Ceil
+    Sin
+    Cos
+    Tan
+    Rad
+    Sum
+    Diff
+    Multi
+    Div
+    Avg
+}
+
+priv fn function_named(name: str) -> Option<Function> {
+    match name {
+        "sqrt" => .Some(.Sqrt),
+        "abs" => .Some(.Abs),
+        "min" => .Some(.Min),
+        "max" => .Some(.Max),
+        "round" => .Some(.Round),
+        "floor" => .Some(.Floor),
+        "ceil" => .Some(.Ceil),
+        "sin" => .Some(.Sin),
+        "cos" => .Some(.Cos),
+        "tan" => .Some(.Tan),
+        "rad" => .Some(.Rad),
+        "sum" => .Some(.Sum),
+        "diff" => .Some(.Diff),
+        "multi" => .Some(.Multi),
+        "div" => .Some(.Div),
+        "avg" => .Some(.Avg),
+        _ => .None,
+    }
+}
+
+// pi can't be exact, so sin(pi) would be a tiny number instead of 0.
+priv fn exact(result: f64, x: f64) -> f64 {
+    if std.f64.abs(result) < std.f64.EPSILON * std.f64.abs(x) { 0.0 } else { result }
+}
+
+// `values[from..]` are those of the call. There is always at least one.
+priv fn call(function: Function, values: [f64], from: u64) -> f64 {
+    let x: f64 = values[from]
+    match function {
+        .Sqrt => std.f64.sqrt(x),
+        .Abs => std.f64.abs(x),
+        .Min => {
+            let out: f64 = x
+            for i in from..values.len() {
+                out = std.f64.min(out, values[i])
+            }
+            out
+        },
+        .Max => {
+            let out: f64 = x
+            for i in from..values.len() {
+                out = std.f64.max(out, values[i])
+            }
+            out
+        },
+        .Round => std.f64.round(x),
+        .Floor => std.f64.floor(x),
+        .Ceil => std.f64.ceil(x),
+        .Sin => exact(std.f64.sin(x), x),
+        .Cos => exact(std.f64.cos(x), x),
+        .Tan => {
+            if exact(std.f64.cos(x), x) == 0.0 { std.f64.INFINITY } else { exact(std.f64.tan(x), x) }
+        },
+        .Rad => x * (std.f64.PI / 180.0),
+        .Sum => total(values, from),
+        .Diff => x - values[from + 1],
+        .Multi => {
+            let out: f64 = 1.0
+            for i in from..values.len() {
+                out *= values[i]
+            }
+            out
+        },
+        .Div => x / values[from + 1],
+        .Avg => total(values, from) / (values.len() - from).to_f64(),
+    }
+}
+
+priv fn total(values: [f64], from: u64) -> f64 {
+    let out: f64 = 0.0
+    for i in from..values.len() {
+        out += values[i]
+    }
+    out
+}
+
+// How many values it takes, or none for any number from one.
+priv fn takes(function: Function) -> Option<u64> {
+    match function {
+        .Min | .Max | .Sum | .Multi | .Avg => .None,
+        .Diff | .Div => .Some(2),
+        _ => .Some(1),
+    }
+}
+
+// Steps that work on a stack of numbers. Unlike a tree, they need no recursion.
+@derive(Copy)
+priv enum Step {
+    Number { value: f64 }
+    // One of the formula's sources.
+    Source { index: u64 }
+    Negate
+    Percent
+    Operator { sign: u8 }
+    Call { function: Function, count: u64 }
+}
+
+priv struct Formula {
+    steps: Vec<Step> = []
+    sources: Vec<Source> = []
+}
+
+priv fn parse(mut letters: vault.util.Letters, text: str) -> Result<Formula, str> {
+    let p = Parser { text: text.clone(), formula: Formula {} }
+    match try parse_all(mut p, mut letters) {
+        .Ok(_) => .Ok(p.formula.clone()),
+        .Err(e) => .Err(e.message.clone()),
+    }
+}
+
+priv struct Bad {
+    message: str
+}
+
+priv struct Parser {
+    text: str
+    at: u64 = 0
+    // The last token, for messages.
+    last: str = "="
+    depth: u64 = 0
+    formula: Formula
+}
+
+priv fn parse_all(mut p: Parser, mut letters: vault.util.Letters) fails { Bad } {
+    sum(mut p, mut letters)?
+    let next: str = token(mut p, mut letters)?
+    if next.is_empty() { return }
+    if is_value(next) { fail Bad { message: "expected an operator before \"$next\"" } }
+    fail Bad { message: "unexpected \"$next\"" }
+}
+
+priv fn is_value(token: str) -> bool {
+    if token.is_empty() { return false }
+    let c: u32 = vault.util.char_at(token, 0)
+    c == '_' || c == '.' || c == '[' || c == '(' || std.text.is_alphanumeric(std.text.Char(c))
+}
+
+// The next token, without taking it. Empty at the end.
+priv fn token(mut p: Parser, mut letters: vault.util.Letters) -> str fails { Bad } {
+    p.at = vault.util.skip_space(p.text, p.at, p.text.len())
+    let at: u64 = p.at
+    if at >= p.text.len() { return "" }
+    let end: u64 = number_end(p.text, at)
+    if end == at {
+        end = letters.name_end(p.text, at)
+    }
+    if end == at {
+        end = link_end(p.text, at) ?? at
+    }
+    if end == at {
+        let b: u8 = p.text.byte(at)
+        if !"+-*/^%(),.".contains(p.text[at..at + vault.util.char_len(p.text, at)]) || b >= 128 {
+            let first: str = p.text[at..at + vault.util.char_len(p.text, at)].clone()
+            fail Bad { message: "unexpected \"$first\"" }
+        }
+        end = at + 1
+    }
+    p.text[at..end].clone()
+}
+
+priv fn take(mut p: Parser, token: str) {
+    p.at += token.len()
+    p.last = token.clone()
+}
+
+// Takes the next token if it is `first` or `second`.
+priv fn take_if(mut p: Parser, mut letters: vault.util.Letters, first: str, second: str = "") -> Option<u8> fails { Bad } {
+    let next: str = token(mut p, mut letters)?
+    if next.is_empty() || (next != first && next != second) { return .None }
+    take(mut p, next)
+    .Some(next.byte(0))
+}
+
+priv fn expect(mut p: Parser, mut letters: vault.util.Letters, wanted: str) fails { Bad } {
+    if take_if(mut p, mut letters, wanted)?.is_none() {
+        fail Bad { message: "expected \"$wanted\" after \"${p.last}\"" }
+    }
+}
+
+priv fn sum(mut p: Parser, mut letters: vault.util.Letters) fails { Bad } {
+    product(mut p, mut letters)?
+    while take_if(mut p, mut letters, "+", "-")? is .Some(sign) {
+        product(mut p, mut letters)?
+        p.formula.steps.push(.Operator(sign))
+    }
+}
+
+priv fn product(mut p: Parser, mut letters: vault.util.Letters) fails { Bad } {
+    signed(mut p, mut letters)?
+    while take_if(mut p, mut letters, "*", "/")? is .Some(sign) {
+        signed(mut p, mut letters)?
+        p.formula.steps.push(.Operator(sign))
+    }
+}
+
+// `-2^2` is -4, and `2^-1` is possible.
+priv fn signed(mut p: Parser, mut letters: vault.util.Letters) fails { Bad } {
+    // Everything that is nested comes through here.
+    p.depth += 1
+    if p.depth > MAX_DEPTH {
+        fail Bad { message: "too many brackets or signs within each other" }
+    }
+    if take_if(mut p, mut letters, "-")?.is_some() {
+        signed(mut p, mut letters)?
+        p.formula.steps.push(.Negate)
+    } else {
+        value(mut p, mut letters)?
+        while take_if(mut p, mut letters, "%")?.is_some() {
+            p.formula.steps.push(.Percent)
+        }
+        if take_if(mut p, mut letters, "^")?.is_some() {
+            signed(mut p, mut letters)?
+            p.formula.steps.push(.Operator('^'))
+        }
+    }
+    p.depth -= 1
+}
+
+priv fn value(mut p: Parser, mut letters: vault.util.Letters) fails { Bad } {
+    let next: str = token(mut p, mut letters)?
+    if next == "(" {
+        take(mut p, next)
+        sum(mut p, mut letters)?
+        expect(mut p, mut letters, ")")?
+        return
+    }
+    if !is_value(next) || next == "." {
+        fail Bad { message: "expected a value after \"${p.last}\"" }
+    }
+    take(mut p, next)
+    if next.starts_with("[[") && link_end(next, 0).is_some() {
+        expect(mut p, mut letters, ".")?
+        let name: str = token(mut p, mut letters)?
+        if name.is_empty() || letters.name_end(name, 0) == 0 {
+            fail Bad { message: "expected a name after \"$next.\"" }
+        }
+        take(mut p, name)
+        add_source(mut p, .Some(next[2..next.len() - 2].clone()), name)
+    } else if letters.name_end(next, 0) == 0 {
+        let number: f64 = std.num.parse_f64(next) catch { std.Malformed { .. } => std.f64.INFINITY }
+        p.formula.steps.push(.Number(number))
+    } else {
+        name_value(mut p, mut letters, next)?
+    }
+}
+
+priv fn name_value(mut p: Parser, mut letters: vault.util.Letters, name: str) fails { Bad } {
+    if take_if(mut p, mut letters, "(")?.is_some() {
+        let .Some(function) = function_named(name) else { fail Bad { message: "there is no function \"$name\"" } }
+        let count: u64 = 1
+        sum(mut p, mut letters)?
+        while take_if(mut p, mut letters, ",")?.is_some() {
+            sum(mut p, mut letters)?
+            count += 1
+        }
+        expect(mut p, mut letters, ")")?
+        if takes(function) is .Some(wanted) && wanted != count {
+            let how: str = if wanted == 1 { "one value" } else { "two values" }
+            fail Bad { message: "\"$name\" takes $how" }
+        }
+        p.formula.steps.push(.Call { function, count })
+    } else if name == "pi" {
+        p.formula.steps.push(.Number(std.f64.PI))
+    } else {
+        add_source(mut p, .None, name)
+    }
+}
+
+priv fn add_source(mut p: Parser, move link: Option<str>, name: str) {
+    p.formula.steps.push(.Source(p.formula.sources.len()))
+    p.formula.sources.push(Source { link, name: name.clone() })
+}
+
+// `values` are those of the sources.
+priv fn compute(formula: Formula, values: [f64]) -> Result<f64, str> {
+    let stack: Vec<f64> = []
+    let broken: str = "this can't be calculated"
+    for i in 0..formula.steps.len() {
+        let result: f64 = 0.0
+        match formula.steps[i] {
+            .Number(number) => result = number,
+            .Source(index) => result = values[index],
+            .Negate => {
+                if stack.len() < 1 { return .Err(broken) }
+                result = -(stack.pop() catch { NotFound { .. } => 0.0 })
+            },
+            .Percent => {
+                if stack.len() < 1 { return .Err(broken) }
+                result = (stack.pop() catch { NotFound { .. } => 0.0 }) / 100.0
+            },
+            .Operator(sign) => {
+                if stack.len() < 2 { return .Err(broken) }
+                let right: f64 = stack.pop() catch { NotFound { .. } => 0.0 }
+                let left: f64 = stack.pop() catch { NotFound { .. } => 0.0 }
+                if sign == '+' {
+                    result = left + right
+                } else if sign == '-' {
+                    result = left - right
+                } else if sign == '*' {
+                    result = left * right
+                } else if sign == '/' {
+                    if right == 0.0 { return .Err("division by zero") }
+                    result = left / right
+                } else {
+                    result = std.f64.pow(left, right)
+                }
+            },
+            .Call { function, count } => {
+                if stack.len() < count { return .Err(broken) }
+                let first: u64 = stack.len() - count
+                if function == .Div && stack[first + 1] == 0.0 { return .Err("division by zero") }
+                result = call(function, stack, first)
+                while stack.len() > first {
+                    let _ = stack.pop() catch { NotFound { .. } => 0.0 }
+                }
+            },
+        }
+        if !std.f64.is_finite(result) { return .Err("the result is not a finite number") }
+        stack.push(result)
+    }
+    match try stack.pop() {
+        .Ok(last) => .Ok(last),
+        .Err(_) => .Err(broken),
+    }
+}
+
+/// Three decimals at most, without zeros at the end.
+pub fn format_number(value: f64) -> str {
+    let fixed: str = ""
+    std.text.push_f64_ties_even(mut fixed, value, 3)
+    // Adding zero turns -0 into 0.
+    let rounded: f64 = (std.num.parse_f64(fixed) catch { std.Malformed { .. } => value }) + 0.0
+    let short: str = ""
+    std.text.push_f64_shortest(mut short, rounded)
+    plain_number(short)
+}
+
+// Without an exponent, and without ".0".
+priv fn plain_number(short: str) -> str {
+    let e: u64 = next_byte(short, 0, short.len(), 'e') ?? short.len()
+    let exponent: i64 = 0
+    if e < short.len() {
+        exponent = std.num.parse_i64(short[e + 1..short.len()].clone()) catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    }
+    let sign: str = if short.starts_with("-") { "-" } else { "" }
+    let digits: str = ""
+    let point: i64 = -1
+    for i in sign.len()..e {
+        let b: u8 = short.byte(i)
+        if b == '.' {
+            point = digits.len().to_i64()
+        } else {
+            digits.push_byte(b & 127)
+        }
+    }
+    if point < 0 {
+        point = digits.len().to_i64()
+    }
+    point += exponent
+    // Zeros that say nothing.
+    while digits.len().to_i64() > point && digits.ends_with("0") {
+        digits = digits[0..digits.len() - 1].clone()
+    }
+    let out: str = sign
+    if point <= 0 {
+        out.push("0.")
+        for _ in point..0 {
+            out.push("0")
+        }
+        out.push(digits)
+        return out
+    }
+    let whole: u64 = point.to_u64()
+    if digits.len() <= whole {
+        out.push(digits)
+        for _ in digits.len()..whole {
+            out.push("0")
+        }
+    } else {
+        out.push(digits[0..whole])
+        out.push(".")
+        out.push(digits[whole..digits.len()])
+    }
+    out
+}

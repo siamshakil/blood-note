@@ -1,0 +1,650 @@
+namespace editor
+
+// Headless tests with the fixed-width measure: at 16 points every cluster is 8 wide.
+
+priv fn range(a: u64, b: u64) -> core.TextRange { core.TextRange { start: a, end: b } }
+
+priv fn rnd(mut s: u64, n: u64) -> u64 {
+    s = (s % 2147483647 * 48271 + 11) % 2147483647
+    if n == 0 { 0 } else { s % n }
+}
+
+priv fn piece(mut s: u64) -> str {
+    let k = rnd(mut s, 12)
+    if k == 0 { return "\n" }
+    if k == 1 { return " " }
+    if k == 2 { return "বাংলা " }
+    if k == 3 { return "👨‍👩‍👧" }
+    if k == 4 { return "a\nbb\n\nc" }
+    if k == 5 { return "" }
+    if k == 6 { return "\t" }
+    if k == 7 { return "é" }
+    "word$k "
+}
+
+// The model's replacement, with offsets moved to character boundaries as the editor does.
+priv fn model_replace(model: str, a: u64, b: u64, new: str) -> str {
+    let x = model.floor_char_boundary(a)
+    let y = model.floor_char_boundary(b)
+    let out = model[0..x].clone()
+    out.push(new)
+    out.push(model[y..model.len()])
+    out
+}
+
+test "text, length and slices" {
+    let ed = Editor.new("ab\ncd\n\nef")
+    assert ed.text() == "ab\ncd\n\nef" && ed.len() == 9 && ed.line_count() == 4
+    assert ed.slice(range(1, 4)) == "b\nc"
+    assert ed.slice(range(0, 99)) == ed.text()
+    assert ed.slice(range(5, 7)) == "\n\n"
+    ed.replace(range(1, 4), "X\nY")
+    assert ed.text() == "aX\nYd\n\nef" && ed.revision() == 1
+    ed.set_text("aX\nYd!\n\nef")
+    assert ed.text() == "aX\nYd!\n\nef"
+    assert ed.undo() && ed.text() == "aX\nYd\n\nef"
+    assert ed.undo() && ed.text() == "ab\ncd\n\nef"
+    assert !ed.undo()
+    assert ed.redo() && ed.redo() && ed.text() == "aX\nYd!\n\nef"
+}
+
+test "random edits match a string, and undo and redo walk the whole way" (seed: u64) {
+    let s = seed * 977 + 5
+    let start = "the first line\nand বাংলা the second\n\nlast"
+    let ed = Editor.new(start)
+    let model = start.clone()
+    let steps: u64 = 0
+    for round in 0..120 {
+        let kind = rnd(mut s, 4)
+        if kind == 3 {
+            // Several edits at once, given in the old text.
+            let edits: Vec<editor.Edit> = []
+            let at: u64 = 0
+            let want = ""
+            let done: u64 = 0
+            for _ in 0..4 {
+                at += rnd(mut s, model.len() / 3 + 1)
+                if at > model.len() { break }
+                let a = model.floor_char_boundary(at)
+                let b = model.floor_char_boundary(std.num.min(a + rnd(mut s, 6), model.len()))
+                if a < done { continue }
+                let new = piece(mut s)
+                if model[a..b] == new { continue }
+                edits.push(Edit { range: range(a, b), text: new.clone() })
+                want.push(model[done..a])
+                want.push(new)
+                done = b
+                at = b + 1
+            }
+            want.push(model[done..model.len()])
+            let before = ed.revision()
+            ed.apply_edits(edits)
+            if ed.revision() != before { steps += 1 }
+            model = move want
+        } else {
+            let a = rnd(mut s, model.len() + 1)
+            let b = std.num.min(a + rnd(mut s, 12), model.len())
+            let new = piece(mut s)
+            let next = model_replace(model, a, b, new)
+            let before = ed.revision()
+            ed.replace(range(a, b), new)
+            if ed.revision() != before { steps += 1 }
+            model = move next
+        }
+        assert ed.text() == model
+        assert ed.len() == model.len()
+        let x = rnd(mut s, model.len() + 1)
+        let y = std.num.min(x + rnd(mut s, 30), model.len())
+        let lo = model.floor_char_boundary(x)
+        let hi = model.floor_char_boundary(y)
+        assert ed.slice(range(lo, hi)) == model[lo..hi]
+        let p = ed.para_at(lo)
+        assert ed.para_start(p) <= lo
+        let _ = round
+    }
+    let end = ed.text()
+    for _ in 0..std.num.min(steps, 300) { assert ed.undo() }
+    assert ed.text() == start && !ed.undo()
+    for _ in 0..std.num.min(steps, 300) { assert ed.redo() }
+    assert ed.text() == end && !ed.redo()
+}
+
+// Every paragraph's rows, wrapped completely.
+priv fn all_rows(mut ed: editor.Editor) -> str {
+    provide { editor.Measure.Fixed } {
+        while ed.work(1000000000) {}
+    }
+    let out = ""
+    for p in ed.paras {
+        for r in p.wrap.rows { out.push("$r,") }
+        out.push(";")
+    }
+    out
+}
+
+priv fn long_text(mut s: u64, n: u64) -> str {
+    let out = ""
+    while out.len() < n {
+        let k = rnd(mut s, 20)
+        if k == 0 {
+            out.push("বাংলাভাষা ")
+        } else if k == 1 {
+            out.push("unbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbrokenunbroken ")
+        } else if k == 2 {
+            out.push("👍🏽é ")
+        } else {
+            out.push("lorem ipsum ")
+        }
+    }
+    out
+}
+
+test "layout after edits and width changes equals a fresh layout" (seed: u64) {
+    let s = seed * 31 + 7
+    let start = long_text(mut s, 9000)
+    start.push("\nshort\n")
+    start.push(long_text(mut s, 600))
+    let ed = Editor.new(start)
+    provide { editor.Measure.Fixed } {
+        ed.resize(420.0, 200.0)
+        ed.refresh()
+        for round in 0..30 {
+            let kind = rnd(mut s, 6)
+            if kind == 0 {
+                ed.resize(200.0 + rnd(mut s, 500).to_f64().to_f32(), 200.0)
+                ed.refresh()
+            } else if kind == 1 {
+                let _ = ed.work(1)
+            } else {
+                let a = rnd(mut s, ed.len())
+                let b = std.num.min(a + rnd(mut s, 40), ed.len())
+                let new = piece(mut s)
+                ed.replace(range(a, b), new)
+                if rnd(mut s, 2) == 0 { ed.refresh() }
+            }
+            let _ = round
+        }
+    }
+    let got = all_rows(mut ed)
+    let fresh = Editor.new(ed.text())
+    fresh.resize(ed.width, ed.height)
+    let want = all_rows(mut fresh)
+    assert got == want
+}
+
+test "long paragraphs are chunked at cluster boundaries, also after edits" (seed: u64) {
+    let s = seed + 3
+    let text = long_text(mut s, 20000)
+    let ed = Editor.new(text)
+    assert ed.paras[0].chunks.len() > 5
+    for _ in 0..60 {
+        let c = rnd(mut s, ed.paras[0].chunks.len())
+        let at = ed.paras[0].chunks[c].start + rnd(mut s, 3)
+        let kind = rnd(mut s, 3)
+        if kind == 0 {
+            ed.replace(range(at, at), "\u{200d}")
+        } else if kind == 1 {
+            if ed.len() > 8000 { ed.replace(range(at, at + 2000), "") }
+        } else {
+            ed.replace(range(at, at), "xx ")
+        }
+    }
+    let expect: u64 = 0
+    let line = ed.paras[0].text.clone()
+    for c in ed.paras[0].chunks {
+        assert c.start == expect && c.len > 0 && c.len <= 8192
+        assert line.is_char_boundary(c.start)
+        expect += c.len
+    }
+    assert expect == line.len()
+    assert line == ed.text()
+}
+
+test "offsets and x round trip on every row" {
+    let s: u64 = 11
+    let text = long_text(mut s, 1500)
+    text.push("\n\n\tindented\tline\nবাংলা লেখা হচ্ছে একটি পরীক্ষা ক্ষমতা ও শ্রদ্ধা বাংলা লেখা হচ্ছে একটি পরীক্ষা")
+    let ed = Editor.new(text)
+    provide { editor.Measure.Fixed } {
+        ed.resize(300.0, 4000.0)
+        ed.refresh()
+        let r = ed.row_of(0, false)
+        let rows: u64 = 0
+        while true {
+            let g = ed.geom(r, 0.0, 0.0, 0)
+            for i in 0..g.stops.len() {
+                let off = r.at + g.stops[i]
+                let up = g.stops[i] == r.end && r.end < ed.paras[r.p].text.len()
+                let x = ed.x_of(off, up)
+                assert x == g.xs[i]
+                let (back, upstream) = offset_in(mut ed, r, x)
+                assert back == off && upstream == up
+            }
+            assert g.xs[g.xs.len() - 1] <= ed.col_w + 64.0
+            rows += 1
+            if next_row(mut ed, r) is .Some(n) { r = n } else { break }
+        }
+        assert rows == ed.total_rows() && rows > 10
+    }
+}
+
+priv fn key(mut ed: editor.Editor, k: ui.KeyIn, mods: ui.Mods, t: u64) -> Vec<editor.Event> needs { editor.Measure } {
+    ed.handle(Input.Key { key: k, mods, time_ns: t })
+}
+
+priv fn press(mut ed: editor.Editor, k: ui.KeyIn) needs { editor.Measure } {
+    let _ = key(mut ed, k, ui.Mods {}, 0)
+}
+
+priv fn typed(mut ed: editor.Editor, text: str, t: u64) needs { editor.Measure } {
+    let _ = ed.handle(Input.Text { text: text.clone(), time_ns: t })
+}
+
+priv fn ctrl() -> ui.Mods { ui.Mods { cmd: true } }
+priv fn shift() -> ui.Mods { ui.Mods { shift: true } }
+priv fn ch(c: u32) -> ui.KeyIn { .Char { ch: c } }
+
+test "Bangla and emoji clusters are stepped over and deleted whole" {
+    let ed = Editor.new("ক্ষা👨‍👩‍👧é")
+    provide { editor.Measure.Fixed } {
+        let stops: Vec<u64> = [0]
+        while ed.caret() < ed.len() {
+            press(mut ed, .Right)
+            stops.push(ed.caret())
+        }
+        let len = ed.len()
+        assert stops.len() <= 5 && stops[stops.len() - 1] == len
+        assert stops[stops.len() - 2] == len - "é".len()
+        assert stops[stops.len() - 3] == len - "é".len() - "👨‍👩‍👧".len()
+        press(mut ed, .Backspace)
+        press(mut ed, .Backspace)
+        assert ed.text() == "ক্ষা"
+    }
+}
+
+test "End and Home stay on the visual row at soft wraps" {
+    let ed = Editor.new("aaaa bbbb cccc dddd eeee")
+    provide { editor.Measure.Fixed } {
+        // Ten clusters to a row.
+        ed.set_options(true, 10, false)
+        ed.refresh()
+        assert ed.frame.rows.len() == 3
+        press(mut ed, .End)
+        assert ed.caret() == 10 && ed.upstream
+        let y0 = ed.rect_of(0).y
+        assert ed.ime_rect().is_none()
+        let _ = ed.handle(Input.Focus)
+        assert (ed.ime_rect() ?? ui.Rect.zero()).y == y0
+        press(mut ed, .Home)
+        assert ed.caret() == 0
+        press(mut ed, .End)
+        press(mut ed, .Right)
+        assert ed.caret() == 11 && !ed.upstream
+        press(mut ed, .Home)
+        assert ed.caret() == 10 && (ed.ime_rect() ?? ui.Rect.zero()).y == y0 + 24.0
+        press(mut ed, .Down)
+        assert ed.caret() == 20
+        press(mut ed, .Up)
+        press(mut ed, .Up)
+        assert ed.caret() == 0
+        press(mut ed, .Up)
+        assert ed.caret() == 0
+        press(mut ed, .Down)
+        press(mut ed, .Down)
+        press(mut ed, .Down)
+        assert ed.caret() == ed.len()
+    }
+}
+
+test "results sit at the right edge and the caret stays out" {
+    let text = "x = 2 * 3  ==> 6\ny = 1  ==> 1\nplain"
+    let ed = Editor.new(text)
+    provide { editor.Measure.Fixed } {
+        ed.set_options(true, 40, false)
+        ed.set_results([range(9, 16), range(22, 29)])
+        ed.refresh()
+        // Both rows end at the column's edge, less the spare.
+        for i in 0..2u64 {
+            let f: view editor.FrameRow = ed.frame.rows[i]
+            assert std.f32.abs(f.xs[f.xs.len() - 1] - (ed.col_w - 4.0)) < 0.5
+        }
+        press(mut ed, .End)
+        assert ed.caret() == 9
+        press(mut ed, .Right)
+        assert ed.caret() == 17
+        press(mut ed, .Left)
+        assert ed.caret() == 9
+        typed(mut ed, " + 1", 0)
+        assert ed.slice(range(0, 20)) == "x = 2 * 3 + 1  ==> 6"
+        ed.select(range(16, 16))
+        assert ed.caret() == 13
+        press(mut ed, .Enter)
+        typed(mut ed, "z", 0)
+        assert ed.slice(range(0, 22)) == "x = 2 * 3 + 1  ==> 6\nz"
+        press(mut ed, .Backspace)
+        press(mut ed, .Left)
+        assert ed.caret() == 13 && ed.slice(range(0, 21)) == "x = 2 * 3 + 1  ==> 6\n"
+        press(mut ed, .Delete)
+        assert ed.slice(range(0, 16)) == "x = 2 * 3 + 1\n\ny"
+        // Backspace at the start of the next line joins without the result above.
+        ed.set_results([range(20, 27)])
+        press(mut ed, .Down)
+        press(mut ed, .Down)
+        press(mut ed, .Down)
+        press(mut ed, .Home)
+        press(mut ed, .Backspace)
+        assert ed.text() == "x = 2 * 3 + 1\n\ny = 1plain"
+        // Shift+End takes the result along.
+        let other = Editor.new("a  ==> 1")
+        other.set_results([range(1, 8)])
+        let _ = key(mut other, .End, shift(), 0)
+        assert other.selection() == range(0, 8)
+    }
+}
+
+test "decorations move with edits" {
+    let ed = Editor.new("one two three")
+    let red = ui.Color.from_rgb(0xff0000, 1.0)
+    ed.set_text_colors([Colored { range: range(4, 7), color: red }])
+    ed.set_backgrounds([Colored { range: range(8, 13), color: red }, Colored { range: range(0, 3), color: red }])
+    ed.set_markers([7, 2])
+    ed.replace(range(0, 0), "XX ")
+    assert ed.links.at(0).range == range(7, 10)
+    assert ed.backs.at(0).range == range(3, 6) && ed.backs.at(1).range == range(11, 16)
+    assert ed.markers[0] == 5 && ed.markers[1] == 10
+    ed.replace(range(6, 11), "")
+    assert ed.links.len() == 0 && ed.backs.len() == 2 && ed.backs.at(1).range == range(6, 11)
+    let many: Vec<editor.Colored> = []
+    let edits: Vec<editor.Edit> = []
+    let big = ""
+    for i in 0..5000u64 {
+        big.push("ab\n")
+        many.push(Colored { range: range(i * 3, i * 3 + 2), color: red })
+        edits.push(Edit { range: range(i * 3, i * 3 + 1), text: "cc" })
+    }
+    let large = Editor.new(big)
+    large.set_backgrounds(move many)
+    large.apply_edits(edits)
+    assert large.backs.len() == 5000 && large.backs.at(4999).range == range(4999 * 4, 4999 * 4 + 3)
+    assert large.undo() && large.len() == 15000 && large.text().starts_with("ab\nab\n")
+}
+
+test "typing groups into steps of about two seconds, a pause ends one" {
+    let ed = Editor.new("")
+    provide { editor.Measure.Fixed } {
+        let ms: u64 = 1000000
+        for i in 0..60u64 { typed(mut ed, "word ", i * 250 * ms) }
+        assert ed.len() == 300
+        assert ed.undo()
+        let left = ed.len() / 5
+        assert left >= 45 && left < 60
+        assert ed.redo() && ed.len() == 300 && ed.caret() == 300
+        while ed.undo() {}
+        assert ed.len() == 0
+        typed(mut ed, "a", 100000 * ms)
+        typed(mut ed, "b", 100200 * ms)
+        typed(mut ed, "c", 100800 * ms)
+        assert ed.undo() && ed.text() == "ab"
+        // A change from outside is a step of its own.
+        assert ed.redo()
+        ed.replace(range(0, 1), "Z")
+        typed(mut ed, "d", 100900 * ms)
+        assert ed.undo() && ed.text() == "Zbc"
+        assert ed.undo() && ed.text() == "abc"
+    }
+}
+
+test "keys: words, selection, clipboard, tabs and what passes to the app" {
+    let ed = Editor.new("one two, three\nfour")
+    provide { editor.Measure.Fixed } {
+        let _ = key(mut ed, .Right, ctrl(), 0)
+        assert ed.caret() == 3
+        let _ = key(mut ed, .Right, ctrl(), 0)
+        assert ed.caret() == 7
+        let _ = key(mut ed, .End, ctrl(), 0)
+        let _ = key(mut ed, .Left, ctrl(), 0)
+        assert ed.caret() == 15
+        let _ = key(mut ed, .Left, ctrl(), 0)
+        assert ed.caret() == 9
+        let _ = key(mut ed, .Backspace, ctrl(), 0)
+        assert ed.text() == "one two three\nfour" || ed.text() == "one twothree\nfour"
+        let _ = key(mut ed, ch('a'), ctrl(), 0)
+        let copy = key(mut ed, ch('c'), ctrl(), 0)
+        let got = ""
+        for e in copy { if e is .Copy(text) { got = text.clone() } }
+        assert got == ed.text()
+        let cut = key(mut ed, ch('x'), ctrl(), 0)
+        assert cut.len() == 2 && ed.len() == 0
+        let paste = key(mut ed, ch('v'), ctrl(), 0)
+        assert paste[0] is .PasteWanted
+        press(mut ed, .Tab)
+        press(mut ed, .Space)
+        assert ed.text() == "\t "
+        let _ = key(mut ed, .Tab, shift(), 0)
+        assert ed.text() == " "
+        assert !wants(ch('s'), ctrl()) && !wants(.Escape, ui.Mods {}) && !wants(.Tab, ctrl())
+        assert !wants(ch('z'), ui.Mods { cmd: true, shift: true }) && !wants(ch('a'), ui.Mods {})
+        assert !wants(.Left, ui.Mods { opt: true }) && !wants(.F { n: 3 }, ui.Mods {})
+        assert wants(ch('z'), ctrl()) && wants(.Delete, ui.Mods {}) && wants(.PageDown, shift())
+    }
+}
+
+priv fn down(mut ed: editor.Editor, x: f32, y: f32, clicks: u32, mods: ui.Mods) -> Vec<editor.Event> needs { editor.Measure } {
+    let out = ed.handle(Input.Down { x, y, mods, clicks, time_ns: 0 })
+    let _ = ed.handle(Input.Up)
+    out
+}
+
+test "mouse: click, shift, word, paragraph, drag, Ctrl+click and hover" {
+    let ed = Editor.new("alpha beta\ngamma delta")
+    provide { editor.Measure.Fixed } {
+        ed.refresh()
+        let x0 = ed.left
+        let _ = down(mut ed, x0 + 8.0 * 2.0 + 1.0, 30.0, 1, ui.Mods {})
+        assert ed.caret() == 13
+        let _ = down(mut ed, x0 + 8.0 * 5.0, 5.0, 1, shift())
+        assert ed.selection() == range(5, 13)
+        let _ = down(mut ed, x0 + 8.0 * 7.0, 5.0, 2, ui.Mods {})
+        assert ed.selection() == range(6, 10)
+        let _ = down(mut ed, x0 + 8.0 * 7.0, 30.0, 3, ui.Mods {})
+        assert ed.selection() == range(11, 22)
+        let ev = down(mut ed, x0 + 8.0 * 6.0 + 2.0, 5.0, 1, ctrl())
+        let at: u64 = 99
+        for e in ev { if e is .CtrlClick(a) { at = a } }
+        assert at == 6
+        let _ = ed.handle(Input.Down { x: x0, y: 5.0, mods: ui.Mods {}, clicks: 1, time_ns: 0 })
+        let _ = ed.handle(Input.Move { x: x0 + 8.0 * 3.0, y: 30.0 })
+        let _ = ed.handle(Input.Up)
+        assert ed.selection() == range(0, 14)
+        let hover = ed.handle(Input.Move { x: x0 + 4.0, y: 30.0 })
+        assert hover.len() == 1
+        assert ed.handle(Input.Move { x: x0 + 5.0, y: 30.0 }).len() == 0
+        assert ed.offset_at(x0 + 1000.0, 5.0) == 10 && ed.offset_at(0.0, 1000.0) == 11
+    }
+}
+
+test "composition is drawn at the caret and leaves the text alone" {
+    let ed = Editor.new("abcd")
+    provide { editor.Measure.Fixed } {
+        let _ = ed.handle(Input.Focus)
+        ed.select(range(2, 2))
+        let _ = ed.handle(Input.Compose { text: "XYZ" })
+        assert ed.frame.rows[0].text == "abXYZcd" && ed.text() == "abcd" && ed.revision() == 0
+        let r = ed.ime_rect() ?? ui.Rect.zero()
+        assert r.x == ed.left + 8.0 * 5.0
+        // A click past the composition maps back into the text.
+        assert ed.offset_at(ed.left + 8.0 * 6.0, 5.0) == 3
+        typed(mut ed, "Q", 0)
+        assert ed.text() == "abQcd" && ed.frame.rows[0].comp.is_none()
+        ed.set_options(false, 75, true)
+        let _ = ed.handle(Input.Compose { text: "XYZ" })
+        assert ed.frame.rows[0].text == "abQXYZcd" && ed.text() == "abQcd"
+    }
+}
+
+priv fn lines(n: u64) -> str {
+    let out = ""
+    for i in 0..n {
+        if i % 3 != 0 { out.push("some text") }
+        out.push("\n")
+    }
+    out
+}
+
+test "page keys move a screen less a line and keep the column" {
+    let ed = Editor.new(lines(200))
+    provide { editor.Measure.Fixed } {
+        // Twenty rows high.
+        ed.resize(800.0, 480.0)
+        press(mut ed, .Down)
+        for _ in 0..5 { press(mut ed, .Right) }
+        let start = ed.caret()
+        let _ = key(mut ed, .PageDown, ui.Mods {}, 1000000000)
+        assert ed.para_at(ed.caret()) == 20
+        ed.tick(3000000000)
+        assert !ed.glide.is_active()
+        assert ed.para_at(ed.top_offset()) == 19
+        let _ = key(mut ed, .PageUp, ui.Mods {}, 4000000000)
+        ed.tick(6000000000)
+        assert ed.caret() == start && ed.top_offset() == 0
+        let _ = key(mut ed, .PageDown, shift(), 7000000000)
+        assert ed.anchor() == start
+        for i in 0..30u64 { let _ = key(mut ed, .PageDown, ui.Mods {}, 8000000000 + i) }
+        assert ed.caret() == ed.len()
+    }
+}
+
+test "scrolling stops at both ends, jumps reveal and the top can be copied" {
+    let ed = Editor.new(lines(500))
+    provide { editor.Measure.Fixed } {
+        ed.resize(800.0, 240.0)
+        ed.refresh()
+        ed.scroll_by(-100.0)
+        assert ed.top_offset() == 0 && ed.sub == 0.0
+        ed.scroll_by(36.0)
+        assert ed.para_at(ed.top_offset()) == 1 && ed.sub == 12.0
+        ed.scroll_by(1000000.0)
+        ed.refresh()
+        let last: view editor.FrameRow = ed.frame.rows[ed.frame.rows.len() - 1]
+        assert std.f32.abs(last.y + 24.0 - 240.0) < 0.01 && last.row.p == 500
+        ed.scroll_to(0, false)
+        assert ed.top_offset() == 0
+        let mid = ed.para_start(250)
+        ed.scroll_to(mid, true)
+        ed.refresh()
+        let y = ed.rect_of(mid).y
+        assert y > 80.0 && y < 140.0
+        ed.scroll_to(ed.para_start(100), false)
+        assert ed.rect_of(ed.para_start(100)).y == 0.0
+        let other = Editor.new(lines(500))
+        other.scroll_to_top_offset(ed.top_offset())
+        assert other.top_offset() == ed.top_offset()
+        // Edits above keep the view on the same text.
+        let top = ed.top_offset()
+        ed.replace(range(0, 0), "new\nlines\n")
+        assert ed.top_offset() == top + 10
+        // Ctrl+End reveals the end.
+        let _ = key(mut ed, .End, ctrl(), 0)
+        assert ed.rect_of(ed.len()).y <= 216.01
+    }
+}
+
+priv fn turn(dy: f32, precise: bool, mods: ui.Mods) -> editor.Input {
+    Input.Wheel { dx: 0.0, dy, precise, mods, time_ns: 1000000000 }
+}
+
+test "wheel glides for notches, moves at once for fine devices, zooms with Ctrl" {
+    let ed = Editor.new(lines(300))
+    provide { editor.Measure.Fixed } {
+        ed.resize(800.0, 240.0)
+        ed.refresh()
+        let _ = ed.handle(turn(10.0, true, ui.Mods {}))
+        assert ed.sub == 10.0 && !ed.is_animating()
+        let _ = ed.handle(turn(-10.0, false, ui.Mods {}))
+        assert ed.sub == 0.0
+        let _ = ed.handle(turn(24.0, false, ui.Mods {}))
+        assert ed.is_animating()
+        ed.tick(1175000000)
+        assert ed.sub > 0.0 || ed.top_offset() > 0
+        ed.tick(2000000000)
+        assert !ed.is_animating() && ed.para_at(ed.top_offset()) == 3 && std.f32.abs(ed.sub) < 0.01
+        let zoom = ed.handle(turn(-24.0, false, ctrl()))
+        assert zoom[0] is .ZoomBy(_)
+    }
+}
+
+test "without wrapping long lines scroll sideways and only near chunks are measured" {
+    let s: u64 = 2
+    let text = long_text(mut s, 40000)
+    let ed = Editor.new(text)
+    provide { editor.Measure.Fixed } {
+        ed.set_options(false, 75, true)
+        ed.resize(800.0, 240.0)
+        ed.refresh()
+        assert ed.frame.rows.len() == 1 && ed.frame.rows[0].text.len() < 8000
+        assert ed.gutter > 0.0
+        press(mut ed, .End)
+        assert ed.caret() == ed.len() && ed.scroll_x > 1000.0
+        let x = ed.x_of(ed.len(), false)
+        assert x - ed.scroll_x <= ed.col_w
+        press(mut ed, .Home)
+        assert ed.scroll_x == 0.0
+        while ed.work(1000000000) {}
+        ed.stale = true
+        ed.refresh()
+        let _ = ed.handle(Input.Wheel { dx: 0.0, dy: 100.0, precise: false, mods: shift(), time_ns: 0 })
+        assert ed.scroll_x == 100.0
+    }
+}
+
+test "a huge paragraph is laid out where it is needed first" {
+    let s: u64 = 4
+    let text = long_text(mut s, 200000)
+    let ed = Editor.new(text)
+    provide { editor.Measure.Fixed } {
+        ed.refresh()
+        assert ed.paras[0].wrap.next < 3
+        // A jump far ahead shows guessed rows, and settles when the work reaches them.
+        let _ = key(mut ed, .End, ctrl(), 0)
+        assert ed.paras[0].wrap.next < 3
+        assert ed.frame.rows.len() > 5
+        let turns: u64 = 0
+        while ed.work(1) { turns += 1 }
+        assert turns > 10
+        ed.stale = true
+        ed.refresh()
+        let last: view editor.FrameRow = ed.frame.rows[ed.frame.rows.len() - 1]
+        assert last.row.at + last.row.end == ed.len()
+    }
+}
+
+test "empty documents and trailing line breaks work" {
+    let ed = Editor.new("")
+    provide { editor.Measure.Fixed } {
+        ed.refresh()
+        assert ed.frame.rows.len() == 1
+        press(mut ed, .Right)
+        press(mut ed, .Backspace)
+        press(mut ed, .Delete)
+        press(mut ed, .PageDown)
+        press(mut ed, .Down)
+        assert ed.len() == 0 && ed.revision() == 0
+        press(mut ed, .Enter)
+        ed.refresh()
+        assert ed.text() == "\n" && ed.frame.rows.len() == 2 && ed.caret() == 1
+    }
+}
+
+test "the size, text colours and backgrounds can be read back" {
+    provide { editor.Measure.Fixed } {
+        let ed = Editor.new("one two")
+        ed.resize(320.0f32, 200.0f32)
+        assert ed.width() == 320.0f32 && ed.height() == 200.0f32
+        assert ed.text_colors().is_empty() && ed.backgrounds().is_empty()
+        let red = ui.Color.from_rgb(16711680u32, 1.0f32)
+        ed.set_text_colors([editor.Colored { range: range(4, 7), color: red }, editor.Colored { range: range(0, 3), color: red }])
+        ed.set_backgrounds([editor.Colored { range: range(1, 2), color: red }])
+        assert ed.text_colors().len() == 2 && ed.text_colors()[0].range.start == 0 && ed.text_colors()[1].range.end == 7
+        assert ed.backgrounds().len() == 1 && ed.backgrounds()[0].range.end == 2
+    }
+}

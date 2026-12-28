@@ -1,0 +1,426 @@
+namespace app
+
+// The timer, time log, search, Calc and links.
+
+pub fn App.notify(mut s: app.App, text: str) {
+    s.notice = text.clone()
+    s.notice_until = s.now_ns + NOTICE_NS
+}
+
+/// Goes back to the usual font and says which one could not be used.
+pub fn App.font_failed(mut s: app.App) {
+    let name = s.settings.font.clone()
+    s.settings.font = ""
+    s.settings.font_file = ""
+    s.face = 0u8
+    s.look_stale = true
+    s.notify("Can't use the font $name, so the usual one is shown")
+}
+
+// ---- timer ----
+
+pub fn App.toggle_timer(mut s: app.App) {
+    s.sync_all()
+    if !s.timer.is_running() && !s.timer.is_paused() {
+        s.written = 0
+        s.logged.clear()
+    }
+    s.timer.toggle(s.now_ns)
+}
+
+pub fn App.reset_timer(mut s: app.App) {
+    s.written = 0
+    s.timer.reset()
+}
+
+pub fn App.start_pomodoro(mut s: app.App) {
+    if s.timer.is_running() || s.timer.is_paused() { return }
+    s.sync_all()
+    s.written = 0
+    s.logged.clear()
+    s.timer.start_pomodoro(s.now_ns)
+    s.pomodoro_doc = s.active_id()
+    s.focus = .Some(.Editor)
+}
+
+/// Words per minute since the timer started, once there is something to measure.
+pub fn App.speed(s: app.App) -> Option<u64> {
+    let elapsed = s.timer.elapsed(s.now_ns)
+    if elapsed < SPEED_AFTER_NS { return .None }
+    let words = std.num.max(s.written, 0i64).to_f64()
+    .Some(std.f64.round(words * 60.0 * 1000000000.0 / elapsed.to_f64()).to_u64())
+}
+
+/// The finished timer: a tomato, a notice, a flash and a sound.
+pub fn App.time_up(mut s: app.App) needs { win.Desktop } {
+    if s.window is .Some(window) { win.Desktop.flash(window) }
+    if s.timer.is_pomodoro() {
+        let i = s.index_of(s.pomodoro_doc) ?? s.active
+        // The cursor stays, as this can happen in the middle of a word.
+        s.sync(i)
+        let anchor = s.tabs[i].ed.anchor()
+        let caret = s.tabs[i].ed.caret()
+        s.tabs[i].doc.append_tomato()
+        s.tabs[i].ed.set_text(s.tabs[i].doc.text)
+        s.tabs[i].ed.set_selection(anchor, caret)
+        s.tabs[i].seen = s.tabs[i].ed.revision()
+        s.marked = 0
+        s.changes += 1
+    }
+    if s.zen { s.notify("Time's up!") }
+    if s.settings.sound { win.Desktop.chime() }
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Today, as `2026-10-31`.
+pub fn date_text(now: win.LocalTime) -> str {
+    let year = std.text.show(now.year)
+    "$year-${two(now.month.to_u64())}-${two(now.day.to_u64())}"
+}
+
+priv fn time_to_log(mut s: app.App) -> str needs { win.Desktop } {
+    let timing = s.timer.is_running() || s.timer.is_paused() || s.timer.is_finished()
+    if !timing {
+        let clock = ""
+        try {
+            let now = win.Desktop.now()?
+            clock = win.clock_text(now.hour, now.minute)
+        } catch {
+            // TempoWriter's clock can't fail.
+            _ => {}
+        }
+        return "[$clock]"
+    }
+    let id = s.active_id()
+    let elapsed = s.timer.elapsed(s.now_ns)
+    let stamp = "[${s.timer.display(s.now_ns)}]"
+    let line = stamp.clone()
+    // The last log of this document whose stamp is still in it.
+    let k = s.logged.len()
+    while k > 0 {
+        k -= 1
+        if s.logged[k].doc == id && s.tabs[s.active].doc.text.contains(s.logged[k].stamp) {
+            let gap = if elapsed > s.logged[k].at { elapsed - s.logged[k].at } else { 0 }
+            line.push(" ")
+            line.push(core.timer.format_gap(gap / core.timer.SECOND))
+            break
+        }
+    }
+    s.logged.push(app.Logged { doc: id, stamp, at: elapsed })
+    line
+}
+
+pub fn App.log_time(mut s: app.App) needs { win.Desktop, editor.Measure } {
+    s.sync(s.active)
+    let line = time_to_log(mut s)
+    s.append(s.active, { mut d => d.append_line(line) })
+    // The new line is brought into view; the cursor stays.
+    s.reveal(s.active, s.tabs[s.active].ed.len())
+    s.focus = .Some(.Editor)
+    s.changes += 1
+}
+
+/// Writes at the cursor of the active document, or over what is selected.
+pub fn App.insert_date(mut s: app.App) needs { win.Desktop, editor.Measure } {
+    let date = ""
+    try {
+        date = date_text(win.Desktop.now()?)
+    } catch {
+        // TempoWriter's clock can't fail. Without a date nothing is written.
+        _ => {}
+    }
+    if date.is_empty() { return }
+    s.sync(s.active)
+    let sel = s.tabs[s.active].ed.selection()
+    s.tabs[s.active].ed.replace(sel, date)
+    let end = sel.start + date.len()
+    s.tabs[s.active].ed.set_selection(end, end)
+    s.sync_quiet(s.active)
+    s.reveal(s.active, end)
+    s.focus = .Some(.Editor)
+}
+
+pub fn App.reveal(mut s: app.App, i: u64, at: u64) needs { editor.Measure } {
+    s.tabs[i].ed.refresh()
+    s.tabs[i].ed.scroll_to(at, false)
+}
+
+// ---- search ----
+
+pub fn App.refresh_search(mut s: app.App) {
+    s.sync(s.active)
+    s.search.refresh(s.tabs[s.active].doc.text)
+    s.marked = 0
+}
+
+/// Selects the current match, so closing the search bar leaves the cursor there.
+pub fn App.select_match(mut s: app.App) needs { editor.Measure } {
+    if s.search.current_match() is .Some(found) {
+        s.tabs[s.active].ed.select(found)
+        s.reveal(s.active, found.start)
+    }
+    s.marked = 0
+}
+
+/// Opens the search bar. The selection becomes the query if the text has the keyboard, or
+/// if the bar was closed.
+pub fn App.open_search(mut s: app.App) needs { editor.Measure } {
+    s.sync(s.active)
+    let editing = s.editing == .Some(s.active_id())
+    let range = s.tabs[s.active].ed.selection()
+    if (editing || !s.searching) && range.end > range.start {
+        let selected = s.tabs[s.active].ed.slice(range)
+        if !selected.contains("\n") { s.search.query = move selected }
+    }
+    s.search.refresh(s.tabs[s.active].doc.text)
+    s.search.set_anchor(range.start)
+    s.set_field(.Find, s.search.query)
+    s.fields.find.select_all()
+    s.set_field(.Replace, s.search.replacement)
+    s.searching = true
+    s.look_stale = true
+    s.marked = 0
+    s.focus = .Some(.Find)
+    s.arrange()
+    if s.search.current_match() is .Some(found) { s.reveal(s.active, found.start) }
+}
+
+pub fn App.close_search(mut s: app.App) {
+    s.searching = false
+    s.look_stale = true
+    s.marked = 0
+    s.focus = .Some(.Editor)
+}
+
+pub fn App.find_step(mut s: app.App, forward: bool) needs { editor.Measure } {
+    if !s.searching {
+        s.open_search()
+        return
+    }
+    s.refresh_search()
+    s.search.step(forward)
+    s.select_match()
+}
+
+pub fn App.replace_one(mut s: app.App) needs { editor.Measure } {
+    s.refresh_search()
+    let .Some(made) = s.search.replace_current(s.tabs[s.active].doc.text) else { return }
+    s.tabs[s.active].ed.set_text(made.text)
+    s.tabs[s.active].ed.set_selection(made.end, made.end)
+    s.sync_quiet(s.active)
+    s.search.refresh(s.tabs[s.active].doc.text)
+    s.search.set_anchor(made.end)
+    s.select_match()
+}
+
+pub fn App.replace_all(mut s: app.App) {
+    s.refresh_search()
+    let .Some(text) = s.search.replace_all(s.tabs[s.active].doc.text) else { return }
+    s.tabs[s.active].ed.set_text(text)
+    s.sync_quiet(s.active)
+    s.search.refresh(s.tabs[s.active].doc.text)
+}
+
+pub fn App.copy_matches(mut s: app.App) {
+    s.refresh_search()
+    let text = s.search.matched_text(s.tabs[s.active].doc.text)
+    if text.is_empty() { return }
+    s.effects.push(.Copy { text })
+    s.copied_until = s.now_ns + 2000000000
+}
+
+// ---- Calc ----
+
+priv struct Result_ {
+    outcome: Option<vault.calc.Outcome> = .None
+    errors: Vec<str> = []
+}
+
+priv fn counted(n: u64, what: str) -> str { if n == 1 { "1 $what" } else { "$n ${what}s" } }
+
+priv fn not_defined(names: [str]) -> str {
+    let out = "Not defined, so 0: "
+    for i in 0..std.num.min(names.len(), 3) {
+        if i > 0 { out.push(", ") }
+        out.push(names[i])
+    }
+    if names.len() > 3 { out.push(" and ${names.len() - 3} more") }
+    out
+}
+
+// The same note always gets the same key, however it is linked to.
+priv fn key_of(path: str) -> str needs { std.sys.Fs } {
+    try {
+        let real = std.sys.Fs.resolve(path)?
+        return real
+    } catch {
+        // A file that can't be resolved keeps its path as its key, as in TempoWriter.
+        std.sys.IoError { .. } => {}
+    }
+    path.clone()
+}
+
+/// The notes a note's formulas take values from.
+pub fn App.notes_for_calc(mut s: app.App, i: u64) -> Vec<str> needs { std.sys.Fs } {
+    let used: Vec<str> = []
+    let _ = outcome_of(mut s, i, mut used)
+    let out: Vec<str> = []
+    for path in used {
+        let own = s.tabs[i].doc.path is .Some(p) && vault.util.same_file(p, path)
+        if !own { out.push(path.clone()) }
+    }
+    out
+}
+
+// Calculates a document without changing it.
+priv fn outcome_of(mut s: app.App, i: u64, mut used: Vec<str>) -> Result<vault.calc.Outcome, Vec<str>> needs { std.sys.Fs } {
+    if !vault.calc.is_needed(s.tabs[i].doc.text) {
+        return .Ok(vault.calc.Outcome {})
+    }
+    let key = if s.tabs[i].doc.path is .Some(p) { key_of(p) } else { s.tabs[i].doc.name() }
+    let paths: Map<str, str> = Map.new()
+    if s.tabs[i].doc.path is .Some(p) { paths.insert(key.clone(), p.clone()) }
+    let text = s.tabs[i].doc.text.clone()
+    vault.calc.calculate(key, text, { from_key, link =>
+        let from: Option<str> = .None
+        if paths.lookup(from_key) is .Some(p) { from = .Some(p) }
+        match move s.finder.find(from, link) {
+            .Err(e) => .Err(e.message()),
+            .Ok(path) => {
+                let text: Option<str> = .None
+                if tab_of(s, path) is .Some(t) { text = .Some(s.tabs[t].doc.text.clone()) }
+                if text.is_none() {
+                    try {
+                        text = .Some(core.document.read_text(path)?)
+                    } catch {
+                        core.document.Error { message } => {
+                            return .Err("could not read note \"${vault.links.target(link)}\": $message")
+                        }
+                    }
+                }
+                let found = key_of(path)
+                used.push(path.clone())
+                paths.insert(found.clone(), path)
+                .Ok(vault.calc.Fetched { key: found, text: text ?? "" })
+            }
+        }
+    })
+}
+
+priv fn tab_of(s: app.App, path: str) -> Option<u64> needs { std.sys.Fs } {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].doc.path is .Some(p) {
+            if vault.util.same_file(p, path) { return .Some(i) }
+        }
+    }
+    .None
+}
+
+pub fn App.calculate_active(mut s: app.App) needs { std.sys.Fs } {
+    s.focus = .Some(.Editor)
+    s.sync_all()
+    s.finder.begin()
+    let used: Vec<str> = []
+    match move outcome_of(mut s, s.active, mut used) {
+        .Ok(outcome) => {
+            s.apply_edits(s.active, outcome.edits.view_of())
+            let notice = if outcome.edits.len() == 0 {
+                "Calc: up to date"
+            } else if outcome.values == 0 {
+                "Calc: old results removed"
+            } else {
+                "Calc: ${counted(outcome.values, "value")} updated"
+            }
+            if outcome.warnings > 0 { notice.push(", ${counted(outcome.warnings, "warning")}") }
+            if outcome.undefined.len() > 0 { notice.push(". ${not_defined(outcome.undefined.view_of())}") }
+            s.notify(notice)
+        }
+        .Err(errors) => {
+            s.dialog = .Some(.Error { message: std.text.join(errors, "\n") })
+        }
+    }
+}
+
+/// Calculates the documents that were just opened.
+pub fn App.calculate_opened(mut s: app.App) needs { std.sys.Fs } {
+    if s.uncalculated.len() == 0 { return }
+    s.finder.begin()
+    for id in std.mem.take(mut s.uncalculated) {
+        let .Some(i) = s.index_of(id) else { continue }
+        let used: Vec<str> = []
+        match move outcome_of(mut s, i, mut used) {
+            .Ok(outcome) => {
+                s.apply_edits(i, outcome.edits.view_of())
+                if outcome.undefined.len() > 0 {
+                    s.notify("Calc in ${s.tabs[i].doc.name()}: ${not_defined(outcome.undefined.view_of())}")
+                }
+            }
+            .Err(errors) => {
+                let count = counted(errors.len(), "error")
+                let notice = if i == s.active {
+                    "Calc: $count. Press F9 for details."
+                } else {
+                    // F9 works on the active document.
+                    "Calc: $count in ${s.tabs[i].doc.name()}. Press F9 there for details."
+                }
+                s.notify(notice)
+            }
+        }
+    }
+}
+
+pub fn App.clear_results(mut s: app.App) {
+    s.sync(s.active)
+    let edits = vault.calc.clear(s.tabs[s.active].doc.text)
+    s.apply_edits(s.active, edits.view_of())
+    let n = edits.len()
+    if n > 0 {
+        s.notify("Calc: ${counted(n, "result")} cleared")
+    } else {
+        s.notify("Calc: no results to clear")
+    }
+    s.focus = .Some(.Editor)
+}
+
+// ---- links ----
+
+pub fn capitalized(text: str) -> str {
+    if text.is_empty() { return "" }
+    let first = std.text.decode_char(text, 0).len
+    let out = std.text.upper(text[0..first])
+    out.push(text[first..text.len()])
+    out
+}
+
+/// The link at `at`, if there is one.
+pub fn link_at(text: str, at: u64) -> Option<str> {
+    for span in vault.links.find_all(text) {
+        if at >= span.start && at < span.end { return .Some(text[span.start..span.end].clone()) }
+    }
+    .None
+}
+
+/// Opens the note a link leads to, or goes to its tab.
+pub fn App.follow(mut s: app.App, i: u64, link: str) needs { std.sys.Fs } {
+    // Without a name, it is a heading in the same note.
+    if vault.links.image_name(link).is_some() {
+        s.open_image(i, link)
+        return
+    }
+    if vault.links.target(link).is_empty() { return }
+    s.finder.begin()
+    let from: Option<str> = .None
+    if s.tabs[i].doc.path is .Some(p) { from = .Some(p.clone()) }
+    match move s.finder.find(from, link) {
+        .Ok(path) => s.open_path(path)
+        .Err(e) => {
+            let message = capitalized(e.message())
+            if e is .Several {
+                s.dialog = .Some(.Error { message })
+            } else {
+                s.notify(message)
+            }
+        }
+    }
+}

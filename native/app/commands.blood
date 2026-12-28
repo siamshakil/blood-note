@@ -1,0 +1,406 @@
+namespace app
+
+// The keyboard shortcuts and what each command does.
+
+pub struct Shortcut {
+    pub key: ui.KeyIn
+    pub mods: ui.Mods
+    pub command: app.Command
+}
+
+priv fn plain(key: ui.KeyIn, move command: app.Command) -> app.Shortcut {
+    app.Shortcut { key, mods: ui.Mods {}, command }
+}
+
+priv fn ctrl(c: u32, move command: app.Command) -> app.Shortcut {
+    app.Shortcut { key: ui.KeyIn.Char { ch: c }, mods: ui.Mods { cmd: true }, command }
+}
+
+priv fn ctrl_shift(c: u32, move command: app.Command) -> app.Shortcut {
+    app.Shortcut { key: ui.KeyIn.Char { ch: c }, mods: ui.Mods { cmd: true, shift: true }, command }
+}
+
+priv fn alt(c: u32, move command: app.Command) -> app.Shortcut {
+    app.Shortcut { key: ui.KeyIn.Char { ch: c }, mods: ui.Mods { opt: true }, command }
+}
+
+/// Every shortcut. F11 (full screen) is handled by the window itself.
+pub fn shortcuts() -> Vec<app.Shortcut> {
+    let out: Vec<app.Shortcut> = []
+    out.push(ctrl_shift('s', .SaveAs))
+    out.push(ctrl('s', .Save))
+    out.push(ctrl('n', .New))
+    out.push(ctrl('t', .New))
+    out.push(ctrl('o', .Open))
+    out.push(app.Shortcut { key: .Tab, mods: ui.Mods { cmd: true, shift: true }, command: .PreviousTab })
+    out.push(app.Shortcut { key: .Tab, mods: ui.Mods { cmd: true }, command: .NextTab })
+    out.push(app.Shortcut { key: ui.KeyIn.F { n: 5u8 }, mods: ui.Mods { shift: true }, command: .ResetTimer })
+    out.push(plain(ui.KeyIn.F { n: 5u8 }, .ToggleTimer))
+    out.push(plain(ui.KeyIn.F { n: 12u8 }, .Zen))
+    out.push(ctrl_shift('z', .Zen))
+    out.push(ctrl('p', .LogTime))
+    out.push(ctrl(';', .InsertDate))
+    out.push(plain(ui.KeyIn.F { n: 9u8 }, .Calc))
+    out.push(ctrl_shift('c', .Calc))
+    out.push(alt('h', .Stacked))
+    out.push(alt('v', .SideBySide))
+    out.push(ctrl('l', .LineNumbers))
+    out.push(plain(.F { n: 6u8 }, .ToggleVersions))
+    out.push(plain(.F { n: 8u8 }, .NextChange))
+    out.push(app.Shortcut { key: .F { n: 8u8 }, mods: ui.Mods { shift: true }, command: .PreviousChange })
+    out.push(ctrl('e', .ToggleTree))
+    out.push(alt('z', .Wrap))
+    out.push(ctrl('f', .Find))
+    out.push(ctrl('h', .Find))
+    out.push(app.Shortcut { key: ui.KeyIn.F { n: 3u8 }, mods: ui.Mods { shift: true }, command: .FindPrevious })
+    out.push(plain(ui.KeyIn.F { n: 3u8 }, .FindNext))
+    out.push(ctrl('w', .CloseActive))
+    out.push(plain(.Escape, .Escape))
+    out
+}
+
+priv fn length_of(mut s: app.App) {
+    if core.timer.parse_length(s.length_text) is .Some(seconds) {
+        if s.timer.mode() == .CountDown {
+            s.timer.set_target_seconds(seconds)
+        } else {
+            s.timer.set_limit_seconds(seconds)
+        }
+    }
+}
+
+pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    // A dialog only takes its own answers.
+    let own = command is .NameVersion || command is .NamePicture || command is .PictureDefault || command is .ZipPart || command is .ZipNow || command is .CancelDialog
+    if s.dialog.is_some() && !own {
+        if command is .Answer { answer } {
+            s.answer(answer)
+        } else if command is .Escape {
+            s.answer(.Cancel)
+        }
+        return
+    }
+    if s.renaming.is_some() && !(command is .Escape) && !(command is .RenameCommit) { s.rename_commit() }
+    match move command {
+        .New => {
+            s.menu = .None
+            s.new_tab()
+            s.look_stale = true
+        }
+        .Open => {
+            s.menu = .None
+            s.open_dialog()
+        }
+        .Save => {
+            s.menu = .None
+            let _ = s.save(s.active, .Normal, .Stay)
+        }
+        .SaveAs => {
+            s.menu = .None
+            let _ = s.save(s.active, .ChoosePath, .Stay)
+        }
+        .RenameStart { id } => s.rename_start(id)
+        .RenameActive => {
+            s.menu = .None
+            s.rename_start(s.active_id())
+        }
+        .RenameCommit => s.rename_commit()
+        .CloseTab { id } => s.request_close(id)
+        .CloseActive => s.request_close(s.active_id())
+        .Select { id } => {
+            if s.index_of(id) is .Some(i) { s.select(i) }
+        }
+        .NextTab => {
+            let next = (s.active + 1) % s.tabs.len()
+            s.select(s.other() ?? next)
+        }
+        .PreviousTab => s.select((s.active + s.tabs.len() - 1) % s.tabs.len())
+        .ToggleTimer => s.toggle_timer()
+        .ResetTimer => s.reset_timer()
+        .Pomodoro => s.start_pomodoro()
+        .LogTime => s.log_time()
+        .InsertDate => s.insert_date()
+        .Calc => {
+            s.menu = .None
+            s.calculate_active()
+        }
+        .ClearResults => {
+            s.menu = .None
+            s.clear_results()
+        }
+        .SideBySide => {
+            s.menu = .None
+            s.toggle_split(false)
+        }
+        .Stacked => {
+            s.menu = .None
+            s.toggle_split(true)
+        }
+        .SplitButton => {
+            let stacked = if s.split is .Some(split) { split.stacked } else { false }
+            s.toggle_split(stacked)
+        }
+        .LineNumbers => {
+            s.settings.line_numbers = !s.settings.line_numbers
+            s.look_stale = true
+        }
+        .Wrap => {
+            s.settings.wrap = !s.settings.wrap
+            s.look_stale = true
+            s.follow_caret = true
+        }
+        .FullWidth => {
+            s.settings.full_width = !s.settings.full_width
+            s.look_stale = true
+        }
+        .Find => {
+            s.menu = .None
+            s.open_search()
+        }
+        .FindNext => s.find_step(true)
+        .FindPrevious => s.find_step(false)
+        .CloseSearch => s.close_search()
+        .Replace => s.replace_one()
+        .ReplaceAll => s.replace_all()
+        .CopyMatches => s.copy_matches()
+        .SearchMode { mode } => {
+            s.search.mode = mode
+            s.refresh_search()
+            s.select_match()
+        }
+        .MatchCase => {
+            s.search.match_case = !s.search.match_case
+            s.refresh_search()
+            s.select_match()
+        }
+        .FullScreen => {
+            s.menu = .None
+            s.effects.push(.FullScreen)
+        }
+        .Zen => {
+            s.menu = .None
+            s.zen = !s.zen
+            s.zen_top = false
+            s.zen_bottom = false
+            s.look_stale = true
+            s.focus = .Some(.Editor)
+            if s.zen { s.notify("Press F12 or Esc to leave") }
+        }
+        .Escape => {
+            if s.suggestions.is_some() {
+                s.suggestions = .None
+                s.focus = .Some(.Editor)
+            } else if s.menu != .None {
+                s.menu = .None
+                s.focus = .Some(.Editor)
+            } else if s.renaming.is_some() {
+                s.renaming = .None
+                s.focus = .Some(.Editor)
+            } else if s.preview.is_some() {
+                s.dismiss_preview()
+            } else if s.searching {
+                s.close_search()
+            } else if s.has_side_pane() && !s.in_tree {
+                s.close_side_pane()
+            } else if s.zen {
+                s.run(.Zen)
+            } else if s.in_tree {
+                s.in_tree = false
+                s.focus = .Some(.Editor)
+            }
+        }
+        .CycleTheme => s.run(.SetTheme { theme: s.theme.next() })
+        .SetTheme { theme } => {
+            s.theme = theme
+            s.settings.theme = theme.name()
+            s.look_stale = true
+            s.marked = 0
+        }
+        .Show { menu } => {
+            s.menu = if s.menu == menu { app.Menu.None } else { menu }
+            if s.menu == .None { s.focus = .Some(.Editor) }
+            if s.menu == .Appearance {
+                s.font_query = ""
+                s.set_field(.Font, "")
+                s.font_first = 0
+                if s.families.len() == 0 { s.families = win.Desktop.font_families() }
+            }
+            if s.menu == .Words {
+                s.goal_text = if s.settings.goal == 0 { "" } else { std.text.show(s.settings.goal) }
+                // The box starts empty and shows the value dim, so that typing replaces it, as
+                // TempoWriter's click selects the value. A click here can't keep a selection.
+                s.set_field(.Goal, "")
+            }
+            if s.menu == .Mode {
+                let seconds = if s.timer.mode() == .CountDown { s.timer.target_seconds() } else { s.timer.limit_seconds() }
+                s.length_text = if seconds == 0 { "" } else { core.timer.format_length(seconds) }
+                s.set_field(.Length, "")
+            }
+        }
+        .Answer { answer: _ } => {}
+        .CountUp => {
+            s.timer.set_mode(.CountUp)
+            s.run(.Show { menu: .Mode })
+            s.run(.Show { menu: .Mode })
+        }
+        .CountDown => {
+            s.timer.set_mode(.CountDown)
+            s.run(.Show { menu: .Mode })
+            s.run(.Show { menu: .Mode })
+        }
+        .Preset { seconds } => {
+            s.length_text = if seconds == 0 { "" } else { core.timer.format_length(seconds) }
+            s.set_field(.Length, "")
+            if s.timer.mode() == .CountDown {
+                s.timer.set_target_seconds(seconds)
+            } else {
+                s.timer.set_limit_seconds(seconds)
+            }
+        }
+        .Sound => s.settings.sound = !s.settings.sound
+        .Goal { words } => {
+            s.settings.goal = std.num.min(words, MAX_GOAL)
+            s.goal_text = if words == 0 { "" } else { std.text.show(s.settings.goal) }
+            s.set_field(.Goal, "")
+        }
+        .DefaultFont => {
+            s.settings.font = ""
+            s.settings.font_file = ""
+            s.look_stale = true
+        }
+        .PickFont { name } => {
+            s.settings.font_file = win.Desktop.font_file(name) ?? ""
+            s.settings.font = if s.settings.font_file.is_empty() { "" } else { name.clone() }
+            s.look_stale = true
+        }
+        .DefaultMotion => {
+            s.settings.motion = core.motion.Motion.new()
+            s.look_stale = true
+        }
+        .ToggleTree => s.toggle_tree()
+        .TreeClick { path } => s.tree_click(path)
+        .TreeKey { key } => s.tree_key(key)
+        .AcceptSuggestion { index } => s.accept_suggestion(index)
+        .EqualPanes => {
+            if s.shown_split() is .Some(split) {
+                s.set_shown_split(app.Split { stacked: split.stacked, other: split.other, second: split.second, ratio: 0.5 })
+            }
+        }
+        .ToggleVersions => s.toggle_versions()
+        .CloseSide => s.close_side_pane()
+        .SaveVersion => s.ask_version_name(.None)
+        .NameVersion => s.name_version()
+        .SelectVersion { id } => {
+            s.select_version(.Some(id))
+            s.focus = .Some(.VersionTree)
+            s.in_versions = true
+        }
+        .VersionStep { down } => s.version_step(down)
+        .Continue => s.ask_to_continue()
+        .CompareWith => s.compare_with()
+        .RenameVersion => {
+            if s.versions is .Some(pane) && pane.selected is .Some(id) { s.ask_version_name(.Some(id)) }
+        }
+        .DeleteVersion => {
+            if s.versions is .Some(pane) && pane.selected is .Some(id) { s.dialog = .Some(.DeleteVersion { id }) }
+        }
+        .Zip => s.ask_to_zip()
+        .ZipPart { part } => s.toggle_part(part)
+        .ZipNow => s.zip_now()
+        .CancelDialog => {
+            s.dialog = .None
+            s.zipping = .None
+            s.focus = .Some(.Editor)
+        }
+        .NamePicture => s.name_picture(false)
+        .PictureDefault => s.name_picture(true)
+        .OpenPreview => s.open_preview()
+        .OpenViewer => s.open_in_viewer()
+        .NextChange => s.go_to_change(true)
+        .PreviousChange => s.go_to_change(false)
+    }
+}
+
+priv fn between(at: f32, lo: f32, hi: f32, step: f32) -> f32 {
+    let v = lo + std.f32.clamp(at, 0.0, 1.0) * (hi - lo)
+    std.f32.clamp(std.f32.round(v / step) * step, lo, hi)
+}
+
+/// The smallest and largest of a slider, and its step.
+pub fn dial_range(dial: app.Dial) -> (f32, f32, f32) {
+    match dial {
+        .FontSize => (FONT_MIN, FONT_MAX, 1.0),
+        .LineLength => (WIDTH_MIN.to_f64().to_f32(), WIDTH_MAX.to_f64().to_f32(), 1.0),
+        .Lines => (core.motion.LINES_MIN, core.motion.LINES_MAX, 1.0),
+        .Duration => (core.motion.SCROLL_MS_MIN, core.motion.SCROLL_MS_MAX, 10.0),
+        .SoftStart => (core.motion.PERCENT_MIN, core.motion.PERCENT_MAX, 5.0),
+        .SoftStop => (core.motion.PERCENT_MIN, core.motion.PERCENT_MAX, 5.0),
+        .Glide => (core.motion.CURSOR_MS_MIN, core.motion.CURSOR_MS_MAX, 10.0),
+    }
+}
+
+pub fn App.dial_value(s: app.App, dial: app.Dial) -> f32 {
+    match dial {
+        .FontSize => s.settings.font_size,
+        .LineLength => s.settings.text_width.to_f64().to_f32(),
+        .Lines => s.settings.motion.lines,
+        .Duration => s.settings.motion.scroll_ms,
+        .SoftStart => s.settings.motion.start,
+        .SoftStop => s.settings.motion.stop,
+        .Glide => s.settings.motion.cursor_ms,
+    }
+}
+
+pub fn App.set_dial(mut s: app.App, dial: app.Dial, at: f32) {
+    let (lo, hi, step) = dial_range(dial)
+    let v = between(at, lo, hi, step)
+    match dial {
+        .FontSize => s.settings.font_size = v
+        .LineLength => s.settings.text_width = v.to_u64()
+        .Lines => s.settings.motion.lines = v
+        .Duration => s.settings.motion.scroll_ms = v
+        .SoftStart => s.settings.motion.start = v
+        .SoftStop => s.settings.motion.stop = v
+        .Glide => s.settings.motion.cursor_ms = v
+    }
+    s.look_stale = true
+}
+
+pub fn App.typed_entry(mut s: app.App, entry: app.Entry, text: str) needs { editor.Measure } {
+    match entry {
+        .Find => {
+            s.search.query = text.clone()
+            s.refresh_search()
+            s.select_match()
+        }
+        .Replace => s.search.replacement = text.clone()
+        .Rename => s.rename_text = text.clone()
+        .Font => {
+            s.font_query = text.clone()
+            s.font_first = 0
+        }
+        .Goal => {
+            let digits = ""
+            for c in text.chars() {
+                if c >= '0' && c <= '9' { digits.push(std.text.from_scalar(c)) }
+            }
+            let words: u64 = 0
+            try {
+                words = std.num.parse_u64(digits)?
+            } catch {
+                // No digits: no goal.
+                std.Malformed { .. } => { words = 0 }
+                // Too many for a number is still too many, not none.
+                std.Overflow { .. } => { words = MAX_GOAL }
+            }
+            s.settings.goal = std.num.min(words, MAX_GOAL)
+            if digits != text { s.set_field(.Goal, digits) }
+            s.goal_text = digits
+        }
+        .Version | .Picture => {}
+        .Length => {
+            s.length_text = text.clone()
+            length_of(mut s)
+        }
+    }
+}

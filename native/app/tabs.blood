@@ -1,0 +1,223 @@
+namespace app
+
+// Tabs, panes and keeping each document's text in step with its editor.
+
+priv fn make_tab(move doc: core.document.Document) -> app.Tab {
+    let ed = editor.Editor.new(doc.text)
+    let seen = ed.revision()
+    app.Tab { doc, ed, seen }
+}
+
+priv fn empty_tab(mut s: app.App) -> app.Tab {
+    let id = s.take_id()
+    let number = s.next_untitled
+    s.next_untitled += 1
+    make_tab(core.document.Document.untitled(id, number))
+}
+
+/// Brings `doc.text` up to date without counting written words.
+pub fn App.sync_quiet(mut s: app.App, i: u64) {
+    if s.tabs[i].ed.revision() == s.tabs[i].seen {
+        s.tabs[i].behind = false
+        return
+    }
+    s.tabs[i].seen = s.tabs[i].ed.revision()
+    s.tabs[i].doc.text = s.tabs[i].ed.text()
+    s.tabs[i].doc.text_changed()
+    s.tabs[i].behind = false
+    s.marked = 0
+}
+
+/// Brings `doc.text` up to date after what the user typed, counting the words.
+pub fn App.sync(mut s: app.App, i: u64) {
+    if !s.tabs[i].behind && s.tabs[i].ed.revision() == s.tabs[i].seen { return }
+    let before = s.tabs[i].doc.words().to_i64()
+    s.sync_quiet(i)
+    if s.timer.is_running() {
+        s.written += s.tabs[i].doc.words().to_i64() - before
+    }
+}
+
+pub fn App.sync_all(mut s: app.App) {
+    for i in 0..s.tabs.len() { s.sync(i) }
+}
+
+/// The user changed the text in the editor.
+pub fn App.typed_in(mut s: app.App, i: u64) {
+    if s.tabs[i].ed.revision() == s.tabs[i].seen { return }
+    s.tabs[i].behind = true
+    if s.tabs[i].ed.len() < SMALL_TEXT {
+        s.sync(i)
+    } else {
+        s.tabs[i].due = s.now_ns + SYNC_PAUSE_NS
+    }
+}
+
+/// Makes a document the active one. If it is in the other pane, that pane becomes the
+/// active one. If not, it takes the place of the document that was active.
+pub fn App.select(mut s: app.App, i: u64) {
+    if s.split is .Some(split) && split.other == s.tabs[i].doc.id && i != s.active {
+        s.split = .Some(app.Split {
+            stacked: split.stacked,
+            other: s.active_id(),
+            // A side pane stays where it is, and the documents change places behind it.
+            second: if s.has_side_pane() { split.second } else { !split.second },
+            ratio: split.ratio,
+        })
+    }
+    s.active = i
+    s.focus = .Some(.Editor)
+    s.marked = 0
+}
+
+pub fn App.new_tab(mut s: app.App) {
+    let tab = empty_tab(mut s)
+    s.tabs.push(move tab)
+    if s.tabs.len() > 1 { s.select(s.tabs.len() - 1) }
+    s.marked = 0
+}
+
+/// Adds a tab, or uses the current one if it is still empty and unused.
+pub fn App.add(mut s: app.App, move doc: core.document.Document) {
+    let id = doc.id
+    let pristine = s.tabs[s.active].doc.is_pristine() && !s.tabs[s.active].dirty() && s.tabs[s.active].ed.len() == 0
+    let tab = make_tab(move doc)
+    if pristine {
+        let _ = std.mem.replace(mut s.tabs[s.active], move tab)
+        if s.split is .Some(split) && split.other == id { s.split = .None }
+        s.focus = .Some(.Editor)
+        s.marked = 0
+    } else {
+        s.tabs.push(move tab)
+        s.select(s.tabs.len() - 1)
+    }
+    s.look_stale = true
+    s.changes += 1
+}
+
+/// Puts another document in the place of a tab.
+pub fn App.replace_tab(mut s: app.App, i: u64, move doc: core.document.Document) {
+    let old = s.tabs[i].doc.id
+    let id = doc.id
+    let _ = std.mem.replace(mut s.tabs[i], make_tab(move doc))
+    if s.split is .Some(split) && split.other == old {
+        s.split = .Some(app.Split { stacked: split.stacked, other: id, second: split.second, ratio: split.ratio })
+    }
+    s.look_stale = true
+    s.marked = 0
+    s.changes += 1
+}
+
+// The next tab, else the one before.
+priv fn neighbour(s: app.App, i: u64) -> Option<u64> {
+    if i + 1 < s.tabs.len() { return .Some(i + 1) }
+    if i > 0 { return .Some(i - 1) }
+    .None
+}
+
+pub fn App.close_tab(mut s: app.App, id: u64) {
+    let .Some(index) = s.index_of(id) else { return }
+    let was_active = index == s.active
+    let rest: Vec<app.Tab> = []
+    while s.tabs.len() > index + 1 { rest.push(s.tabs.pop() catch { std.NotFound => { break } }) }
+    // The tab itself; `index_of` has just found it.
+    let _ = try s.tabs.pop()
+    while rest.len() > 0 { s.tabs.push(rest.pop() catch { std.NotFound => { break } }) }
+    s.changes += 1
+    s.marked = 0
+    if s.tabs.len() == 0 {
+        s.split = .None
+        s.active = 0
+        s.new_tab()
+        s.focus = .Some(.Editor)
+        s.look_stale = true
+        return
+    }
+    if index < s.active { s.active -= 1 }
+    s.active = std.num.min(s.active, s.tabs.len() - 1)
+    if s.split is .Some(split) {
+        // Another document takes the place of the closed one, if there is one that is
+        // not on screen yet.
+        if was_active && s.active_id() == split.other {
+            if neighbour(s, s.active) is .Some(next) {
+                s.active = next
+            } else {
+                s.split = .None
+            }
+        } else if split.other == id {
+            if neighbour(s, s.active) is .Some(next) {
+                s.split = .Some(app.Split { stacked: split.stacked, other: s.tabs[next].doc.id, second: split.second, ratio: split.ratio })
+            } else {
+                s.split = .None
+            }
+        }
+    }
+    s.focus = .Some(.Editor)
+    s.look_stale = true
+}
+
+pub fn App.toggle_split(mut s: app.App, stacked: bool) {
+    s.look_stale = true
+    s.marked = 0
+    s.focus = .Some(.Editor)
+    // The same for a side pane: it moves, or closes.
+    if s.has_side_pane() && s.shown_split() is .Some(shown) {
+        if shown.stacked == stacked {
+            s.close_side_pane()
+        } else {
+            s.set_shown_split(app.Split { stacked, other: shown.other, second: shown.second, ratio: shown.ratio })
+        }
+        return
+    }
+    if s.split is .Some(split) {
+        if split.stacked == stacked {
+            s.split = .None
+        } else {
+            s.split = .Some(app.Split { stacked, other: split.other, second: split.second, ratio: split.ratio })
+        }
+        return
+    }
+    let other = if neighbour(s, s.active) is .Some(i) {
+        s.tabs[i].doc.id
+    } else {
+        let tab = empty_tab(mut s)
+        let id = tab.doc.id
+        s.tabs.push(move tab)
+        id
+    }
+    s.split = .Some(app.Split { stacked, other, second: false, ratio: 0.5 })
+}
+
+/// Makes changes to a document as one undo step, keeping the cursor at the same place.
+pub fn App.apply_edits(mut s: app.App, i: u64, edits: [vault.calc.Edit]) {
+    if edits.len() == 0 { return }
+    s.sync(i)
+    let anchor = vault.calc.moved(s.tabs[i].ed.anchor(), edits)
+    let caret = vault.calc.moved(s.tabs[i].ed.caret(), edits)
+    let changes: Vec<editor.Edit> = []
+    for e in edits {
+        changes.push(editor.Edit { range: core.TextRange { start: e.range.start, end: e.range.end }, text: e.text.clone() })
+    }
+    s.tabs[i].ed.apply_edits(changes)
+    s.tabs[i].ed.set_selection(anchor, caret)
+    s.sync_quiet(i)
+}
+
+/// Adds a line at the end, for the time log and pomodoros. The cursor stays, unless it was
+/// at the end.
+pub fn App.append(mut s: app.App, i: u64, change: |mut core.document.Document| -> ()) {
+    s.sync(i)
+    let anchor = s.tabs[i].ed.anchor()
+    let caret = s.tabs[i].ed.caret()
+    let at_end = caret == s.tabs[i].ed.len() && anchor == caret
+    change(mut s.tabs[i].doc)
+    s.tabs[i].ed.set_text(s.tabs[i].doc.text)
+    if at_end {
+        let end = s.tabs[i].ed.len()
+        s.tabs[i].ed.set_selection(end, end)
+    } else {
+        s.tabs[i].ed.set_selection(anchor, caret)
+    }
+    s.tabs[i].seen = s.tabs[i].ed.revision()
+    s.marked = 0
+}

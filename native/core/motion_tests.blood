@@ -1,0 +1,144 @@
+namespace core.motion
+
+priv fn with_ramps(start: f32, stop: f32) -> Motion {
+    let m = Motion.new()
+    m.start = start
+    m.stop = stop
+    m
+}
+
+test "progress matches the speed for all settings" {
+    let starts: Vec<f32> = [5.0, 40.0, 95.0]
+    let stops: Vec<f32> = [5.0, 45.0, 95.0]
+    for start in starts {
+        for stop in stops {
+            let motion = with_ramps(start, stop)
+            assert std.f64.abs(motion.progress(0.0)) < 1e-9
+            assert std.f64.abs(motion.progress(1.0) - 1.0) < 1e-9
+            let sum: f64 = 0.0
+            for i in 0..1000u64 {
+                sum += motion.speed((i.to_f64() + 0.5) / 1000.0) / 1000.0
+            }
+            let covered: f64 = 0.0
+            for i in 0..1000u64 {
+                covered += motion.speed((i.to_f64() + 0.5) / 1000.0) / 1000.0 / sum
+                let expected = motion.progress((i + 1).to_f64() / 1000.0)
+                assert std.f64.abs(covered - expected) < 1e-3
+            }
+        }
+    }
+}
+
+test "a softer stop is slower near the end" {
+    assert with_ramps(40.0, 60.0).speed(0.85) < 0.5 * with_ramps(40.0, 10.0).speed(0.85)
+}
+
+test "settings survive and bad ones are repaired" {
+    let motion = with_ramps(20.0, 70.0)
+    assert load(motion.save()) == motion
+    assert load("nonsense") == Motion.new()
+    // From another version, or edited by hand.
+    let odd = load("{\"stop\": 900, \"lines\": -3, \"new\": 1}")
+    assert odd.stop == 95.0
+    assert odd.lines == 1.0
+    assert odd.scroll_ms == Motion.new().scroll_ms
+}
+
+test "covers the whole distance at any frame rate" {
+    let rates: Vec<u64> = [7, 60, 1000]
+    for frames in rates {
+        let glide = Glide.new()
+        glide.add(90.0, 5.0, Motion.new())
+        glide.add(90.0, 5.1, Motion.new())
+        let moved: f32 = 0.0
+        for i in 0..=frames {
+            moved += glide.advance(5.0 + i.to_f64() / frames.to_f64())
+        }
+        assert std.f32.abs(moved - 180.0) < 0.01
+        assert !glide.is_active()
+    }
+}
+
+test "turning back drops the old movement" {
+    let glide = Glide.new()
+    glide.add(90.0, 0.0, Motion.new())
+    glide.add(-90.0, 0.1, Motion.new())
+    let moved: f32 = 0.0
+    for i in 0..10u64 {
+        moved += glide.advance(0.1 * i.to_f64())
+    }
+    assert moved == -90.0
+}
+
+const FRAME: f32 = 0.016666668
+
+priv fn at(x: f32, y: f32) -> Rect {
+    shape_at(Rect.from_min_size(Point { x, y }, 0.0, 0.0), 20.0)
+}
+
+@derive(Copy)
+priv struct Travel {
+    frames: u64
+    widest: f32
+}
+
+// Frames until the cursor rests, checking the shape on the way.
+priv fn frames_to(mut cursor: Cursor, target: Rect, duration: f32) -> Travel {
+    let widest: f32 = 0.0
+    for i in 1..200u64 {
+        let moving = cursor.update(1, target, duration, 0.0, FRAME)
+        let outline = cursor.outline()
+        let shape = Rect.around(outline.view_of())
+        widest = std.f32.max(widest, shape.width())
+        // It never goes too far.
+        assert shape.max.x <= target.max.x + 0.5
+        if !moving {
+            assert shape == target
+            return Travel { frames: i, widest }
+        }
+    }
+    // It never arrived.
+    assert false
+    Travel { frames: 0, widest }
+}
+
+test "stretches on a long way and is quick on a short one" {
+    let cursor = Cursor.new()
+    assert !cursor.update(1, at(0.0, 0.0), 0.15, 0.0, FRAME)
+    let long = frames_to(mut cursor, at(400.0, 60.0), 0.15)
+    assert long.widest > 100.0
+    assert long.frames >= 6 && long.frames < 30
+    let short = frames_to(mut cursor, at(410.0, 60.0), 0.15)
+    assert short.frames < long.frames
+}
+
+test "jumps when turned off or in another document" {
+    let cursor = Cursor.new()
+    let _ = cursor.update(1, at(0.0, 0.0), 0.15, 0.0, FRAME)
+    assert !cursor.update(1, at(300.0, 0.0), 0.0, 0.0, FRAME)
+    assert !cursor.update(2, at(0.0, 90.0), 0.15, 0.0, FRAME)
+    let outline = cursor.outline()
+    assert Rect.around(outline.view_of()) == at(0.0, 90.0)
+}
+
+test "stays visible after moving then blinks" {
+    let cursor = Cursor.new()
+    let _ = cursor.update(1, at(0.0, 0.0), 0.15, 10.0, FRAME)
+    assert cursor.blink(10.4).visible
+    assert !cursor.blink(10.6).visible
+    let _ = cursor.update(1, at(9.0, 0.0), 0.15, 10.6, FRAME)
+    assert cursor.blink(10.7).visible
+}
+
+test "outline has no crossing lines" {
+    let square: Vec<Point> = [Point { x: 0.0, y: 0.0 }, Point { x: 4.0, y: 4.0 }, Point { x: 4.0, y: 0.0 }, Point { x: 0.0, y: 4.0 }]
+    let shape = hull(square.view_of())
+    assert shape.len() == 4
+    assert shape[0] == Point { x: 0.0, y: 0.0 }
+    assert shape[1] == Point { x: 4.0, y: 0.0 }
+    assert shape[2] == Point { x: 4.0, y: 4.0 }
+    assert shape[3] == Point { x: 0.0, y: 4.0 }
+    // One corner inside the other three.
+    let inner: Vec<Point> = [Point { x: 0.0, y: 0.0 }, Point { x: 9.0, y: 0.0 }, Point { x: 0.0, y: 9.0 }, Point { x: 2.0, y: 2.0 }]
+    assert hull(inner.view_of()).len() == 3
+}

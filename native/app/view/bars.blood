@@ -1,0 +1,226 @@
+namespace app
+
+// The bars around the text: tools, search, tabs and status.
+
+priv fn press(mut out: Vec<app.Item>, b: app.Btn) { out.push(Item.Press { button: b.clone() }) }
+
+priv fn icon_button(mut out: Vec<app.Item>, at: ui.Rect, icon: str, label: str, tip: str, command: app.Command) {
+    press(mut out, app.Btn { at, label: label.clone(), icon: icon.clone(), tip: tip.clone(), command: .Some(command.clone()) })
+}
+
+priv fn words(mut out: Vec<app.Item>, at: ui.Rect, text: str, size: f32, ink: app.Ink, align: u8) {
+    out.push(Item.Words { at, text: text.clone(), size, ink, align, bold: false, face: 0u8 })
+}
+
+priv fn surface(mut out: Vec<app.Item>, p: app.Palette, at: ui.Rect, radius: f32, shadow: f32) {
+    out.push(Item.Panel { at, fill: p.surface, radius, shadow, edge: 1.0 })
+}
+
+/// The room the three tool buttons take.
+const TOOLS_W: f32 = 3.0 * 36.0 + 8.0
+
+priv fn tools(s: app.App, mut out: Vec<app.Item>, y: f32) {
+    let p = s.theme.palette()
+    let x = s.width - 8.0 - TOOLS_W
+    surface(mut out, p, rect(x, y + 1.0, TOOLS_W, 32.0), 16.0, 8.0)
+    icon_button(mut out, rect(x + 4.0, y + 3.0, 36.0, 28.0), ICON_CALC, "Calculate note", "Calculate (F9)", .Calc)
+    icon_button(mut out, rect(x + 40.0, y + 3.0, 36.0, 28.0), ICON_THEME, "Change theme", "Theme: ${s.theme.name()}", .CycleTheme)
+    let tip = if s.split.is_some() { "Close split view" } else { "Split view (Alt+V)" }
+    let icon = if s.split is .Some(split) && split.stacked { ICON_STACKED } else { ICON_SIDE }
+    press(mut out, app.Btn { at: rect(x + 76.0, y + 3.0, 36.0, 28.0), label: "Split view", icon, tip, command: .Some(.SplitButton), on: s.split.is_some() })
+}
+
+priv fn mode_name(mode: core.search.Mode) -> str {
+    match mode {
+        .Plain => "Plain",
+        .Wildcard => "Wildcard",
+        .Regex => "Regex",
+    }
+}
+
+priv fn search_bar(s: app.App, mut out: Vec<app.Item>, y: f32) {
+    let p = s.theme.palette()
+    let narrow = s.width < 760.0
+    let h = s.search_height() - 6.0
+    let x = 8.0
+    let w = s.width - 16.0
+    surface(mut out, p, rect(x, y, w, h), 14.0, 10.0)
+    let field_w = std.f32.min(if narrow { w - 190.0 } else { 260.0 }, 300.0)
+    out.push(Item.Field { entry: .Find, at: rect(x + 8.0, y + 8.0, field_w, 28.0), value: s.search.query.clone(), hint: "Find", label: "Find" })
+    let at = x + 14.0 + field_w
+    icon_button(mut out, rect(at, y + 8.0, 28.0, 28.0), ICON_UP, "Previous match", "Previous (Shift+F3)", .FindPrevious)
+    icon_button(mut out, rect(at + 30.0, y + 8.0, 28.0, 28.0), ICON_DOWN, "Next match", "Next (F3 or Enter)", .FindNext)
+    let count = ""
+    let ink: app.Ink = .Muted
+    if s.search.error() is .Some(why) {
+        count = why
+        ink = .Alert
+    } else if !s.search.query.is_empty() {
+        let n = s.search.matches().len()
+        count = if n == 0 { "No matches" } else { "${s.search.current() + 1} of $n" }
+    }
+    let count_x = at + 64.0
+    let count_w = std.f32.max(x + w - count_x - 80.0, 20.0)
+    words(mut out, rect(count_x, y + 13.0, std.f32.min(count_w, 220.0), 18.0), count, 13.0, ink, 0u8)
+    let copied = s.copied_until > s.now_ns
+    let copy_text = if copied { "Copied" } else { "Copy matches" }
+    if !narrow {
+        press(mut out, app.Btn { at: rect(x + w - 188.0, y + 8.0, 146.0, 28.0), label: copy_text.clone(), text: copy_text.clone(), icon: ICON_COPY, command: .Some(.CopyMatches) })
+    } else {
+        press(mut out, app.Btn { at: rect(x + w - 70.0, y + 8.0, 28.0, 28.0), label: copy_text.clone(), icon: ICON_COPY, tip: copy_text.clone(), command: .Some(.CopyMatches) })
+    }
+    icon_button(mut out, rect(x + w - 36.0, y + 8.0, 28.0, 28.0), ICON_CLOSE, "Close search", "Close (Esc)", .CloseSearch)
+
+    let second = y + 44.0
+    let replace_w = std.f32.min(if narrow { w - 210.0 } else { 260.0 }, 300.0)
+    out.push(Item.Field { entry: .Replace, at: rect(x + 8.0, second, replace_w, 28.0), value: s.search.replacement.clone(), hint: "Replace with", label: "Replace with" })
+    let bx = x + 14.0 + replace_w
+    press(mut out, app.Btn { at: rect(bx, second, 76.0, 28.0), label: "Replace", text: "Replace", style: .Outlined, command: .Some(.Replace) })
+    press(mut out, app.Btn { at: rect(bx + 82.0, second, 94.0, 28.0), label: "Replace all", text: "Replace all", style: .Outlined, command: .Some(.ReplaceAll) })
+    let mx = if narrow { x + 8.0 } else { x + w - 340.0 }
+    let my = if narrow { second + 36.0 } else { second }
+    let modes: Vec<core.search.Mode> = [.Plain, .Wildcard, .Regex]
+    let tips: Vec<str> = ["The text as typed", "? is one letter, * any letters", "A regular expression"]
+    let widths: Vec<f32> = [56.0, 80.0, 60.0]
+    let left = mx
+    surface(mut out, p, rect(mx - 2.0, my, 200.0, 28.0), 8.0, 0.0)
+    for i in 0..3u64 {
+        press(mut out, app.Btn {
+            at: rect(left, my + 2.0, widths[i], 24.0), label: mode_name(modes[i]), text: mode_name(modes[i]), tip: tips[i].clone(),
+            style: .Segment, on: s.search.mode == modes[i], command: .Some(.SearchMode { mode: modes[i] }),
+        })
+        left += widths[i]
+    }
+    press(mut out, app.Btn { at: rect(mx + 210.0, my, 110.0, 28.0), label: "Match case", text: "Match case", style: .Check, on: s.search.match_case, command: .Some(.MatchCase) })
+}
+
+priv fn tab_strip(s: app.App, mut out: Vec<app.Item>, y: f32) {
+    let n = s.tabs.len()
+    let room = s.width - 16.0 - 36.0 - if s.zen { 0.0 } else { TOOLS_W + 4.0 }
+    let each = std.f32.min(std.f32.max(room / n.to_f64().to_f32(), 44.0), 190.0)
+    let shown = std.num.min(n, std.num.max((room / each).to_u64(), 1))
+    // The strip follows the active tab when not all fit.
+    let first = if s.active >= shown { s.active + 1 - shown } else { 0 }
+    let x = 8.0
+    for i in first..std.num.min(first + shown, n) {
+        let t = s.tabs[i].doc
+        let label = s.tabs[i].label()
+        let at = rect(x, y + 2.0, each - 4.0, 30.0)
+        let active = i == s.active
+        if s.renaming is .Some(id) && id == t.id {
+            out.push(Item.Field { entry: .Rename, at, value: s.rename_text.clone(), hint: "Name", label: "Name" })
+        } else {
+            let tip = if t.path is .Some(path) { path.clone() } else { t.name() }
+            out.push(Item.TabFace { at, id: t.id, label: label.clone(), tip, active, dirty: s.tabs[i].dirty() })
+            if each >= 70.0 {
+                press(mut out, app.Btn { at: rect(at.x + at.w - 26.0, at.y + 4.0, 22.0, 22.0), label: "Close $label", icon: ICON_CLOSE, command: .Some(.CloseTab { id: t.id }) })
+            }
+        }
+        x += each
+    }
+    icon_button(mut out, rect(x, y + 3.0, 30.0, 28.0), ICON_ADD, "New tab", "New (Ctrl+N)", .New)
+}
+
+priv fn word_button(s: app.App) -> str {
+    let t = s.tabs[s.active]
+    let words = t.doc.words()
+    let sel = t.ed.selection()
+    if sel.end > sel.start && !t.behind {
+        "${s.selected_words} of $words words"
+    } else if s.settings.goal > 0 {
+        "$words / ${s.settings.goal} words"
+    } else if words == 1 {
+        "1 word"
+    } else {
+        "$words words"
+    }
+}
+
+priv fn status(s: app.App, mut out: Vec<app.Item>, y: f32) {
+    let p = s.theme.palette()
+    let w = s.width
+    let compact = w < 780.0
+    surface(mut out, p, rect(8.0, y + 4.0, w - 16.0, STATUS_H - 12.0), 14.0, 10.0)
+    let top = y + 9.0
+    press(mut out, app.Btn { at: rect(14.0, top, 34.0, 30.0), label: "Menu", icon: ICON_MENU, tip: "Menu", command: .Some(.Show { menu: .Main }), on: s.menu == .Main })
+    let count = word_button(s)
+    let count_w: f32 = if compact { 96.0 } else { 150.0 }
+    let total = s.tabs[s.active].doc.words()
+    press(mut out, app.Btn { at: rect(52.0, top, count_w, 30.0), label: "Words: $total", text: count, tip: "Word goal and counts", command: .Some(.Show { menu: .Words }), on: s.menu == .Words })
+    if s.settings.goal > 0 {
+        let done = std.f32.min(total.to_f64().to_f32() / s.settings.goal.to_f64().to_f32(), 1.0)
+        out.push(Item.Panel { at: rect(58.0, top + 31.0, count_w - 12.0, 3.0), fill: p.border, radius: 1.5, shadow: 0.0, edge: 0.0 })
+        out.push(Item.Panel { at: rect(58.0, top + 31.0, (count_w - 12.0) * done, 3.0), fill: p.accent, radius: 1.5, shadow: 0.0, edge: 0.0 })
+    }
+    if !compact && s.speed() is .Some(speed) {
+        words(mut out, rect(56.0 + count_w, top + 7.0, 80.0, 18.0), "$speed wpm", 13.0, .Muted, 0u8)
+    }
+
+    // The right side, from the right: the clock, the tomato, Log time, the timer's mode,
+    // Reset, Start and the time.
+    let busy = s.timer.is_running() || s.timer.is_paused()
+    let finished = s.timer.is_finished()
+    let x = w - 16.0
+    if !compact && !s.clock.is_empty() {
+        x -= 62.0
+        words(mut out, rect(x, top + 7.0, 56.0, 18.0), s.clock, 13.0, .Muted, 2u8)
+    }
+    x -= 36.0
+    let tip = if busy { "Reset the timer to start a pomodoro" } else { "Start a 25 minute pomodoro" }
+    let command: Option<app.Command> = if busy { .None } else { .Some(.Pomodoro) }
+    press(mut out, app.Btn { at: rect(x, top, 32.0, 30.0), label: "Pomodoro timer", tip, command })
+    out.push(Item.Tomato { at: rect(x + 7.0, top + 6.0, 18.0, 18.0) })
+    let log_w: f32 = if compact { 30.0 } else { 90.0 }
+    x -= log_w + 4.0
+    press(mut out, app.Btn { at: rect(x, top, log_w, 30.0), label: "Log time", text: if compact { "" } else { "Log time" }, icon: ICON_FLAG, tip: "Log time (Ctrl+P)", command: .Some(.LogTime) })
+    let mode = if s.timer.is_pomodoro() { "Pomodoro" } else if s.timer.mode() == .CountDown { "Countdown" } else { "Count up" }
+    let mode_w: f32 = if compact { 30.0 } else { 108.0 }
+    x -= mode_w + 4.0
+    press(mut out, app.Btn { at: rect(x, top, mode_w, 30.0), label: mode.clone(), text: if compact { "" } else { mode.clone() }, icon: ICON_DOWN, after: true, tip: mode.clone(), command: .Some(.Show { menu: .Mode }), on: s.menu == .Mode })
+    let reset_w: f32 = if compact { 30.0 } else { 80.0 }
+    x -= reset_w + 4.0
+    press(mut out, app.Btn { at: rect(x, top, reset_w, 30.0), label: "Reset", text: if compact { "" } else { "Reset" }, icon: ICON_RESET, tip: "Reset (Shift+F5)", command: .Some(.ResetTimer) })
+    let action = if s.timer.is_running() { "Pause" } else if s.timer.is_paused() { "Resume" } else { "Start" }
+    let start_w: f32 = if compact { 66.0 } else { 100.0 }
+    x -= start_w + 4.0
+    press(mut out, app.Btn {
+        at: rect(x, top, start_w, 30.0), label: action.clone(), text: action.clone(),
+        icon: if compact { "" } else if s.timer.is_running() { ICON_PAUSE } else { ICON_PLAY },
+        tip: "$action (F5)", style: .Accent, command: .Some(.ToggleTimer),
+    })
+    let time_w: f32 = if compact { 78.0 } else { 104.0 }
+    x -= time_w + 8.0
+    let shown = if finished { "Time's up!" } else { s.timer.display(s.now_ns) }
+    let ink: app.Ink = if finished { .Alert } else if s.timer.is_running() { .Text } else { .Muted }
+    let size: f32 = if finished { 15.0 } else if s.timer.is_running() { 19.0 } else { 17.0 }
+    out.push(Item.Words { at: rect(x, top + 3.0, time_w, 24.0), text: shown, size, ink, align: 2u8, bold: true, face: 0u8 })
+}
+
+pub fn bar_items(s: app.App, mut out: Vec<app.Item>) {
+    // The buttons beside the tabs start one point into their row.
+    let tabs_y = s.height - BOTTOM_H + GAP - 1.0
+    let status_y = s.height - STATUS_H
+    if s.zen {
+        let p = s.theme.palette()
+        if s.searching { search_bar(s, mut out, 2.0) }
+        // A bar slides in from its edge, fast at first.
+        let gone = 1.0f32 - s.top_slide
+        let up = std.f32.round(gone * gone * TOOL_H)
+        if s.zen_top || s.top_slide > 0.0 {
+            out.push(Item.Panel { at: rect(0.0, -up, s.width, TOOL_H), fill: p.popup, radius: 0.0, shadow: 12.0, edge: 1.0 })
+            tools(s, mut out, 3.0 - up)
+        }
+        let away = 1.0f32 - s.bottom_slide
+        let down = std.f32.round(away * away * BOTTOM_H)
+        if s.zen_bottom || s.bottom_slide > 0.0 {
+            out.push(Item.Panel { at: rect(0.0, s.height - BOTTOM_H + down, s.width, BOTTOM_H), fill: p.popup, radius: 0.0, shadow: 12.0, edge: 1.0 })
+            tab_strip(s, mut out, tabs_y + down)
+            status(s, mut out, status_y + down)
+        }
+        return
+    }
+    if s.searching { search_bar(s, mut out, 6.0) }
+    tab_strip(s, mut out, tabs_y)
+    tools(s, mut out, tabs_y)
+    status(s, mut out, status_y)
+}

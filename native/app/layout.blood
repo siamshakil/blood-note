@@ -1,0 +1,148 @@
+namespace app
+
+// Where everything is, from the window size and the state alone.
+
+pub const EDGE: f32 = 12.0
+pub const TOOL_H: f32 = 40.0
+pub const TABS_H: f32 = 34.0
+pub const STATUS_H: f32 = 52.0
+/// The tabs and the status bar, with a gap above, between and below them.
+pub const BOTTOM_H: f32 = 96.0
+pub const GAP: f32 = 8.0
+const MIN_PANE_W: f32 = 240.0
+const MIN_PANE_H: f32 = 120.0
+const PANE_NAME_H: f32 = 22.0
+
+/// One pane: which tab, and its sheet.
+@derive(Copy)
+pub struct Pane {
+    pub tab: u64
+    pub at: ui.Rect
+    pub active: bool
+    /// Whether the pane shows the document's name, as in split view.
+    pub named: bool
+}
+
+pub fn rect(x: f32, y: f32, w: f32, h: f32) -> ui.Rect {
+    ui.Rect.new(x, y, std.f32.max(w, 0.0), std.f32.max(h, 0.0))
+}
+
+pub fn App.search_height(s: app.App) -> f32 {
+    if !s.searching { return 0.0 }
+    if s.width < 760.0 { 122.0 } else { 88.0 }
+}
+
+/// The room for the sheets.
+pub fn App.sheet_area(s: app.App) -> ui.Rect {
+    let search = s.search_height()
+    if s.zen { return rect(0.0, search, s.width, s.height - search) }
+    let top = GAP + search
+    let left = if s.tree_shown() { GAP + s.tree_width() + GAP } else { GAP }
+    rect(left, top, s.width - left - GAP, s.height - top - BOTTOM_H)
+}
+
+priv fn part(total: f32, ratio: f32, min: f32) -> f32 {
+    let room = total - GAP
+    if room <= 2.0 * min { return std.f32.round(room / 2.0) }
+    std.f32.round(std.f32.clamp(room * ratio, min, room - min))
+}
+
+// The two parts of the sheet area: the active document's, and the other's.
+priv fn halves(s: app.App, split: app.Split) -> (ui.Rect, ui.Rect) {
+    let area = s.sheet_area()
+    let first = area
+    let second = area
+    if split.stacked {
+        let h = part(area.h, split.ratio, MIN_PANE_H)
+        first = rect(area.x, area.y, area.w, h)
+        second = rect(area.x, area.y + h + GAP, area.w, area.h - h - GAP)
+    } else {
+        let w = part(area.w, split.ratio, MIN_PANE_W)
+        first = rect(area.x, area.y, w, area.h)
+        second = rect(area.x + w + GAP, area.y, area.w - w - GAP, area.h)
+    }
+    if split.second { (second, first) } else { (first, second) }
+}
+
+/// Where the image or the versions are.
+pub fn App.side_rect(s: app.App) -> ui.Rect {
+    let .Some(split) = s.side_split() else { return rect(0.0, 0.0, 0.0, 0.0) }
+    halves(s, split).1
+}
+
+pub fn App.panes(s: app.App) -> Vec<app.Pane> {
+    let out: Vec<app.Pane> = []
+    let area = s.sheet_area()
+    if s.side_split() is .Some(split) {
+        out.push(app.Pane { tab: s.active, at: halves(s, split).0, active: true, named: false })
+        return out
+    }
+    let other = s.other()
+    if s.split is .Some(split) && other is .Some(o) && !s.zen {
+        let (mine, theirs) = halves(s, split)
+        out.push(app.Pane { tab: s.active, at: mine, active: true, named: true })
+        out.push(app.Pane { tab: o, at: theirs, active: false, named: true })
+    } else {
+        out.push(app.Pane { tab: s.active, at: area, active: true, named: false })
+    }
+    out
+}
+
+/// The place of the text in a pane.
+pub fn App.text_area(s: app.App, pane: app.Pane) -> ui.Rect {
+    let top = if pane.named { PANE_NAME_H } else { 0.0 }
+    let pad: f32 = if s.zen { 28.0 } else if pane.at.w < 520.0 { 4.0 } else { 16.0 }
+    let v: f32 = if s.zen { 28.0 } else { 8.0 }
+    rect(pane.at.x + pad, pane.at.y + top + v, pane.at.w - 2.0 * pad, pane.at.h - top - 2.0 * v)
+}
+
+/// The line between the panes, if there are two.
+pub fn App.divider_rect(s: app.App) -> Option<ui.Rect> {
+    let side = s.side_split()
+    let split = if side is .Some(found) { found } else {
+        let .Some(open) = s.split else { return .None }
+        open
+    }
+    let panes = s.panes()
+    if panes.len() < 2 && side.is_none() { return .None }
+    let theirs = if side.is_some() { s.side_rect() } else { panes[1].at }
+    let first = if split.second { theirs } else { panes[0].at }
+    let area = s.sheet_area()
+    if split.stacked {
+        .Some(rect(area.x, first.y + first.h, area.w, GAP))
+    } else {
+        .Some(rect(first.x + first.w, area.y, GAP, area.h))
+    }
+}
+
+pub fn App.divide(mut s: app.App, x: f32, y: f32) {
+    let .Some(split) = s.shown_split() else { return }
+    let area = s.sheet_area()
+    let ratio = if split.stacked { (y - area.y) / std.f32.max(area.h, 1.0) } else { (x - area.x) / std.f32.max(area.w, 1.0) }
+    s.set_shown_split(app.Split {
+        stacked: split.stacked, other: split.other, second: split.second,
+        ratio: std.f32.clamp(ratio, 0.05, 0.95),
+    })
+}
+
+/// The split on screen: the split view's, or the side pane's.
+pub fn App.shown_split(s: app.App) -> Option<app.Split> {
+    let side = s.side_split()
+    if side.is_some() { side } else { s.split }
+}
+
+/// Changes the split that is on screen.
+pub fn App.set_shown_split(mut s: app.App, split: app.Split) {
+    if s.split.is_some() {
+        s.split = .Some(split)
+        return
+    }
+    if std.mem.take(mut s.picture_pane) is .Some(pane) {
+        pane.layout = split
+        s.picture_pane = .Some(move pane)
+    }
+    if std.mem.take(mut s.versions) is .Some(pane) {
+        pane.layout = split
+        s.versions = .Some(move pane)
+    }
+}

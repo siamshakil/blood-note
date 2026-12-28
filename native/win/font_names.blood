@@ -1,0 +1,115 @@
+namespace win
+
+// Pure font name handling.
+
+/// A value of the registry's Fonts key: what Windows calls the font, and its file.
+pub struct FontEntry {
+    pub name: str
+    pub file: str
+}
+
+/// `"Cambria & Cambria Math (TrueType)"` names two families.
+pub fn registry_families(value_name: str) -> Vec<str> {
+    let name = value_name.trim().clone()
+    let kinds = ["(TrueType)", "(OpenType)", "(All res)", "(VGA res)"]
+    for i in 0..kinds.len() {
+        let kind = kinds[i]
+        if name.ends_with(kind) { name = name[0u64..name.len() - kind.len()].trim().clone() }
+    }
+    let out: Vec<str> = []
+    let parts = name.split("&")
+    for i in 0..parts.len() {
+        let part = parts[i].trim().clone()
+        if !part.is_empty() { out.push(part) }
+    }
+    out
+}
+
+fn is_outline_file(file: str) -> bool {
+    let f = std.text.ascii_lower_str(file)
+    f.ends_with(".ttf") || f.ends_with(".otf") || f.ends_with(".ttc")
+}
+
+/// Lower case without spaces and hyphens: the registry writes "Semi Bold" and "Std-Bold" where
+/// the family is called "SemiBold" and "Std B".
+fn squeeze(name: str) -> str {
+    let lower = std.text.lower(name)
+    let out = ""
+    for c in lower.chars() {
+        if c != 32u32 && c != 45u32 {
+            if std.text.Char.check(c) is .Some(ch) { out.push_char(ch) }
+        }
+    }
+    out
+}
+
+/// GDI shortens some style words to keep names under 32 characters.
+fn long_style(word: str) -> str {
+    let short = ["b", "r", "l", "m", "med", "ret", "semib", "semibd", "obl", "demi"]
+    let long = ["bold", "regular", "light", "medium", "medium", "retina", "semibold", "semibold", "oblique", "demibold"]
+    for i in 0..short.len() {
+        if word == short[i] { return long[i].clone() }
+    }
+    word.clone()
+}
+
+/// The names to look for, best first.
+fn wanted_names(family: str) -> Vec<str> {
+    let name = std.text.lower(family.trim().clone())
+    let out: Vec<str> = []
+    if name.is_empty() { return out }
+    let words = name.split(" ")
+    let long = ""
+    for i in 0..words.len() {
+        if i > 0u64 { long.push(" ") }
+        let word = words[i].clone()
+        long.push(if i > 0u64 && i + 1u64 == words.len() { long_style(word) } else { word })
+    }
+    for base in [name, long] {
+        for style in ["", "regular", "book", "medium", "normal"] {
+            let target = squeeze("$base $style")
+            if !out.contains(target) { out.push(target) }
+        }
+    }
+    out
+}
+
+/// The file of exactly this family, preferring the plain style. Entries come in order of
+/// preference. "Segoe UI Light" never matches "Segoe UI Light Italic".
+pub fn match_font(entries: [win.FontEntry], family: str) -> Option<str> {
+    let targets = wanted_names(family)
+    let listed: Vec<(str, u64)> = []
+    for i in 0..entries.len() {
+        if !is_outline_file(entries[i].file) { continue }
+        let names = registry_families(entries[i].name)
+        for k in 0..names.len() { listed.push((squeeze(names[k]), i)) }
+    }
+    for t in 0..targets.len() {
+        for i in 0..listed.len() {
+            if listed[i].0 == targets[t] { return .Some(entries[listed[i].1].file.clone()) }
+        }
+    }
+    .None
+}
+
+/// Sorted without regard to case, without repeats and without the sideways `@` families.
+pub fn family_list(names: [str]) -> Vec<str> {
+    let keyed: Vec<str> = []
+    let seen = Set.new<str>()
+    for i in 0..names.len() {
+        let name = names[i].clone()
+        if name.is_empty() || name.starts_with("@") { continue }
+        let key = std.text.lower(name)
+        if seen.insert(key.clone()) {
+            // A NUL sorts before every character, so prefixes come first.
+            keyed.push("$key\0$name")
+        }
+    }
+    keyed.sort()
+    let out: Vec<str> = []
+    for i in 0..keyed.len() {
+        let parts = keyed[i].split("\0")
+        out.push(parts[1u64].clone())
+    }
+    out
+}

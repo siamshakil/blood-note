@@ -1,0 +1,61 @@
+namespace win
+
+// Sound, taskbar, Explorer and picture viewer.
+
+/// The sound TempoWriter plays when the time is up: MB_ICONASTERISK.
+pub fn play_chime() needs { win.Api } {
+    let _ = win.Api.message_beep(64u32)
+}
+
+/// Flashes the window and its taskbar button until the window is brought to the front, unless
+/// it is the active one already. As TempoWriter does it through winit.
+pub fn flash_until_seen(window: win.Hwnd) needs { win.Api } {
+    if win.Api.active_window() == window.raw { return }
+    // FLASHW_ALL | FLASHW_TIMERNOFG
+    let _ = win.Api.flash_window(win.FlashInfo {
+        size: 32u32,
+        pad0: 0u32,
+        hwnd: window.raw,
+        flags: 15u32,
+        count: std.u32.MAX,
+        timeout: 0u32,
+        pad1: 0u32,
+    })
+}
+
+fn launch(verb: Option<str>, file: str, params: Option<str>) -> () needs { win.Api } fails { win.Error } {
+    let started = win.Api.co_initialize(0u64, 6u32) >= 0i32
+    defer end_com(started)
+    let verb_units = win.wide(verb ?? "")
+    let named = verb.is_some()
+    let file_units = win.wide(file)
+    // SW_SHOWNORMAL. Results up to 32 are errors.
+    let param_units = win.wide(params ?? "")
+    let result = match (named, params.is_some()) {
+        (true, true) => win.Api.shell_execute(0u64, .Some(verb_units.view_of()), file_units.view_of(), .Some(param_units.view_of()), 0u64, 1i32),
+        (true, false) => win.Api.shell_execute(0u64, .Some(verb_units.view_of()), file_units.view_of(), .None, 0u64, 1i32),
+        (false, true) => win.Api.shell_execute(0u64, .None, file_units.view_of(), .Some(param_units.view_of()), 0u64, 1i32),
+        (false, false) => win.Api.shell_execute(0u64, .None, file_units.view_of(), .None, 0u64, 1i32),
+    }
+    if result <= 32u64 { fail win.Error.Failed { op: "ShellExecuteW", code: result } }
+}
+
+fn end_com(started: bool) needs { win.Api } {
+    if started { win.Api.co_uninitialize() }
+}
+
+/// Opens the file's folder in Explorer with the file selected.
+pub fn reveal_file(path: str) -> () needs { win.Api } fails { win.Error } {
+    let argument = win.select_argument(path)?
+    if !win.file_exists(path) { fail win.Error.Missing }
+    launch(.Some("open"), "explorer.exe", .Some(argument))?
+}
+
+/// Opens an existing picture in the program Windows uses for it. Anything else is refused,
+/// so that a link in a note can never start a program.
+pub fn open_picture_file(path: str) -> () needs { win.Api } fails { win.Error } {
+    win.check_open_path(path)?
+    if !win.file_exists(path) { fail win.Error.Missing }
+    // No verb: the default one, as TempoWriter has it.
+    launch(.None, win.native_path(path), .None)?
+}

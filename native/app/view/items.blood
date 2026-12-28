@@ -1,0 +1,119 @@
+namespace app
+
+// What is on screen, as a list: each thing with its place, its name for screen readers and
+// what it does. Drawing and tests both read it.
+
+@derive(Copy, Eq)
+pub enum Style {
+    /// An icon or words that only show a background under the pointer.
+    Quiet
+    Accent
+    Outlined
+    MenuRow
+    Segment
+    Check
+    TreeRow
+    Swatch
+    /// Nothing but a border in the accent colour under the pointer.
+    Frame
+}
+
+pub struct Btn {
+    pub at: ui.Rect
+    /// The accessible name.
+    pub label: str
+    pub text: str = ""
+    pub icon: str = ""
+    pub tip: str = ""
+    pub command: Option<app.Command>
+    pub style: app.Style = .Quiet
+    pub on: bool = false
+    /// The icon stands after the words.
+    pub after: bool = false
+    /// Words in the accent colour, as for the open note.
+    pub accent: bool = false
+    /// Right hand words in a menu row.
+    pub hint: str = ""
+}
+
+@derive(Copy, Eq)
+pub enum Ink {
+    Text
+    Muted
+    Accent
+    Alert
+    OnAccent
+}
+
+pub enum Item {
+    Panel { at: ui.Rect, fill: app.Rgba, radius: f32, shadow: f32, edge: f32 }
+    Words { at: ui.Rect, text: str, size: f32, ink: app.Ink, align: u8, bold: bool, face: u8 }
+    Press { button: app.Btn }
+    TabFace { at: ui.Rect, id: u64, label: str, tip: str, active: bool, dirty: bool }
+    Field { entry: app.Entry, at: ui.Rect, value: str, hint: str, label: str }
+    Slider { dial: app.Dial, at: ui.Rect, label: str, part: f32, enabled: bool }
+    Text { tab: u64, at: ui.Rect }
+    Divider { at: ui.Rect, stacked: bool }
+    /// The file tree as a whole, which takes its keys and the wheel.
+    Tree { at: ui.Rect }
+    /// The tree of versions as a whole, which takes the arrow keys.
+    VersionTree { at: ui.Rect }
+    /// The text of the selected version.
+    Version { at: ui.Rect }
+    /// An image, cut off at the edges of `clip`.
+    Picture { clip: ui.Rect, place: ui.Rect, image: Option<ui.ImageId> }
+    /// Takes the wheel and dragging over the image.
+    PictureArea { at: ui.Rect, label: str }
+    /// The draggable edge of the file tree.
+    Edge { at: ui.Rect }
+    Curve { at: ui.Rect }
+    Tomato { at: ui.Rect }
+    /// The list of fonts, scrolled by the wheel.
+    Wheel { at: ui.Rect }
+}
+
+pub struct Screen {
+    /// Under any popup.
+    pub base: Vec<app.Item> = []
+    /// Popups, windows and dialogs.
+    pub over: Vec<app.Item> = []
+    /// A click outside closes what is in `over`.
+    pub dismiss: bool = false
+    /// Nothing below can be used.
+    pub modal: bool = false
+}
+
+pub const ICON_MENU: str = "\u{e700}"
+pub const ICON_ADD: str = "\u{e710}"
+pub const ICON_FOLDER: str = "\u{e8b7}"
+pub const ICON_HISTORY: str = "\u{e81c}"
+pub const ICON_DELETE: str = "\u{e74d}"
+pub const ICON_ZIP: str = "\u{e7b8}"
+pub const ICON_NEXT: str = "\u{e74b}"
+pub const ICON_CLOSE: str = "\u{e711}"
+pub const ICON_DOWN: str = "\u{e70d}"
+pub const ICON_RIGHT: str = "\u{e76c}"
+pub const ICON_UP: str = "\u{e70e}"
+pub const ICON_RESET: str = "\u{e72c}"
+pub const ICON_FULL: str = "\u{e740}"
+pub const ICON_SAVE: str = "\u{e74e}"
+pub const ICON_PLAY: str = "\u{e768}"
+pub const ICON_PAUSE: str = "\u{e769}"
+pub const ICON_APPEARANCE: str = "\u{e790}"
+pub const ICON_SAVE_AS: str = "\u{e792}"
+pub const ICON_MOTION: str = "\u{ec4a}"
+pub const ICON_ZEN: str = "\u{e7b3}"
+pub const ICON_FLAG: str = "\u{e7c1}"
+pub const ICON_NEW: str = "\u{e7c3}"
+pub const ICON_OPEN: str = "\u{e8e5}"
+pub const ICON_SIDE: str = "\u{e90d}"
+pub const ICON_STACKED: str = "\u{e90e}"
+pub const ICON_RENAME: str = "\u{e8ac}"
+pub const ICON_CLEAR: str = "\u{e75c}"
+pub const ICON_CALC: str = "\u{e8ef}"
+pub const ICON_VIEW: str = "\u{e7f4}"
+pub const ICON_SETTINGS: str = "\u{e713}"
+pub const ICON_COPY: str = "\u{e8c8}"
+pub const ICON_SEARCH: str = "\u{e721}"
+pub const ICON_THEME: str = "\u{e771}"
+

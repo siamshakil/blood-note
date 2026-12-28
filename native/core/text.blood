@@ -1,0 +1,56 @@
+namespace core
+
+/// A range of UTF-8 byte offsets, `start` up to but not including `end`.
+@derive(Copy, Eq)
+pub struct TextRange {
+    pub start: u64
+    pub end: u64
+}
+
+/// The length of a range in bytes.
+pub fn TextRange.len(r: TextRange) -> u64 { r.end - r.start }
+
+/// Whether the range has no bytes.
+pub fn TextRange.is_empty(r: TextRange) -> bool { r.start >= r.end }
+
+/// The text without Unicode white space at its end.
+pub fn trim_end(s: str) -> str {
+    let end: u64 = s.len()
+    while end > 0 {
+        let at = s.floor_char_boundary(end - 1)
+        if !std.text.is_whitespace(std.text.decode_char(s, at).c) { break }
+        end = at
+    }
+    s[0..end]
+}
+
+/// The text without Unicode white space at its start.
+pub fn trim_start(s: str) -> str {
+    let start: u64 = 0
+    while start < s.len() {
+        let d = std.text.decode_char(s, start)
+        if !std.text.is_whitespace(d.c) { break }
+        start += d.len
+    }
+    s[start..s.len()]
+}
+
+/// The text without Unicode white space at either end.
+pub fn trim(s: str) -> str { core.trim_start(core.trim_end(s)) }
+
+/// The parts between Unicode white space, without empty ones.
+pub fn split_whitespace(s: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let start: u64 = 0
+    let at: u64 = 0
+    while at < s.len() {
+        let d = std.text.decode_char(s, at)
+        if std.text.is_whitespace(d.c) {
+            if at > start { words.push(s[start..at].clone()) }
+            start = at + d.len
+        }
+        at += d.len
+    }
+    if s.len() > start { words.push(s[start..s.len()].clone()) }
+    words
+}

@@ -1,0 +1,199 @@
+namespace app
+
+// The five themes with TempoWriter's colours, and Sanguine, which is our own.
+
+@derive(Copy, Eq)
+pub enum Theme {
+    Sky
+    Sunset
+    Jade
+    Sanguine
+    Dark
+    White
+}
+
+/// A colour in sRGB with coverage.
+@derive(Copy, Eq)
+pub struct Rgba {
+    pub rgb: u32
+    pub a: f32
+}
+
+pub fn solid(rgb: u32) -> app.Rgba { app.Rgba { rgb, a: 1.0 } }
+
+priv fn faint(rgb: u32, alpha: u32) -> app.Rgba {
+    app.Rgba { rgb, a: alpha.to_f64().to_f32() / 255.0 }
+}
+
+pub fn Rgba.color(c: app.Rgba) -> ui.Color { ui.Color.from_rgb(c.rgb, c.a) }
+
+/// Colours of a theme. `stops` is the background from top to bottom.
+@derive(Copy)
+pub struct Palette {
+    pub dark: bool
+    pub stops: [u32; 5]
+    pub count: u64
+    pub paper: app.Rgba
+    pub text: app.Rgba
+    pub muted: app.Rgba
+    pub surface: app.Rgba
+    pub popup: app.Rgba
+    pub field: app.Rgba
+    pub border: app.Rgba
+    pub hover: app.Rgba
+    pub accent: app.Rgba
+    pub on_accent: app.Rgba
+    pub alert: app.Rgba
+    pub found: app.Rgba
+    pub found_current: app.Rgba
+    /// Behind words that are new, or gone, compared with a version.
+    pub added: app.Rgba
+    pub removed: app.Rgba
+    /// Where something is gone.
+    pub removed_line: app.Rgba
+}
+
+pub fn themes() -> Vec<app.Theme> {
+    let out: Vec<app.Theme> = [.Sky, .Sunset, .Jade, .Sanguine, .Dark, .White]
+    out
+}
+
+pub fn Theme.name(t: app.Theme) -> str {
+    match t {
+        .Sky => "Sky",
+        .Sunset => "Sunset",
+        .Jade => "Jade",
+        .Sanguine => "Sanguine",
+        .Dark => "Dark",
+        .White => "White",
+    }
+}
+
+pub fn theme_named(name: str) -> app.Theme {
+    for t in app.themes() {
+        if t.name() == name { return t }
+    }
+    .Sky
+}
+
+pub fn Theme.next(t: app.Theme) -> app.Theme {
+    match t {
+        .Sky => .Sunset,
+        .Sunset => .Jade,
+        .Jade => .Sanguine,
+        .Sanguine => .Dark,
+        .Dark => .White,
+        .White => .Sky,
+    }
+}
+
+pub fn Theme.palette(t: app.Theme) -> app.Palette {
+    match t {
+        .Sky => Palette {
+            dark: false, count: 4,
+            stops: [0xacc8d9, 0xd6e3ea, 0xeee9e2, 0xcbd7e0, 0xcbd7e0],
+            paper: faint(0xffffff, 90), text: solid(0x161c22), muted: solid(0x485662),
+            surface: faint(0xffffff, 160), popup: solid(0xf8fbfd), field: faint(0xffffff, 190),
+            border: faint(0x28465f, 38), hover: faint(0x143c5f, 24), accent: solid(0x1864a4),
+            on_accent: solid(0xffffff), alert: solid(0xb21c14), found: solid(0xffe878),
+            found_current: solid(0xffa53c),
+            added: solid(0xb0e8be), removed: solid(0xffc8c4), removed_line: solid(0xd03c32),
+        },
+        .Sunset => Palette {
+            dark: true, count: 5,
+            stops: [0x2a1a4a, 0x622a6c, 0xba4268, 0xf07c54, 0xfcba70],
+            paper: faint(0x221030, 160), text: solid(0xfff4e8), muted: solid(0xe8cecc),
+            surface: faint(0x281434, 180), popup: solid(0x3a2046), field: faint(0x14081e, 120),
+            border: faint(0xffd6be, 40), hover: faint(0xffe0c8, 30), accent: solid(0xff9e5e),
+            on_accent: solid(0x361628), alert: solid(0xffaaa0), found: solid(0x7a3e14),
+            found_current: solid(0xb04210),
+            added: solid(0x18603a), removed: solid(0x802830), removed_line: solid(0xff6e64),
+        },
+        .Jade => Palette {
+            dark: true, count: 5,
+            stops: [0x182825, 0x064236, 0x0a624e, 0x309276, 0x7eccb0],
+            paper: faint(0x061e1b, 170), text: solid(0xf0faf4), muted: solid(0xbedace),
+            surface: faint(0x06201c, 196), popup: solid(0x10362f), field: faint(0x02120f, 120),
+            border: faint(0xecce82, 52), hover: faint(0xd6ffec, 28), accent: solid(0xe2b85c),
+            on_accent: solid(0x1e200e), alert: solid(0xffb8a4), found: solid(0x68520e),
+            found_current: solid(0xa4540a),
+            added: solid(0x18603a), removed: solid(0x802830), removed_line: solid(0xff6e64),
+        },
+        // Red blood from clotted to arterial, with the blue of a horseshoe crab's, whose
+        // blood carries copper instead of iron.
+        .Sanguine => Palette {
+            dark: true, count: 5,
+            stops: [0x14030a, 0x3d0616, 0x780a20, 0xb4122a, 0xe23a34],
+            paper: faint(0x160308, 178), text: solid(0xfdeee4), muted: solid(0xe6bfb8),
+            surface: faint(0x1c040b, 204), popup: solid(0x2e0813), field: faint(0x0c0105, 130),
+            border: faint(0xff8a7a, 56), hover: faint(0xffd2c8, 30), accent: solid(0x62d2e4),
+            on_accent: solid(0x05222a), alert: solid(0xffc66e), found: solid(0x1d5a68),
+            found_current: solid(0x0a7086),
+            added: solid(0x18603a), removed: solid(0xa81c38), removed_line: solid(0xff6e64),
+        },
+        .Dark => Palette {
+            dark: true, count: 2,
+            stops: [0x000000, 0x000000, 0x000000, 0x000000, 0x000000],
+            paper: faint(0x000000, 0), text: solid(0xffffff), muted: solid(0xa0a0a8),
+            surface: solid(0x161619), popup: solid(0x202024), field: solid(0x0c0c0e),
+            border: solid(0x303036), hover: faint(0xffffff, 24), accent: solid(0x6eacff),
+            on_accent: solid(0x081428), alert: solid(0xff786e), found: solid(0x5f5000),
+            found_current: solid(0xac4800),
+            added: solid(0x18603a), removed: solid(0x802830), removed_line: solid(0xff6e64),
+        },
+        .White => Palette {
+            dark: false, count: 2,
+            stops: [0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff],
+            paper: faint(0xffffff, 0), text: solid(0x000000), muted: solid(0x5c616b),
+            surface: solid(0xf3f4f7), popup: solid(0xffffff), field: solid(0xffffff),
+            border: solid(0xdcdfe5), hover: faint(0x000000, 16), accent: solid(0x2563eb),
+            on_accent: solid(0xffffff), alert: solid(0xbe1e14), found: solid(0xffe878),
+            found_current: solid(0xffa53c),
+            added: solid(0xb0e8be), removed: solid(0xffc8c4), removed_line: solid(0xd03c32),
+        },
+    }
+}
+
+/// The strip Windows keeps above the content, also without a title bar: the colour of what
+/// is below it, so that it can't be told apart.
+pub fn App.frame_color(s: app.App) -> u32 {
+    let p = s.theme.palette()
+    if !s.zen || s.searching { return p.stops[0] }
+    if s.zen_top || s.top_slide > 0.0 { return p.popup.rgb }
+    blended(p.paper, p.stops[0])
+}
+
+priv fn encoded(v: f64) -> u32 {
+    let c = if v <= 0.0031308 { v * 12.92 } else { 1.055 * std.f64.pow(v, 1.0 / 2.4) - 0.055 }
+    std.f64.clamp(c * 255.0 + 0.5, 0.0, 255.0).to_u64().to_u32()
+}
+
+/// `top` over the opaque `under` as the window draws it: the graphics card mixes linear light.
+priv fn blended(top: app.Rgba, under: u32) -> u32 {
+    let a = top.a.to_f64()
+    let out: u32 = 0
+    for shift in [16u32, 8u32, 0u32] {
+        let v = linear(channel(top.rgb, shift)) * a + linear(channel(under, shift)) * (1.0 - a)
+        out = out | (encoded(v) << shift)
+    }
+    out
+}
+
+priv fn channel(rgb: u32, shift: u32) -> f64 {
+    ((rgb >> shift) & 0xffu32).to_u64().to_f64()
+}
+
+priv fn mix8(top: f64, under: f64, a: f64) -> u32 {
+    let v = top * a + under * (1.0 - a)
+    std.f64.clamp(v + 0.5, 0.0, 255.0).to_u64().to_u32()
+}
+
+priv fn linear(c: f64) -> f64 {
+    let v = c / 255.0
+    if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) }
+}
+
+priv fn luminance(rgb: u32) -> f64 {
+    0.2126 * linear(channel(rgb, 16u32)) + 0.7152 * linear(channel(rgb, 8u32)) + 0.0722 * linear(channel(rgb, 0u32))
+}
+

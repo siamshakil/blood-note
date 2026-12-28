@@ -1,0 +1,230 @@
+namespace app
+
+// Opening, saving, closing and the questions they ask.
+
+/// A full path, as tabs and messages show it.
+pub fn absolute_path(path: str) -> str needs { std.sys.Fs } {
+    let out = path.clone()
+    try {
+        if !win.is_absolute_path(path) {
+            let cwd = std.sys.Fs.resolve(".")?
+            out = std.path.join(cwd, path)
+        }
+    } catch {
+        // The path stays as given; opening it reports what is wrong.
+        std.sys.IoError { .. } => {}
+    }
+    vault.util.tidy(out)
+}
+
+priv fn tab_with(s: app.App, path: str) -> Option<u64> needs { std.sys.Fs } {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].doc.path is .Some(p) {
+            if vault.util.same_file(p, path) { return .Some(i) }
+        }
+    }
+    .None
+}
+
+pub fn App.open_path(mut s: app.App, path: str) needs { std.sys.Fs } {
+    let full = absolute_path(path)
+    if tab_with(s, full) is .Some(i) {
+        s.select(i)
+        return
+    }
+    let id = s.take_id()
+    try {
+        let doc = core.document.Document.open(id, full)?
+        s.uncalculated.push(id)
+        s.add(move doc)
+    } catch {
+        core.document.Error { message } => {
+            s.dialog = .Some(.Error { message: "Could not open $full:\n$message" })
+        }
+    }
+}
+
+priv fn save_to(mut s: app.App, i: u64, path: str) -> bool needs { std.sys.Fs, win.Desktop } {
+    if tab_with(s, path) is .Some(other) && other != i {
+        s.dialog = .Some(.Error { message: "$path is open in another tab. Close that tab first, or choose another name." })
+        return false
+    }
+    try {
+        s.tabs[i].doc.save_with(path, { temp, target =>
+            (try win.Desktop.replace_file(temp, target)).is_ok()
+        })?
+    } catch {
+        core.document.Error { message } => {
+            s.dialog = .Some(.Error { message: "Could not save $path:\n$message" })
+            return false
+        }
+    }
+    s.changes += 1
+    // A new file belongs in the tree.
+    s.tree.refresh()
+    true
+}
+
+/// How a save chooses its file.
+@derive(Copy, Eq)
+pub enum How {
+    Normal
+    Overwrite
+    ChoosePath
+}
+
+/// False if the document was not saved: cancelled, failed, or first has to ask.
+pub fn App.save(mut s: app.App, i: u64, how: app.How, after: app.After) -> bool needs { std.sys.Fs, win.Desktop } {
+    s.sync(i)
+    let id = s.tabs[i].doc.id
+    let old: Option<str> = .None
+    if s.tabs[i].doc.path is .Some(p) { old = .Some(p.clone()) }
+    if old is .Some(path) && how != .ChoosePath {
+        if how == .Normal && s.tabs[i].doc.changed_on_disk() {
+            s.dialog = .Some(.Changed { id, after })
+            return false
+        }
+        return save_to(mut s, i, path)
+    }
+    let folder: Option<str> = .None
+    if old is .Some(path) && vault.util.parent(path) is .Some(dir) { folder = .Some(dir) }
+    let chosen: Option<str> = .None
+    try {
+        chosen = win.Desktop.save_file(s.window, s.tabs[i].doc.name(), folder)?
+    } catch {
+        e => {
+            s.dialog = .Some(.Error { message: "The save dialog could not be opened.\n$e" })
+        }
+    }
+    let .Some(path) = chosen else { return false }
+    save_to(mut s, i, path)
+}
+
+pub fn App.open_dialog(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
+    let folder: Option<str> = .None
+    if s.tabs[s.active].doc.path is .Some(p) && vault.util.parent(p) is .Some(dir) { folder = .Some(dir) }
+    let chosen: Vec<str> = []
+    try {
+        chosen = win.Desktop.open_files(s.window, folder)?
+    } catch {
+        e => {
+            s.dialog = .Some(.Error { message: "The open dialog could not be opened.\n$e" })
+        }
+    }
+    for path in chosen { s.open_path(path) }
+}
+
+pub fn App.request_close(mut s: app.App, id: u64) {
+    let .Some(i) = s.index_of(id) else { return }
+    s.sync(i)
+    if s.tabs[i].dirty() {
+        s.dialog = .Some(.CloseTab { id })
+    } else {
+        s.close_tab(id)
+    }
+}
+
+/// The window was asked to close. Returns true if it may.
+pub fn App.may_quit(mut s: app.App) -> bool {
+    s.sync_all()
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].dirty() {
+            s.dialog = .Some(.Quit)
+            return false
+        }
+    }
+    true
+}
+
+pub fn App.quit_names(s: app.App) -> str {
+    let names: Vec<str> = []
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].dirty() { names.push(s.tabs[i].doc.name()) }
+    }
+    std.text.join(names, "\n")
+}
+
+pub fn App.answer(mut s: app.App, answer: app.Answer) needs { std.sys.Fs, win.Desktop, std.sys.Clock, editor.Measure } {
+    let .Some(dialog) = std.mem.take(mut s.dialog) else { return }
+    s.focus = .Some(.Editor)
+    if answer == .Cancel {
+        s.zipping = .None
+        s.pasted = .None
+        return
+    }
+    match dialog {
+        .Error { message: _ } => {}
+        .Recovered { count: _ } => {}
+        .CloseTab { id } => {
+            let done = answer == .Discard
+            if !done && s.index_of(id) is .Some(i) { done = s.save(i, .Normal, .CloseTab) }
+            if done { s.close_tab(id) }
+        }
+        .Changed { id, after } => {
+            let how: app.How = if answer == .SaveAs { .ChoosePath } else { .Overwrite }
+            if s.index_of(id) is .Some(i) && s.save(i, how, after) {
+                match after {
+                    .Stay => {}
+                    .CloseTab => s.close_tab(id)
+                    // Goes on with the other documents.
+                    .Quit => {
+                        s.dialog = .Some(.Quit)
+                        s.answer(.Save)
+                    }
+                }
+            }
+        }
+        .Zip => s.zipping = .None
+        .NameVersion => {}
+        .NameImage => {}
+        .ContinueFrom { id } => s.answer_continue(id, answer == .Save)
+        .DeleteVersion { id } => s.delete_version(id)
+        .Quit => {
+            if answer != .Discard {
+                for i in 0..s.tabs.len() {
+                    s.sync(i)
+                    if s.tabs[i].dirty() && !s.save(i, .Normal, .Quit) { return }
+                }
+            }
+            s.effects.push(.Quit)
+        }
+    }
+}
+
+pub fn App.rename_start(mut s: app.App, id: u64) {
+    let .Some(i) = s.index_of(id) else { return }
+    s.renaming = .Some(id)
+    s.rename_text = s.tabs[i].doc.name()
+    s.set_field(.Rename, s.rename_text)
+    // The name is selected without its extension.
+    let end = s.rename_text.len()
+    let k = end
+    while k > 1 {
+        k -= 1
+        if s.rename_text.byte(k) == '.' {
+            end = k
+            break
+        }
+    }
+    s.fields.rename.select(0, end)
+    s.focus = .Some(.Rename)
+}
+
+pub fn App.rename_commit(mut s: app.App) needs { std.sys.Fs } {
+    let .Some(id) = std.mem.take(mut s.renaming) else { return }
+    s.focus = .Some(.Editor)
+    let .Some(i) = s.index_of(id) else { return }
+    let name = s.tabs[i].doc.name()
+    let old: str = ""
+    if s.tabs[i].doc.path is .Some(path) { old = path.clone() }
+    try {
+        s.tabs[i].doc.rename(s.rename_text)?
+    } catch {
+        core.document.Error { message } => {
+            s.dialog = .Some(.Error { message: "Could not rename $name:\n$message" })
+        }
+    }
+    s.changes += 1
+    s.tree.refresh()
+    if !old.is_empty() && s.tabs[i].doc.path is .Some(to) && to != old { s.versions_renamed(old, to) }
+}

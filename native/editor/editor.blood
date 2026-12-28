@@ -1,0 +1,551 @@
+namespace editor
+
+// The editor's state, which is also the source of truth for the document's text.
+
+/// Look and metrics. Call `set_look` with the same one the view gets.
+@derive(Copy)
+pub struct Look {
+    pub face: u8
+    pub size: f32
+    pub line_h: f32
+    pub text: ui.Color
+    pub background: ui.Color
+    pub selection: ui.Color
+    pub caret: ui.Color
+    pub number: ui.Color
+    pub number_current: ui.Color
+    pub marker: ui.Color
+    pub result: ui.Color
+    pub scrollbar: ui.Color
+}
+
+/// A dark look with 16 point text.
+pub fn Look.new() -> editor.Look {
+    Look {
+        face: 0, size: 16.0, line_h: 24.0,
+        text: ui.Color.from_rgb(0xdde1e6, 1.0),
+        background: ui.Color.from_rgb(0x16181d, 1.0),
+        selection: ui.Color.from_rgb(0x2f5fa8, 0.75),
+        caret: ui.Color.from_rgb(0x7ab4ff, 1.0),
+        number: ui.Color.from_rgb(0x5b626e, 1.0),
+        number_current: ui.Color.from_rgb(0xc4cad4, 1.0),
+        marker: ui.Color.from_rgb(0xff5566, 1.0),
+        result: ui.Color.from_rgb(0x7ab4ff, 1.0),
+        scrollbar: ui.Color.from_rgb(0x8a93a3, 0.45),
+    }
+}
+
+/// One change to the text: `range` becomes `text`.
+pub struct Edit {
+    pub range: core.TextRange
+    pub text: str
+}
+
+/// What the mouse is doing while its button is down.
+@derive(Copy, Eq)
+pub enum Drag {
+    None
+    Text
+    Bar { grab: f32 }
+    Side { grab: f32 }
+}
+
+/// A document and the one view that shows it.
+pub struct Editor {
+    priv paras: Vec<editor.Para>
+    // Byte offset of each paragraph; right for the first `valid`.
+    priv starts: Vec<u64>
+    priv valid: u64 = 0
+    priv bytes: u64
+    priv rev: u64 = 0
+    priv history: editor.History
+    priv anchor: u64 = 0
+    priv caret: u64 = 0
+    // The caret is at the end of a row rather than the start of the next.
+    priv upstream: bool = false
+    priv goal_x: Option<f32> = .None
+
+    priv look: editor.Look
+    priv width: f32 = 800.0
+    priv height: f32 = 600.0
+    priv wrap: bool = true
+    priv columns: u64 = 75
+    priv numbers: bool = false
+
+    priv font_gen: u64 = 1
+    priv wrap_gen: u64 = 1
+    priv measured_font: u64 = 0
+    priv char_w: f32 = 8.0
+    priv tab_w: f32 = 32.0
+    priv wrap_w: f32 = -1.0
+    priv col_w: f32 = 0.0
+    priv left: f32 = 0.0
+    priv gutter: f32 = 0.0
+
+    // The first visible row: its start, and how far it is scrolled out.
+    priv top: u64 = 0
+    priv sub: f32 = 0.0
+    priv scroll_x: f32 = 0.0
+    // Pixels scrolled so far, so the gliding caret doesn't bend with scrolling.
+    priv vscroll: f64 = 0.0
+    priv work_p: u64 = 0
+    priv frame: editor.Frame
+    priv stale: bool = true
+    priv runs: Map<str, editor.Run>
+
+    priv links: editor.Layer
+    priv backs: editor.Layer
+    priv protected: editor.Layer
+    priv markers: Vec<u64> = []
+
+    priv motion: core.motion.Motion
+    priv glide: core.motion.Glide
+    priv cursor: core.motion.Cursor
+    priv cursor_moving: bool = false
+    priv outline: Vec<core.motion.Point> = []
+    priv blink_on: bool = true
+    priv blink_in: f64 = 0.5
+    priv last_tick: u64 = 0
+
+    priv focused: bool = false
+    priv composing: str = ""
+    priv drag: editor.Drag = .None
+    priv mouse_x: f32 = 0.0
+    priv mouse_y: f32 = 0.0
+    priv hover: Option<u64> = .None
+}
+
+/// An editor holding `text`, with the caret at the start.
+pub fn Editor.new(text: str) -> editor.Editor {
+    let paras: Vec<editor.Para> = []
+    let at: u64 = 0
+    while true {
+        let end = std.text.find_byte_in(text, at, text.len(), '\n')
+        paras.push(editor.Para.new(text[at..end].clone()))
+        if end >= text.len() { break }
+        at = end + 1
+    }
+    Editor {
+        paras, starts: [], bytes: text.len(), history: editor.History.new(), look: editor.Look.new(),
+        frame: editor.Frame.new(), runs: Map.new(), links: editor.Layer.new(), backs: editor.Layer.new(),
+        protected: editor.Layer.new(), motion: core.motion.Motion.new(), glide: core.motion.Glide.new(),
+        cursor: core.motion.Cursor.new(),
+    }
+}
+
+/// Length in bytes.
+pub fn Editor.len(ed: editor.Editor) -> u64 { ed.bytes }
+
+/// Goes up with every change of the text.
+pub fn Editor.revision(ed: editor.Editor) -> u64 { ed.rev }
+
+/// Number of paragraphs (lines).
+pub fn Editor.line_count(ed: editor.Editor) -> u64 { ed.paras.len() }
+
+/// The whole text.
+pub fn Editor.text(ed: editor.Editor) -> str {
+    let out = ""
+    for i in 0..ed.paras.len() {
+        if i > 0 { out.push("\n") }
+        out.push(ed.paras[i].text)
+    }
+    out
+}
+
+// Makes `starts` right up to and including paragraph `p`.
+priv fn index_to(mut ed: editor.Editor, p: u64) {
+    let n = ed.paras.len()
+    ed.starts.truncate(ed.valid)
+    while ed.valid <= p && ed.valid < n {
+        let at = if ed.valid == 0 { 0 } else { ed.starts[ed.valid - 1] + ed.paras[ed.valid - 1].text.len() + 1 }
+        ed.starts.push(at)
+        ed.valid += 1
+    }
+}
+
+priv fn index_all(mut ed: editor.Editor) {
+    if ed.valid < ed.paras.len() { index_to(mut ed, ed.paras.len() - 1) }
+}
+
+/// Byte offset at which paragraph `p` starts.
+pub fn Editor.para_start(mut ed: editor.Editor, p: u64) -> u64 {
+    index_to(mut ed, p)
+    ed.starts[p]
+}
+
+/// The paragraph holding `off`.
+pub fn Editor.para_at(mut ed: editor.Editor, off: u64) -> u64 {
+    index_all(mut ed)
+    last_le(ed.starts.view_of(), off)
+}
+
+// The same from the outside, without the index being brought up to date.
+priv fn find_para(ed: editor.Editor, off: u64) -> (u64, u64) {
+    let p: u64 = 0
+    let at: u64 = 0
+    if ed.valid > 0 && ed.valid <= ed.starts.len() {
+        p = last_le(ed.starts.view_of()[0..ed.valid], off)
+        at = ed.starts[p]
+    }
+    while p + 1 < ed.paras.len() && off > at + ed.paras[p].text.len() {
+        at += ed.paras[p].text.len() + 1
+        p += 1
+    }
+    (p, at)
+}
+
+/// The text in `range`, which is clipped to the document.
+pub fn Editor.slice(ed: editor.Editor, range: core.TextRange) -> str {
+    let a = std.num.min(range.start, ed.bytes)
+    let b = std.num.min(std.num.max(range.end, a), ed.bytes)
+    let (p, at) = find_para(ed, a)
+    let out = ""
+    while p < ed.paras.len() {
+        let len = ed.paras[p].text.len()
+        let lo = if a > at { a - at } else { 0 }
+        let hi = std.num.min(len, b - at)
+        if hi > lo { out.push(ed.paras[p].text[lo..hi]) }
+        if b <= at + len { break }
+        out.push("\n")
+        at += len + 1
+        p += 1
+    }
+    out
+}
+
+/// The offset made valid: inside the text and on a character boundary.
+pub fn Editor.floor(ed: editor.Editor, off: u64) -> u64 {
+    if off >= ed.bytes { return ed.bytes }
+    let (p, at) = find_para(ed, off)
+    let rel = off - at
+    if rel >= ed.paras[p].text.len() { return off }
+    at + ed.paras[p].text.floor_char_boundary(rel)
+}
+
+/// The selection, start first.
+pub fn Editor.selection(ed: editor.Editor) -> core.TextRange {
+    core.TextRange { start: std.num.min(ed.anchor, ed.caret), end: std.num.max(ed.anchor, ed.caret) }
+}
+
+/// Where the caret is.
+pub fn Editor.caret(ed: editor.Editor) -> u64 { ed.caret }
+
+/// The width and height of the view, as given to `resize`.
+pub fn Editor.width(ed: editor.Editor) -> f32 { ed.width }
+pub fn Editor.height(ed: editor.Editor) -> f32 { ed.height }
+
+/// The end of the selection that stays when it is extended.
+pub fn Editor.anchor(ed: editor.Editor) -> u64 { ed.anchor }
+
+/// Selects `range` with the caret at its end.
+pub fn Editor.select(mut ed: editor.Editor, range: core.TextRange) {
+    set_selection(mut ed, range.start, range.end)
+}
+
+/// Sets both ends of the selection. A lone caret is kept out of results.
+pub fn Editor.set_selection(mut ed: editor.Editor, anchor: u64, caret: u64) {
+    let a = ed.floor(anchor)
+    let c = ed.floor(caret)
+    if a == c {
+        c = out_of_results(ed, c)
+        a = c
+    }
+    ed.anchor = a
+    ed.caret = c
+    ed.upstream = false
+    ed.goal_x = .None
+    ed.stale = true
+}
+
+// Applies sorted, non-overlapping changes: text, decorations and positions.
+priv fn apply_changes(mut ed: editor.Editor, changes: Vec<editor.Change>) {
+    if changes.len() == 0 { return }
+    index_all(mut ed)
+    let shifts: Vec<editor.Shift> = []
+    for c in changes {
+        shifts.push(Shift { from: c.at, to: c.at + c.old.len(), len: c.new.len() })
+        ed.bytes = ed.bytes + c.new.len() - c.old.len()
+    }
+    let n = changes.len()
+    let first = last_le(ed.starts.view_of(), changes[0].at)
+    let last = last_le(ed.starts.view_of(), changes[n - 1].at + changes[n - 1].old.len())
+    let rel = changes[0].at - ed.starts[first]
+    if n == 1 && first == last && std.text.find_byte_in(changes[0].new, 0, changes[0].new.len(), '\n') == changes[0].new.len() {
+        ed.paras[first].splice(rel, rel + changes[0].old.len(), changes[0].new)
+    } else {
+        rebuild(mut ed, changes, first, last)
+    }
+    ed.valid = std.num.min(ed.valid, first + 1)
+    ed.starts.truncate(ed.valid)
+    ed.work_p = std.num.min(ed.work_p, first)
+    let m = editor.Mover.new(move shifts)
+    ed.anchor = m.at(ed.anchor, false)
+    ed.caret = m.at(ed.caret, false)
+    ed.top = m.at(ed.top, false)
+    ed.links.shift(m)
+    ed.backs.shift(m)
+    ed.protected.shift(m)
+    for x in mut ed.markers { x = m.at(x, true) }
+    ed.hover = .None
+    ed.rev += 1
+    ed.stale = true
+}
+
+// Writes paragraphs `first..=last` anew in one pass. Untouched ones keep their layout.
+priv fn rebuild(mut ed: editor.Editor, changes: Vec<editor.Change>, first: u64, last: u64) {
+    let out: Vec<editor.Para> = []
+    let cur = ""
+    let whole = true
+    let p = first
+    let rel: u64 = 0
+    for k in 0..=changes.len() {
+        let to_p = last
+        let to_rel = ed.paras[last].text.len()
+        if k < changes.len() {
+            to_p = last_le(ed.starts.view_of(), changes[k].at)
+            to_rel = changes[k].at - ed.starts[to_p]
+        }
+        while p < to_p {
+            if whole && rel == 0 {
+                out.push(std.mem.replace(mut ed.paras[p], editor.Para.new("")))
+            } else {
+                let len = ed.paras[p].text.len()
+                cur.push(ed.paras[p].text[rel..len])
+                out.push(editor.Para.new(cur.clone()))
+            }
+            cur = ""
+            whole = true
+            p += 1
+            rel = 0
+        }
+        if k == changes.len() {
+            if whole && rel == 0 {
+                out.push(std.mem.replace(mut ed.paras[p], editor.Para.new("")))
+            } else {
+                cur.push(ed.paras[p].text[rel..to_rel])
+                out.push(editor.Para.new(cur.clone()))
+            }
+            break
+        }
+        cur.push(ed.paras[p].text[rel..to_rel])
+        whole = false
+        let new: view str = changes[k].new[0..changes[k].new.len()]
+        let at: u64 = 0
+        while true {
+            let end = std.text.find_byte_in(changes[k].new, at, new.len(), '\n')
+            cur.push(changes[k].new[at..end])
+            if end >= new.len() { break }
+            out.push(editor.Para.new(cur.clone()))
+            cur = ""
+            at = end + 1
+        }
+        let stop = changes[k].at + changes[k].old.len()
+        p = last_le(ed.starts.view_of(), stop)
+        rel = stop - ed.starts[p]
+    }
+    let tail: Vec<editor.Para> = []
+    while ed.paras.len() > last + 1 { tail.push(pop_para(mut ed.paras)) }
+    ed.paras.truncate(first)
+    ed.paras.append_move(move out)
+    while tail.len() > 0 { ed.paras.push(pop_para(mut tail)) }
+}
+
+priv fn pop_para(mut v: Vec<editor.Para>) -> editor.Para {
+    let i = v.len() - 1
+    let p = std.mem.replace(mut v[i], editor.Para.new(""))
+    v.truncate(i)
+    p
+}
+
+// Turns edits into changes: valid, sorted, and without ones that overlap an earlier one.
+priv fn changes_of(ed: editor.Editor, edits: Vec<editor.Edit>) -> Vec<editor.Change> {
+    let order: Vec<(u64, u64)> = []
+    for i in 0..edits.len() { order.push((edits[i].range.start, i)) }
+    let sorted = true
+    for i in 1..order.len() {
+        if order[i].0 < order[i - 1].0 { sorted = false }
+    }
+    if !sorted { order.sort_by { a, b => a.0.cmp(b.0) } }
+    let out: Vec<editor.Change> = []
+    let done: u64 = 0
+    for o in order {
+        let e_start = ed.floor(edits[o.1].range.start)
+        let e_end = ed.floor(std.num.max(edits[o.1].range.end, e_start))
+        if e_start < done { continue }
+        let old = ed.slice(core.TextRange { start: e_start, end: e_end })
+        if old == edits[o.1].text { continue }
+        done = e_end
+        out.push(Change { at: e_start, old: move old, new: edits[o.1].text.clone() })
+    }
+    out
+}
+
+// Applies and records changes. `caret` sets the caret afterwards, else it moves with the text.
+priv fn commit(mut ed: editor.Editor, move changes: Vec<editor.Change>, caret: Option<u64>, now_ns: u64, grouped: bool) {
+    if changes.len() == 0 {
+        if caret is .Some(c) { ed.set_selection(c, c) }
+        return
+    }
+    let before = Sel { anchor: ed.anchor, caret: ed.caret }
+    apply_changes(mut ed, changes)
+    if caret is .Some(c) {
+        ed.anchor = c
+        ed.caret = c
+    }
+    ed.upstream = false
+    ed.goal_x = .None
+    let after = Sel { anchor: ed.anchor, caret: ed.caret }
+    ed.history.record(move changes, before, after, now_ns, grouped)
+}
+
+/// Replaces `range` with `text` as one undo step.
+pub fn Editor.replace(mut ed: editor.Editor, range: core.TextRange, text: str) {
+    let edits: Vec<editor.Edit> = []
+    edits.push(Edit { range, text: text.clone() })
+    ed.apply_edits(edits)
+}
+
+/// Makes several edits, given in the text as it is now, as one undo step. Overlapping ones after the first are skipped.
+pub fn Editor.apply_edits(mut ed: editor.Editor, edits: Vec<editor.Edit>) {
+    let changes = changes_of(ed, edits)
+    commit(mut ed, move changes, .None, 0, false)
+}
+
+/// Makes the document `text` as one undo step, changing only what differs.
+pub fn Editor.set_text(mut ed: editor.Editor, text: str) {
+    let old = ed.text()
+    let n = std.num.min(old.len(), text.len())
+    let a: u64 = 0
+    while a < n && old.byte(a) == text.byte(a) { a += 1 }
+    let b: u64 = 0
+    while b < n - a && old.byte(old.len() - 1 - b) == text.byte(text.len() - 1 - b) { b += 1 }
+    a = old.floor_char_boundary(a)
+    while b > 0 && !old.is_char_boundary(old.len() - b) { b -= 1 }
+    ed.replace(core.TextRange { start: a, end: old.len() - b }, text[a..text.len() - b].clone())
+}
+
+/// Replaces the selection as typing does, so it groups with typing for undo. Use it for paste.
+pub fn Editor.insert(mut ed: editor.Editor, text: str, now_ns: u64) {
+    let sel = ed.selection()
+    let changes: Vec<editor.Change> = []
+    let old = ed.slice(sel)
+    if old.len() > 0 || text.len() > 0 { changes.push(Change { at: sel.start, old: move old, new: text.clone() }) }
+    commit(mut ed, move changes, .Some(sel.start + text.len()), now_ns, true)
+}
+
+// Removes a range as typing does.
+priv fn remove(mut ed: editor.Editor, range: core.TextRange, now_ns: u64) {
+    if range.end <= range.start { return }
+    let changes: Vec<editor.Change> = []
+    changes.push(Change { at: range.start, old: ed.slice(range), new: "" })
+    commit(mut ed, move changes, .Some(range.start), now_ns, true)
+}
+
+priv fn inverse(batch: Vec<editor.Change>) -> Vec<editor.Change> {
+    let out: Vec<editor.Change> = []
+    let delta: i64 = 0
+    for c in batch {
+        out.push(Change { at: (c.at.to_i64() + delta).to_u64(), old: c.new.clone(), new: c.old.clone() })
+        delta += c.new.len().to_i64() - c.old.len().to_i64()
+    }
+    out
+}
+
+/// Takes back the last step. False if there was none.
+pub fn Editor.undo(mut ed: editor.Editor) -> bool {
+    if ed.history.undo.len() == 0 { return false }
+    let i = ed.history.undo.len() - 1
+    let .Some(step) = (try ed.history.undo.remove(i)).ok() else { return false }
+    for k in 0..step.batches.len() {
+        let back = inverse(step.batches[step.batches.len() - 1 - k])
+        apply_changes(mut ed, back)
+    }
+    restore(mut ed, step.before)
+    ed.history.redo.push(move step)
+    true
+}
+
+/// Makes the last undone step again. False if there was none.
+pub fn Editor.redo(mut ed: editor.Editor) -> bool {
+    if ed.history.redo.len() == 0 { return false }
+    let i = ed.history.redo.len() - 1
+    let .Some(step) = (try ed.history.redo.remove(i)).ok() else { return false }
+    for k in 0..step.batches.len() { apply_changes(mut ed, step.batches[k]) }
+    restore(mut ed, step.after)
+    ed.history.undo.push(move step)
+    true
+}
+
+priv fn restore(mut ed: editor.Editor, sel: editor.Sel) {
+    ed.anchor = sel.anchor
+    ed.caret = sel.caret
+    ed.upstream = false
+    ed.goal_x = .None
+    ed.history.close()
+}
+
+/// Forgets the undo history, such as after loading another file into this editor.
+pub fn Editor.clear_history(mut ed: editor.Editor) { ed.history = editor.History.new() }
+
+/// Text colours by range, such as links. Replaces the earlier ones.
+pub fn Editor.set_text_colors(mut ed: editor.Editor, move items: Vec<editor.Colored>) {
+    ed.links.set(move items)
+    ed.stale = true
+}
+
+/// Backgrounds by range, painted in list order for equal starts: added words, matches, the current match.
+pub fn Editor.set_backgrounds(mut ed: editor.Editor, move items: Vec<editor.Colored>) {
+    ed.backs.set(move items)
+    ed.stale = true
+}
+
+/// The colours and backgrounds that were set, by start.
+pub fn Editor.text_colors(ed: editor.Editor) -> Vec<editor.Colored> { listed(ed.links) }
+pub fn Editor.backgrounds(ed: editor.Editor) -> Vec<editor.Colored> { listed(ed.backs) }
+
+priv fn listed(layer: editor.Layer) -> Vec<editor.Colored> {
+    let out: Vec<editor.Colored> = []
+    for i in 0..layer.len() { out.push(layer.at(i)) }
+    out
+}
+
+/// Offsets that get a thin red marker.
+pub fn Editor.set_markers(mut ed: editor.Editor, move offsets: Vec<u64>) {
+    offsets.sort()
+    ed.markers = move offsets
+    ed.stale = true
+}
+
+/// Result ranges: from the end of the formula to the end of its line, holding `==>`.
+pub fn Editor.set_results(mut ed: editor.Editor, ranges: Vec<core.TextRange>) {
+    let items: Vec<editor.Colored> = []
+    for r in ranges { items.push(Colored { range: r, color: ui.Color.clear() }) }
+    ed.protected.set(move items)
+    let c = ed.caret
+    if ed.anchor == c { ed.set_selection(c, c) }
+    ed.stale = true
+}
+
+// The result that starts at or holds `off`.
+priv fn result_near(ed: editor.Editor, off: u64) -> Option<core.TextRange> {
+    let found: Vec<editor.Colored> = []
+    ed.protected.within(off, off, mut found)
+    for m in found { return .Some(m.range) }
+    .None
+}
+
+// A caret inside a result goes to the end of the formula.
+priv fn out_of_results(ed: editor.Editor, off: u64) -> u64 {
+    if result_near(ed, off) is .Some(r) {
+        if off > r.start && off <= r.end { return r.start }
+    }
+    off
+}
+
+// The result that begins exactly at `off`.
+priv fn result_at(ed: editor.Editor, off: u64) -> Option<core.TextRange> {
+    if result_near(ed, off) is .Some(r) {
+        if r.start == off { return .Some(r) }
+    }
+    .None
+}

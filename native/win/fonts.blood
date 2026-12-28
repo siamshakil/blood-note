@@ -1,0 +1,109 @@
+namespace win
+
+// Installed fonts: names from GDI, files from the registry.
+
+const SLOTS: u64 = 8192u64
+/// LOGFONTW.lfFaceName: 32 UTF-16 units at byte 28.
+const NAME_BYTES: u64 = 64u64
+const HKCU: u64 = 0xffffffff80000001u64
+const HKLM: u64 = 0xffffffff80000002u64
+
+/// GDI calls this for each family. `sink` is a count followed by `SLOTS` names.
+@c_fn("blood_win_font_cb")
+pub fn on_font(logfont: u64, metrics: u64, kind: u32, sink: u64) -> i32 needs { win.Api } {
+    // Only outline fonts can be loaded from a file: TrueType, or OpenType with PostScript
+    // outlines, which shows in NEWTEXTMETRICW.ntmFlags at byte 60.
+    if (kind & 4u32) == 0u32 {
+        if (kind & 1u32) != 0u32 { return 1i32 }
+        let flags = 0u64
+        win.Api.peek_word(mut flags, metrics + 60u64, 4u64)
+        // NTM_PS_OPENTYPE | NTM_TYPE1
+        if (flags & 0x120000u64) == 0u64 { return 1i32 }
+    }
+    let count = 0u64
+    win.Api.peek_word(mut count, sink, 8u64)
+    if count >= 8192u64 { return 0i32 }
+    win.Api.copy_memory(sink + 8u64 + count * 64u64, logfont + 28u64, 64u64)
+    let next = count + 1u64
+    win.Api.poke_word(sink, mut next, 8u64)
+    1i32
+}
+
+/// Installed outline families, sorted, each once, without the vertical `@` ones.
+pub fn installed_families() -> Vec<str> needs { win.Api } {
+    let none: Vec<str> = []
+    let sink = win.Api.task_alloc(8u64 + SLOTS * NAME_BYTES)
+    if sink == 0u64 { return none }
+    defer win.Api.task_free(sink)
+    let zero = 0u64
+    win.Api.poke_word(sink, mut zero, 8u64)
+    let logfont = Vec.filled<u8>(92u64, 0u8)
+    // DEFAULT_CHARSET: every family.
+    logfont[23u64] = 1u8
+    let dc = win.Api.get_dc(0u64)
+    if dc == 0u64 { return none }
+    let _ = win.Api.enum_families(dc, logfont.view_of(), win.Api.font_callback(), sink, 0u32)
+    let _ = win.Api.release_dc(0u64, dc)
+    let count = 0u64
+    win.Api.peek_word(mut count, sink, 8u64)
+    let names: Vec<str> = []
+    let units = Vec.filled<u16>(32u64, 0u16)
+    for i in 0..count {
+        win.Api.peek_units(mut units.items.slice_mut(0u64, 32u64), sink + 8u64 + i * NAME_BYTES, NAME_BYTES)
+        names.push(win.from_wide(units.view_of()))
+    }
+    win.family_list(names.view_of())
+}
+
+fn close_key(key: u64) needs { win.Api } {
+    let _ = win.Api.reg_close(key)
+}
+
+fn add_entries(root: u64, mut out: Vec<win.FontEntry>) needs { win.Api } {
+    let path = win.wide("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts")
+    let key = 0u64
+    // KEY_READ
+    if win.Api.reg_open(root, path.view_of(), 0u32, 0x20019u32, mut key) != 0i32 { return }
+    defer close_key(key)
+    let name = Vec.filled<u16>(512u64, 0u16)
+    let data = Vec.filled<u16>(1024u64, 0u16)
+    for index in 0..20000u32 {
+        let name_len = 512u32
+        let data_bytes = 2048u32
+        let kind = 0u32
+        let rc = win.Api.reg_value(key, index, mut name.items.slice_mut(0u64, 512u64), mut name_len, 0u64, mut kind, mut data.items.slice_mut(0u64, 1024u64), mut data_bytes)
+        // ERROR_MORE_DATA: skip a value too long to be a font.
+        if rc == 234i32 { continue }
+        if rc != 0i32 { break }
+        // REG_SZ and REG_EXPAND_SZ. The text need not end in a NUL.
+        if kind != 1u32 && kind != 2u32 { continue }
+        let text = win.from_wide(data.slice(0u64, data_bytes.to_u64() / 2u64).view_of())
+        out.push(win.FontEntry { name: win.from_wide(name.slice(0u64, name_len.to_u64()).view_of()), file: text })
+    }
+}
+
+pub fn windows_folder() -> str needs { win.Api } {
+    let units = Vec.filled<u16>(260u64, 0u16)
+    let n = win.Api.windows_directory(mut units.items.slice_mut(0u64, 260u64), 260u32)
+    if n == 0u32 || n >= 260u32 { return "C:\\Windows" }
+    win.from_wide(units.view_of())
+}
+
+pub fn file_exists(path: str) -> bool needs { win.Api } {
+    if win.has_nul(path) { return false }
+    let units = win.wide(win.long_path(path))
+    let attributes = win.Api.file_attributes(units.view_of())
+    // INVALID_FILE_ATTRIBUTES, FILE_ATTRIBUTE_DIRECTORY
+    attributes != 0xffffffffu32 && (attributes & 16u32) == 0u32
+}
+
+/// The file of a family, for `Window.font` when the toolkit does not know the name. For a
+/// `.ttc` collection the file holds several faces and the path does not say which.
+pub fn family_file(family: str) -> Option<str> needs { win.Api } {
+    let entries: Vec<win.FontEntry> = []
+    add_entries(HKCU, mut entries)
+    add_entries(HKLM, mut entries)
+    let .Some(file) = win.match_font(entries.view_of(), family) else { return .None }
+    let full = if win.is_absolute_path(win.native_path(file)) { file } else { "${windows_folder()}\\Fonts\\$file" }
+    if file_exists(full) { .Some(full) } else { .None }
+}

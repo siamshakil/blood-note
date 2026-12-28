@@ -1,0 +1,40 @@
+namespace app
+
+// The whole screen as a list: panes, bars, popups and notices.
+
+priv fn pane_items(s: app.App, mut out: Vec<app.Item>) {
+    let p = s.theme.palette()
+    for pane in s.panes() {
+        let radius: f32 = if s.zen { 0.0 } else { 14.0 }
+        if p.paper.a > 0.0 {
+            out.push(Item.Panel { at: pane.at, fill: p.paper, radius, shadow: if s.zen { 0.0 } else { 12.0 }, edge: 0.0 })
+        } else if !s.zen {
+            out.push(Item.Panel { at: pane.at, fill: app.Rgba { rgb: 0, a: 0.0 }, radius, shadow: 0.0, edge: 1.0 })
+        }
+        out.push(Item.Text { tab: pane.tab, at: s.text_area(pane) })
+        if pane.named {
+            let name = s.tabs[pane.tab].label()
+            let at = rect(pane.at.x + 16.0, pane.at.y + 6.0, pane.at.w - 32.0, 18.0)
+            let ink: app.Ink = if pane.active { .Text } else { .Muted }
+            out.push(Item.Words { at, text: name, size: 12.5, ink, align: 0u8, bold: pane.active, face: 0u8 })
+            if pane.active {
+                out.push(Item.Panel { at: rect(pane.at.x + 7.0, pane.at.y + 12.0, 5.0, 5.0), fill: p.accent, radius: 2.5, shadow: 0.0, edge: 0.0 })
+            }
+        }
+    }
+    if s.divider_rect() is .Some(at) {
+        out.push(Item.Divider { at, stacked: s.split is .Some(split) && split.stacked })
+    }
+}
+
+pub fn App.screen(s: app.App) -> app.Screen {
+    let screen = app.Screen {}
+    pane_items(s, mut screen.base)
+    tree_items(s, mut screen.base)
+    side_items(s, mut screen.base)
+    bar_items(s, mut screen.base)
+    suggestion_items(s, mut screen.base)
+    preview_items(s, mut screen.base)
+    overlay_items(s, mut screen)
+    screen
+}

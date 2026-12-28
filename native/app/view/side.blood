@@ -1,0 +1,192 @@
+namespace app
+
+// The pane beside the text: the versions of the note.
+
+const BRANCH: f32 = 16.0
+const HEAD_H: f32 = 34.0
+
+priv fn words_at(mut out: Vec<app.Item>, at: ui.Rect, text: str, size: f32, ink: app.Ink, align: u8, bold: bool) {
+    out.push(Item.Words { at, text: text.clone(), size, ink, align, bold, face: 0u8 })
+}
+
+priv fn small(mut out: Vec<app.Item>, at: ui.Rect, icon: str, label: str, tip: str, command: app.Command) {
+    out.push(Item.Press { button: app.Btn { at, label: label.clone(), icon: icon.clone(), tip: tip.clone(), command: .Some(command.clone()), style: .Outlined } })
+}
+
+priv fn text_button(mut out: Vec<app.Item>, at: ui.Rect, label: str, tip: str, command: app.Command, on: bool) {
+    out.push(Item.Press { button: app.Btn { at, label: label.clone(), text: label.clone(), tip: tip.clone(), command: .Some(command.clone()), style: .Outlined, on } })
+}
+
+priv fn pane_body(s: app.App) -> ui.Rect {
+    let at = s.side_rect()
+    rect(at.x + 8.0, at.y + 4.0, at.w - 16.0, at.h - 8.0)
+}
+
+// Where the things in the versions pane are, from its height.
+priv fn tools_top(s: app.App) -> f32 {
+    pane_body(s).y + HEAD_H + s.version_rows_shown().to_f64().to_f32() * VERSION_ROW + 4.0
+}
+
+priv fn has_diff(pane: app.Versions) -> bool {
+    match pane.content {
+        .Hint { text: _ } => false,
+        _ => true,
+    }
+}
+
+/// Where the version's text is.
+pub fn App.version_text_area(s: app.App) -> ui.Rect {
+    let .Some(pane) = s.versions else { return rect(0.0, 0.0, 0.0, 0.0) }
+    let body = pane_body(s)
+    let top = tools_top(s) + (if pane.selected.is_some() { 36.0f32 } else { 0.0 }) + (if has_diff(pane) { 30.0f32 } else { 0.0 }) + 6.0
+    rect(body.x + 4.0, top, body.w - 8.0, body.y + body.h - top - 4.0)
+}
+
+priv fn head(s: app.App, mut out: Vec<app.Item>, pane: app.Versions, body: ui.Rect) {
+    // In a narrow pane the button takes the title's place, so that neither reaches out.
+    if body.w >= 232.0 { words_at(mut out, rect(body.x + 8.0, body.y + 8.0, 90.0, 20.0), "Versions", 14.0, .Text, 0u8, true) }
+    small(mut out, rect(body.x + body.w - 32.0, body.y + 4.0, 28.0, 26.0), ICON_CLOSE, "Close versions", "Close versions", .CloseSide)
+    if pane.history.is_some() {
+        let room = std.f32.max(body.w - 40.0, 0.0)
+        let width = std.f32.min(room, 112.0)
+        let text = if width >= 104.0 { "Save version" } else { "Save" }
+        out.push(Item.Press { button: app.Btn { at: rect(body.x + body.w - 36.0 - width, body.y + 4.0, width, 26.0), label: "Save version", text, style: .Accent, command: .Some(.SaveVersion) } })
+    }
+}
+
+priv fn branch_x(body: ui.Rect, depth: u64) -> f32 { body.x + 12.0 + depth.to_f64().to_f32() * BRANCH }
+
+// The middle of a row of the tree; rows above the first shown are above the top.
+priv fn branch_y(top: f32, first: u64, row: u64) -> f32 {
+    top + (row.to_f64().to_f32() - first.to_f64().to_f32() + 0.5) * VERSION_ROW
+}
+
+// Each version is below the one it was made from.
+priv fn tree(s: app.App, mut out: Vec<app.Item>, pane: app.Versions, body: ui.Rect) {
+    let .Some(history) = pane.history else { return }
+    let rows = history.rows()
+    let shown = s.version_rows_shown()
+    if rows.len() == 0 { return }
+    let p = s.theme.palette()
+    let top = body.y + HEAD_H
+    let first = pane.tree_first
+    let last = std.num.min(rows.len(), first + shown)
+    out.push(Item.VersionTree { at: rect(body.x, top, body.w, shown.to_f64().to_f32() * VERSION_ROW) })
+    let line = app.Rgba { rgb: p.muted.rgb, a: 0.55 }
+    // Lines first, so that the circles are on top.
+    for i in first..last {
+        let row = rows[i]
+        if row.parent is .Some(parent) {
+            let from = branch_x(body, rows[parent].depth)
+            let start = std.f32.max(branch_y(top, first, parent), top)
+            out.push(Item.Panel { at: rect(from - 0.75, start, 1.5, branch_y(top, first, i) - start), fill: line, radius: 0.0, shadow: 0.0, edge: 0.0 })
+            out.push(Item.Panel { at: rect(from - 0.75, branch_y(top, first, i) - 0.75, branch_x(body, row.depth) - from + 0.75, 1.5), fill: line, radius: 0.0, shadow: 0.0, edge: 0.0 })
+        }
+    }
+    for i in first..last {
+        let row = rows[i]
+        let .Some(version) = history.get(row.id) else { continue }
+        let x = branch_x(body, row.depth)
+        let y = branch_y(top, first, i) - VERSION_ROW / 2.0
+        let current = history.current() == .Some(row.id)
+        let about = "${version.words} words, ${version.time(s.year)}"
+        if pane.base == .Some(row.id) {
+            about = "compared with"
+        } else if current {
+            about = "now, $about"
+        }
+        out.push(Item.Press { button: app.Btn {
+            at: rect(x + 9.0, y, body.x + body.w - x - 13.0, VERSION_ROW), label: version.name.clone(), text: version.name.clone(), hint: about,
+            command: .Some(.SelectVersion { id: row.id }), style: .TreeRow, on: pane.selected == .Some(row.id),
+        } })
+        out.push(Item.Panel { at: rect(x - 6.0, branch_y(top, first, i) - 6.0, 12.0, 12.0), fill: p.accent, radius: 6.0, shadow: 0.0, edge: 0.0 })
+        if !current {
+            out.push(Item.Panel { at: rect(x - 4.5, branch_y(top, first, i) - 4.5, 9.0, 9.0), fill: p.popup, radius: 4.5, shadow: 0.0, edge: 0.0 })
+        }
+    }
+}
+
+priv fn counted_changes(n: u64) -> str {
+    if n == 0 { "No changes" } else if n == 1 { "1 change" } else { "$n changes" }
+}
+
+// What can be done with the selected version, and how much is different.
+priv fn version_tools(s: app.App, mut out: Vec<app.Item>, pane: app.Versions, body: ui.Rect) {
+    let p = s.theme.palette()
+    let y = tools_top(s)
+    if pane.selected is .Some(_) {
+        // Shorter words where the pane is narrow, with the whole ones in the tooltips.
+        let long = body.w >= 320.0
+        let room = std.f32.max(body.w - 78.0, 0.0)
+        let cont_w: f32 = if long { if body.w < 340.0 { 118.0 } else { 140.0 } } else { room * 0.52 }
+        let other_w = if long { std.f32.min(114.0, body.w - cont_w - 80.0) } else { room - cont_w }
+        let cont = if long { "Continue from here" } else { "Continue" }
+        let other = if long { "Compare with…" } else { "Compare" }
+        text_button(mut out, rect(body.x + 4.0, y + 2.0, cont_w, 26.0), cont, if long { "" } else { "Continue from here" }, .Continue, false)
+        text_button(mut out, rect(body.x + 10.0 + cont_w, y + 2.0, other_w, 26.0), other, if pane.base.is_some() { "" } else { "Compare this version with another one, not with the note" }, .CompareWith, pane.base.is_some())
+        small(mut out, rect(body.x + body.w - 60.0, y + 2.0, 26.0, 26.0), ICON_RENAME, "Rename version", "Rename version", .RenameVersion)
+        small(mut out, rect(body.x + body.w - 30.0, y + 2.0, 26.0, 26.0), ICON_DELETE, "Delete version", "Delete version", .DeleteVersion)
+    }
+    let below = y + (if pane.selected.is_some() { 34.0f32 } else { 0.0 })
+    out.push(Item.Panel { at: rect(body.x + 4.0, below, body.w - 8.0, 1.0), fill: app.Rgba { rgb: p.muted.rgb, a: 0.55 }, radius: 0.0, shadow: 0.0, edge: 0.0 })
+    let count: u64 = 0
+    let added: u64 = 0
+    let removed: u64 = 0
+    match pane.content {
+        .Hint { text: _ } => return
+        .Note { comparison } => {
+            count = comparison.diff.changes.len()
+            added = comparison.diff.added_words
+            removed = comparison.diff.removed_words
+        }
+        .Two { marks: _, diff, at: _ } => {
+            count = diff.changes.len()
+            added = diff.added_words
+            removed = diff.removed_words
+        }
+    }
+    let row = below + 7.0
+    // The counts say enough where the line would not fit beside the arrows.
+    let worded = body.w >= 236.0 || count == 0
+    if worded { words_at(mut out, rect(body.x + 8.0, row, 80.0, 18.0), counted_changes(count), 12.5, .Muted, 0u8, false) }
+    let x = body.x + (if worded { 92.0f32 } else { 8.0 })
+    if count > 0 {
+        let plus = "+$added"
+        let minus = "−$removed"
+        for (text, color) in [(plus, p.added), (minus, p.removed)] {
+            let w = 14.0 + text.len().to_f64().to_f32() * 7.0
+            out.push(Item.Panel { at: rect(x, row - 1.0, w, 19.0), fill: color, radius: 4.0, shadow: 0.0, edge: 0.0 })
+            words_at(mut out, rect(x, row, w, 17.0), text, 12.5, .Text, 1u8, false)
+            x += w + 6.0
+        }
+        small(mut out, rect(body.x + body.w - 60.0, row - 3.0, 26.0, 24.0), ICON_DOWN, "Next change", "Next change (F8)", .NextChange)
+        small(mut out, rect(body.x + body.w - 30.0, row - 3.0, 26.0, 24.0), ICON_UP, "Previous change", "Previous change (Shift+F8)", .PreviousChange)
+    }
+    if pane.base is .Some(base) && pane.selected is .Some(id) {
+        words_at(mut out, rect(x + 4.0, row, std.f32.max(body.x + body.w - 68.0 - x, 0.0), 18.0), "${s.version_name(base)} → ${s.version_name(id)}", 12.5, .Muted, 0u8, false)
+    }
+}
+
+pub fn side_items(s: app.App, mut out: Vec<app.Item>) {
+    if !s.has_side_pane() { return }
+    let p = s.theme.palette()
+    let at = s.side_rect()
+    if p.paper.a > 0.0 {
+        out.push(Item.Panel { at, fill: p.paper, radius: 14.0, shadow: 12.0, edge: 0.0 })
+    } else {
+        out.push(Item.Panel { at, fill: app.Rgba { rgb: 0, a: 0.0 }, radius: 14.0, shadow: 0.0, edge: 1.0 })
+    }
+    let .Some(pane) = s.versions else {
+        picture_pane_items(s, mut out)
+        return
+    }
+    let body = pane_body(s)
+    head(s, mut out, pane, body)
+    tree(s, mut out, pane, body)
+    version_tools(s, mut out, pane, body)
+    let text = s.version_text_area()
+    match pane.content {
+        .Hint { text: why } => out.push(Item.Words { at: rect(text.x + 4.0, text.y + 8.0, text.w - 8.0, std.f32.min(text.h, 90.0)), text: why.clone(), size: 13.5, ink: .Muted, align: 3u8, bold: false, face: 0u8 })
+        _ => out.push(Item.Version { at: text })
+    }
+}

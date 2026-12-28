@@ -1,0 +1,331 @@
+namespace app
+
+priv fn save_as(mut s: app.App, name: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    click(mut s, "Save version")
+    assert s.dialog.is_some()
+    entry(mut s, .Version, name)
+    send(mut s, .NameVersion)
+    assert s.notice == "Saved as $name"
+}
+
+priv fn selected_of(s: app.App) -> Option<u32> {
+    if s.versions is .Some(pane) { return pane.selected }
+    .None
+}
+
+priv fn base_of(s: app.App) -> Option<u32> {
+    if s.versions is .Some(pane) { return pane.base }
+    .None
+}
+
+priv fn answer(mut s: app.App, label: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    click(mut s, label)
+}
+
+test "versions_are_saved_compared_and_continued" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/essay.md", "The harbour was very quiet.\n")
+        let s = start()
+        s.open_path("/vault/essay.md")
+        s.settle()
+        press_key(mut s, .F { n: 6u8 })
+        assert !std.sys.Fs.exists("/vault/.versions")?
+        save_as(mut s, "Base")
+        assert shows(s, "No changes")
+
+        // The comparison follows the typing.
+        s.tabs[s.active].ed.set_selection(0, 0)
+        typed(mut s, "Listen! ")
+        assert shows(s, "1 change")
+        assert shows(s, "+1")
+        save_as(mut s, "Flow A")
+        assert shows(s, "No changes")
+        click(mut s, "Base")
+        assert shows(s, "1 change")
+
+        // The text is in a version, so there is no question. It is one undo step.
+        click(mut s, "Continue from here")
+        assert s.dialog.is_none()
+        assert text_of(s) == "The harbour was very quiet.\n"
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == "Listen! The harbour was very quiet.\n"
+        hit_ctrl(mut s, 'y')
+
+        // Text that would be lost is asked about, and saved as a branch.
+        typed(mut s, "New ")
+        let new: str = text_of(s)
+        click(mut s, "Flow A")
+        click(mut s, "Continue from here")
+        answer(mut s, "Cancel")
+        assert text_of(s) == new
+        click(mut s, "Continue from here")
+        answer(mut s, "Save version first")
+        assert text_of(s) == "Listen! The harbour was very quiet.\n"
+        assert s.versions.is_some()
+        if s.versions is .Some(pane) && pane.history is .Some(history) {
+            try {
+                assert history.text(3u32)? == new
+            } catch {
+                std.sys.IoError {..} => { assert false }
+                std.Malformed {..} => { assert false }
+            }
+            let third = history.get(3u32)
+            assert third.is_some()
+            if third is .Some(v) { assert v.parent == .Some(1u32) }
+            assert history.current() == .Some(2u32)
+        }
+        assert selected_of(s) == .Some(2u32)
+        // The file itself is only written by saving.
+        assert file("/vault/essay.md") == "The harbour was very quiet.\n"
+    }
+}
+
+test "two_versions_are_compared_renamed_and_deleted" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "one two three\n")
+        put("/vault/b.md", "other")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.open_path("/vault/b.md")
+        s.settle()
+        click(mut s, "a.md")
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "First")
+        s.tabs[s.active].ed.set_selection(0, 0)
+        typed(mut s, "zero ")
+        save_as(mut s, "Second")
+        typed(mut s, "more ")
+        assert labelled(s, "First").is_some()
+        click(mut s, "First")
+        assert labelled(s, "Compare with…").is_some()
+        click(mut s, "Compare with…")
+        assert shows(s, "Choose another version to compare it with First.")
+        // With the arrow keys, after a click in the tree.
+        assert labelled(s, "First").is_some()
+        click(mut s, "First")
+        assert s.focus == .Some(.VersionTree)
+        send(mut s, .VersionStep { down: true })
+        assert base_of(s) == .Some(1u32) && selected_of(s) == .Some(2u32)
+        assert shows(s, "First → Second")
+        assert shows(s, "1 change")
+        press_key(mut s, .F { n: 8u8 })
+        assert labelled(s, "Compare with…").is_some()
+        click(mut s, "Compare with…")
+        assert shows(s, "+1")
+
+        assert labelled(s, "Rename version").is_some()
+        click(mut s, "Rename version")
+        entry(mut s, .Version, "Better")
+        assert labelled(s, "Save").is_some()
+        click(mut s, "Save")
+        assert labelled(s, "Better").is_some()
+        assert labelled(s, "Delete version").is_some()
+        click(mut s, "Delete version")
+        assert labelled(s, "Cancel").is_some()
+        answer(mut s, "Cancel")
+        assert labelled(s, "Better").is_some()
+        assert labelled(s, "Delete version").is_some()
+        click(mut s, "Delete version")
+        assert labelled(s, "Delete").is_some()
+        answer(mut s, "Delete")
+        assert labelled(s, "Better").is_none()
+        assert selected_of(s) == .Some(1u32)
+
+        // Each note has its own, also after it was renamed.
+        assert labelled(s, "b.md").is_some()
+        click(mut s, "b.md")
+        assert selected_of(s).is_none()
+        assert s.versions.is_some()
+        if s.versions is .Some(pane) && pane.content is .Hint { text } { assert text.starts_with("Save a version when you like") }
+        assert labelled(s, "a.md*").is_some()
+        click(mut s, "a.md*")
+        send(mut s, .RenameActive)
+        entry(mut s, .Rename, "c")
+        send(mut s, .RenameCommit)
+        assert std.sys.Fs.exists("/vault/.versions/c.md/versions.json")?
+        assert selected_of(s) == .Some(1u32)
+        // Esc closes it. A note without a file has no versions.
+        assert labelled(s, "New tab").is_some()
+        click(mut s, "New tab")
+        assert s.versions.is_some()
+        if s.versions is .Some(pane) && pane.content is .Hint { text } { assert text == "Save this note first to keep versions of it." }
+        press_key(mut s, .Escape)
+        assert s.versions.is_none()
+        press_key(mut s, .F { n: 8u8 })
+        assert s.notice.starts_with("Press F6")
+    }
+}
+
+priv fn gap(n: i64) -> i64 { if n < 0i64 { 0i64 - n } else { n } }
+
+priv fn lines_down(ed: editor.Editor) -> u64 {
+    let text = ed.text()
+    let top = ed.top_offset()
+    let n: u64 = 0
+    for k in 0..top { if text.byte(k) == 10u8 { n += 1 } }
+    n
+}
+
+// How many rows the note is above the version, for the same height on screen.
+priv fn ahead(s: app.App) -> i64 {
+    let version: u64 = 0
+    if s.versions is .Some(pane) { version = lines_down(pane.reader) }
+    lines_down(s.tabs[s.active].ed).to_i64() - version.to_i64()
+}
+
+test "note_and_version_scroll_together" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let old = ""
+        for i in 0..200u64 { old.push("Line number $i of this note.\n") }
+        put("/vault/a.md", old)
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "Base")
+        // Thirty lines are added at the start of the note, and one is changed further down.
+        let added = ""
+        for i in 0..30u64 { added.push("Added $i\n") }
+        s.tabs[s.active].ed.set_selection(0, 0)
+        typed(mut s, added)
+        let at = text_of(s).find("number 150 of")?
+        s.tabs[s.active].ed.set_selection(at + 11, at + 13)
+        typed(mut s, "in")
+        assert shows(s, "2 changes")
+
+        s.tabs[s.active].ed.set_selection(0, 0)
+        press_key(mut s, .F { n: 8u8 })
+        s.settle()
+        // The note has thirty more lines above the change, and the version starts lower.
+        let at_change = ahead(s)
+        assert gap(at_change - 30i64) < 8i64
+        // Nothing moves by itself.
+        for _ in 0..5 {
+            s.settle()
+            assert ahead(s) == at_change
+        }
+
+        // The wheel over the version moves the note too.
+        let before = lines_down(s.tabs[s.active].ed)
+        for _ in 0..5 {
+            s.handle(.Version { input: .Wheel { dx: 0.0, dy: -100.0, precise: true, mods: ui.Mods {}, time_ns: 0 } })
+        }
+        let now = lines_down(s.tabs[s.active].ed)
+        assert now + 8 < before
+        assert gap(ahead(s) - at_change) < 2i64
+        // Writing makes the note the one that is followed again.
+        press_key(mut s, .Down)
+        assert s.versions.is_some()
+        if s.versions is .Some(pane) { assert !pane.leads }
+    }
+}
+
+priv fn zip_names(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    try {
+        let bytes: Vec<u8> = std.sys.Fs.read(path)?
+        let archive = zip.Archive.from_bytes(bytes)?
+        for entry in archive.entries() { out.push(entry.path.clone()) }
+    } catch {
+        std.sys.IoError {..} => {}
+        e => {}
+    }
+    out.sort()
+    out
+}
+
+// The zip files in a folder.
+priv fn zips(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    try {
+        for name in std.sys.Fs.list(folder)? {
+            if name.name.ends_with(".zip") { out.push(name.name.clone()) }
+        }
+    } catch {
+        std.sys.IoError {..} => {}
+    }
+    out
+}
+
+priv fn made(s: app.App) -> str {
+    if s.notice.starts_with("Saved as ") { return s.notice[9..s.notice.len()].clone() }
+    ""
+}
+
+test "a_note_is_zipped_with_what_it_needs" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        std.sys.Fs.make_dir_all("/vault/.obsidian") catch { std.sys.IoError {..} => {} }
+        put("/vault/work/main.md", "![[wide.png]] ![x](../small%20photo.jpg) [[Costs]] [[work/other|see]] [[gone]]\n![[lost.png]] {[[Costs]].total}\n")
+        put("/vault/work/other.md", "![[late.png]] [[far]]")
+        put("/vault/Costs.md", "```table\ntotal = [[Prices]].a * 2\n```\n")
+        put("/vault/deep/Prices.md", "```table\na = 4\n```\n")
+        put("/vault/far.md", "not needed")
+        put("/vault/files/wide.png", "a wide picture")
+        put("/vault/files/late.png", "a late picture")
+        put("/vault/small photo.jpg", "small")
+        let s = start()
+        s.open_path("/vault/work/main.md")
+        s.settle()
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "Base")
+        s.tabs[s.active].ed.set_selection(0, 0)
+        typed(mut s, "New ")
+        let text: str = text_of(s)
+
+        click(mut s, "Menu")
+        click(mut s, "Zip it…")
+        assert s.zipping.is_some() && s.dialog.is_some()
+        assert shows(s, "•  Note \"gone\" not found")
+        assert shows(s, "•  Image \"lost.png\" not found")
+        click(mut s, "Save and zip")
+        let name = made(s)
+        assert name.ends_with(".zip")
+        let top: str = "${name[0..name.len() - 4]}/"
+        let names = zip_names("/vault/work/$name")
+        for expected in [".obsidian/", "Costs.md", "deep/Prices.md", "files/late.png", "files/wide.png", "small photo.jpg", "work/main.md", "work/other.md"] {
+            assert names.contains("$top$expected")
+        }
+        for n in names { assert !n.ends_with("far.md") && !n.contains(".versions") }
+        // The note was saved.
+        assert file("/vault/work/main.md") == text
+
+        // Only the note and its versions.
+        click(mut s, "Menu")
+        click(mut s, "Zip it…")
+        for part in ["Images", "Linked notes", "Versions"] { click(mut s, part) }
+        click(mut s, "Zip it")
+        let second = made(s)
+        assert second.ends_with(".zip") && second != name
+        let kept = zip_names("/vault/work/$second")
+        let versions: u64 = 0
+        for n in kept { if n.contains(".versions/main.md/") && !n.ends_with("/") { versions += 1 } }
+        assert versions == 2
+        assert kept.contains("${second[0..second.len() - 4]}/work/main.md")
+        for n in kept { assert !n.ends_with("png") }
+    }
+}
+
+test "zipping_can_be_cancelled_and_needs_a_file" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "text")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        click(mut s, "Menu")
+        click(mut s, "Zip it…")
+        send(mut s, .Escape)
+        assert s.dialog.is_none() && s.zipping.is_none()
+        assert zips("/vault").len() == 0
+        // A second one in the same second gets another name.
+        for count in 1..3u64 {
+            click(mut s, "Menu")
+            click(mut s, "Zip it…")
+            click(mut s, "Zip it")
+            assert zips("/vault").len() == count
+        }
+        click(mut s, "New tab")
+        click(mut s, "Menu")
+        click(mut s, "Zip it…")
+        assert s.notice == "Save this note first to zip it"
+    }
+}

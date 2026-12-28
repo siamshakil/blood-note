@@ -1,0 +1,208 @@
+namespace app
+
+// Reading and writing image files. Nothing here needs the window, so it runs on a worker.
+
+/// Larger pictures are made smaller. This is still more than most screens show.
+pub const MAX_SIDE: u32 = 4096u32
+/// A smaller copy for the preview and for small panes: the renderer makes no mipmaps.
+pub const SMALL_W: u32 = 760u32
+pub const SMALL_H: u32 = 560u32
+const QUALITY: u32 = 92u32
+
+pub struct Pixels {
+    pub w: u32
+    pub h: u32
+    pub rgba: Vec<u8>
+}
+
+/// A picture that has been read.
+pub struct Decoded {
+    /// As in the file, after turning it the right way up.
+    pub w: u32
+    pub h: u32
+    pub full: app.Pixels
+    pub small: app.Pixels
+}
+
+pub fn is_picture(name: str) -> bool {
+    let dot: Option<u64> = .None
+    for i in 0..name.len() { if name.byte(i) == 46u8 { dot = .Some(i) } }
+    let .Some(at) = dot else { return false }
+    if at == 0 { return false }
+    let ext: str = std.text.lower(name[at + 1..name.len()])
+    ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "bmp" || ext == "gif"
+}
+
+priv fn word(data: [u8], at: u64, little: bool) -> u32 {
+    if at + 2 > data.len() { return 0u32 }
+    let a = data[at].to_u32()
+    let b = data[at + 1].to_u32()
+    if little { a | (b << 8u32) } else { (a << 8u32) | b }
+}
+
+priv fn long(data: [u8], at: u64, little: bool) -> u32 {
+    let a = word(data, at, little)
+    let b = word(data, at + 2, little)
+    if little { a | (b << 16u32) } else { (a << 16u32) | b }
+}
+
+priv fn matches(data: [u8], at: u64, text: str) -> bool {
+    if at + text.len() > data.len() { return false }
+    for i in 0..text.len() { if data[at + i] != text.byte(i) { return false } }
+    true
+}
+
+// The orientation in a TIFF block, which is how EXIF data is stored.
+priv fn tiff_orientation(data: [u8], start: u64) -> u8 {
+    if start + 8 > data.len() { return 1u8 }
+    let little = data[start] == 73u8
+    let dir = start + long(data, start + 4, little).to_u64()
+    if dir + 2 > data.len() { return 1u8 }
+    let count = word(data, dir, little).to_u64()
+    for i in 0..count {
+        let entry = dir + 2 + i * 12
+        if entry + 12 > data.len() { break }
+        if word(data, entry, little) == 0x112u32 {
+            let value = word(data, entry + 8, little)
+            if value >= 1u32 && value <= 8u32 { return value.to_u8() }
+        }
+    }
+    1u8
+}
+
+/// How a photo has to be turned: the EXIF number from 1 (as it is) to 8. Phones store photos on
+/// their side, with such a note.
+pub fn exif_orientation(data: [u8]) -> u8 {
+    let n = data.len()
+    if n > 4 && data[0] == 0xFFu8 && data[1] == 0xD8u8 {
+        let at: u64 = 2
+        while at + 4 <= n && data[at] == 0xFFu8 {
+            let marker = data[at + 1]
+            if marker == 0xDAu8 { break }
+            let len = word(data, at + 2, false).to_u64()
+            if marker == 0xE1u8 && matches(data, at + 4, "Exif") { return tiff_orientation(data, at + 10) }
+            at += 2 + len
+        }
+    } else if matches(data, 1, "PNG") {
+        let at: u64 = 8
+        while at + 8 <= n {
+            let len = long(data, at, false).to_u64()
+            if matches(data, at + 4, "eXIf") { return tiff_orientation(data, at + 8) }
+            if matches(data, at + 4, "IDAT") { break }
+            at += 12 + len
+        }
+    } else if matches(data, 0, "RIFF") && matches(data, 8, "WEBP") {
+        let at: u64 = 12
+        while at + 8 <= n {
+            let len = long(data, at + 4, true).to_u64()
+            if matches(data, at, "EXIF") {
+                return tiff_orientation(data, if matches(data, at + 8, "Exif") { at + 14 } else { at + 8 })
+            }
+            at += 8 + len + (len & 1)
+        }
+    }
+    1u8
+}
+
+/// Turns and mirrors pixels as an EXIF orientation says.
+pub fn turned(move from: app.Pixels, orientation: u8) -> app.Pixels {
+    if orientation <= 1u8 || orientation > 8u8 { return from }
+    let w = from.w.to_u64()
+    let h = from.h.to_u64()
+    let swap = orientation >= 5u8
+    let out_w = if swap { h } else { w }
+    let out_h = if swap { w } else { h }
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    let source = from.rgba.view_of()
+    for y in 0..out_h {
+        for x in 0..out_w {
+            let (sx, sy) = match orientation {
+                2u8 => (w - 1 - x, y),
+                3u8 => (w - 1 - x, h - 1 - y),
+                4u8 => (x, h - 1 - y),
+                5u8 => (y, x),
+                6u8 => (y, h - 1 - x),
+                7u8 => (w - 1 - y, h - 1 - x),
+                _ => (w - 1 - y, x),
+            }
+            let i = (sy * w + sx) * 4
+            out.push(source[i])
+            out.push(source[i + 1])
+            out.push(source[i + 2])
+            out.push(source[i + 3])
+        }
+    }
+    app.Pixels { w: out_w.to_u32(), h: out_h.to_u32(), rgba: out }
+}
+
+// The size that fits in a box, keeping the shape.
+priv fn fitted(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if w <= max_w && h <= max_h { return (w, h) }
+    let scale = std.f32.min(max_w.to_f32() / w.to_f32(), max_h.to_f32() / h.to_f32())
+    let out_w = std.f32.round(w.to_f32() * scale).to_u32()
+    let out_h = std.f32.round(h.to_f32() * scale).to_u32()
+    (std.num.max(out_w, 1u32), std.num.max(out_h, 1u32))
+}
+
+priv fn shrunk(from: app.Pixels, max_w: u32, max_h: u32) -> Result<app.Pixels, str> {
+    let (w, h) = fitted(from.w, from.h, max_w, max_h)
+    let source = image.Image { w: from.w, h: from.h, pixels: from.rgba.clone() }
+    if w == from.w && h == from.h { return .Ok(app.Pixels { w, h, rgba: source.pixels.clone() }) }
+    try {
+        let out = image.resize(source, w, h)?
+        return .Ok(app.Pixels { w, h, rgba: out.pixels.clone() })
+    } catch {
+        image.Error.Malformed => {}
+        image.Error.Unsupported => {}
+        image.Error.PixelLimit { w: _, h: _ } => {}
+    }
+    .Err("it is too large")
+}
+
+priv fn read(data: [u8]) -> Result<app.Pixels, str> {
+    try {
+        let out = image.decode(data, image.Caps.default())?
+        return .Ok(app.Pixels { w: out.w, h: out.h, rgba: out.pixels.clone() })
+    } catch {
+        image.Error.Malformed => return .Err("the file is damaged")
+        image.Error.Unsupported => return .Err("it is not an image that can be read")
+        image.Error.PixelLimit { w, h } => return .Err("it is too large ($w × $h)")
+    }
+}
+
+/// Reads a picture from the bytes of a file, by its content and not by its name.
+pub fn decode_picture(data: [u8], max_side: u32) -> Result<app.Decoded, str> {
+    let pixels = match move read(data) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    let upright = turned(move pixels, exif_orientation(data))
+    let w = upright.w
+    let h = upright.h
+    let full = upright
+    if w > max_side || h > max_side {
+        full = match move shrunk(full, max_side, max_side) {
+            .Ok(p) => p,
+            .Err(e) => return .Err(e),
+        }
+    }
+    let small = match move shrunk(full, SMALL_W, SMALL_H) {
+        .Ok(p) => p,
+        .Err(e) => return .Err(e),
+    }
+    .Ok(app.Decoded { w, h, full: move full, small: move small })
+}
+
+/// The bytes of a JPG file. It has no transparency, so what is behind it becomes white.
+pub fn encode_jpg(w: u32, h: u32, rgba: [u8]) -> Result<Vec<u8>, str> {
+    let pixels: Vec<u8> = Vec.with_capacity(rgba.len())
+    for b in rgba { pixels.push(b) }
+    let source = image.Image { w, h, pixels }
+    try {
+        let white = image.flatten_rgba(source, 0x00ffffffu32)?
+        let out = image.jpeg_encode(white, QUALITY)?
+        return .Ok(out)
+    } catch {
+        e => return .Err("$e"),
+    }
+}

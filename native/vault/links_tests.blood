@@ -1,0 +1,251 @@
+namespace vault.links
+
+// Creates an empty file under `dir`.
+priv fn add(dir: str, file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path: str = vault.util.join(dir, file)
+    std.sys.Fs.make_dir_all(vault.util.parent(path) ?? "")?
+    std.sys.write_text(path, "")?
+}
+
+priv fn create(name: str, files: [str]) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = "/tmp/tempo-links-$name"
+    std.sys.Fs.make_dir_all(dir)?
+    for file in files {
+        add(dir, file)?
+    }
+    dir
+}
+
+priv fn found_texts(text: str, ranges: [vault.util.Span]) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in ranges {
+        out.push(text[r.start..r.end].clone())
+    }
+    out
+}
+
+priv fn strs(items: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        out.push(item.clone())
+    }
+    out
+}
+
+test "links: finds links in text" {
+    let text: str = "a [[b]] c [[d|e]][[f#g]]"
+    std.test.assert_eq("eq1", found_texts(text, find(text)), strs(["[[b]]", "[[d|e]]", "[[f#g]]"]))
+    let odd: str = "[[[a]] [[b [[c]] [[]] [d] [[e\n]] [[f] ]]"
+    std.test.assert_eq("eq2", found_texts(odd, find(odd)), strs(["[[a]]", "[[c]]"]))
+    let bangla: str = "বাংলা [[নোট]] [["
+    std.test.assert_eq("eq3", found_texts(bangla, find(bangla)), strs(["[[নোট]]"]))
+    std.test.assert_eq("eq4", find("").len(), 0)
+}
+
+test "links: labels and headings are not part of the name" {
+    std.test.assert_eq("eq5", target("[[a b]]"), "a b")
+    std.test.assert_eq("eq6", target("[[a|label]]"), "a")
+    std.test.assert_eq("eq7", target("[[a#heading|label]]"), "a")
+    std.test.assert_eq("eq8", target("[[a\\|label]]"), "a")
+    std.test.assert_eq("eq9", target("[[#heading]]"), "")
+    std.test.assert_eq("eq10", target("x/y"), "x/y")
+}
+
+priv fn check_image(text: str, r: vault.util.Span, link: str, name: Option<str>) needs { std.test.Asserts } {
+    std.test.assert_eq("got ${text[r.start..r.end].clone()} want $link", text[r.start..r.end].clone(), link)
+    std.test.assert_eq("eq12", image_name(text[r.start..r.end].clone()), name)
+}
+
+test "links: finds images from files in text" {
+    let text: str = "![[a.png]] ![b](<c d.jpg>) [[n]] ![](x/e%20(1).PNG \"T\")![](https://a.b/c.png)\n![no](a.md) ![x](a.png\n) [f](g.png) ![বাংলা](ছবি.webp) ![[ ![a [b](c.png)"
+    let found = find_all(text)
+    std.test.assert_eq("len ${found.len()} $text", found.len(), 5)
+    check_image(text, found[0], "[[a.png]]", .Some("a.png"))
+    check_image(text, found[1], "![b](<c d.jpg>)", .Some("c d.jpg"))
+    check_image(text, found[2], "[[n]]", .None)
+    check_image(text, found[3], "![](x/e%20(1).PNG \"T\")", .Some("x/e (1).PNG"))
+    check_image(text, found[4], "![বাংলা](ছবি.webp)", .Some("ছবি.webp"))
+    std.test.assert_eq("eq13", image_name("[[a.png|300]]"), .Some("a.png"))
+    std.test.assert_eq("eq14", image_name("![](100%.png)"), .Some("100%.png"))
+    std.test.assert_eq("eq15", image_name("![](%ff%zz.png)"), .Some("%ff%zz.png"))
+}
+
+priv fn image_at(mut finder: Finder, from: str, link: str) -> Result<str, LinkError> needs { std.sys.Fs } {
+    finder.begin()
+    match finder.find_image(.Some(from.clone()), link) {
+        .Ok(path) => .Ok(std.path.normalize(path)),
+        .Err(e) => .Err(e),
+    }
+}
+
+test "links: images are found like notes and by their path" {
+    provide { std.sys.MemFs } {
+        let dir: str = create("images", [".obsidian/x", "one/from.md", "one/near.png", "one/note.md", "files/far.png", "files/near.png", "a/twice.png", "b/twice.png"])?
+        let from: str = vault.util.join(dir, "one/from.md")
+        let finder = Finder.new()
+        std.test.assert_eq("eq16", image_at(mut finder, from, "[[near.png]]"), .Ok("$dir/one/near.png"))
+        std.test.assert_eq("eq17", image_at(mut finder, from, "[[Far.png|200]]"), .Ok("$dir/files/far.png"))
+        std.test.assert_eq("eq18", image_at(mut finder, from, "[[files/near.png]]"), .Ok("$dir/files/near.png"))
+        std.test.assert_eq("eq19", image_at(mut finder, from, "![](../files/near.png)"), .Ok("$dir/files/near.png"))
+        std.test.assert_eq("eq20", image_at(mut finder, from, "![](files/far.png)"), .Ok("$dir/files/far.png"))
+        std.test.assert_eq("eq21", image_at(mut finder, from, "![](far.png)"), .Ok("$dir/files/far.png"))
+        std.test.assert_eq("eq22", image_at(mut finder, from, "[[gone.png]]"), .Err(.NoImage { name: "gone.png" }))
+        // Nothing from other computers or drives.
+        for link in ["![](//server/a.png)", "![](\\\\server\\a.png)", "![](/a.png)"] {
+            assert(image_at(mut finder, from, link) is .Err(.NoImage { .. }))
+        }
+        let several = image_at(mut finder, from, "[[twice.png]]")
+        let message: str = match several {
+            .Ok(path) => path.clone(),
+            .Err(e) => e.message(),
+        }
+        assert(message.starts_with("several images are called"))
+        // Calc and suggestions still only know notes.
+        assert(finder.find(.Some(from.clone()), "far.png").is_err())
+        std.test.assert_eq("eq23", finder.search(from, "far", false, [], true, 8).len(), 0)
+    }
+}
+
+priv fn searched(mut finder: Finder, from: str, typed: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for found in finder.search(from, typed, true, [], true, 8) {
+        out.push(found.link.clone())
+    }
+    out
+}
+
+priv fn images_can_be_linked_and_searched(is_vault: bool) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+    let name: str = if is_vault { "image-search" } else { "image-search-none" }
+    let dir: str = create(name, ["n/from.md", "n/from-assets/from-1.jpg", "n/near.PNG"])?
+    if is_vault {
+        add(dir, ".obsidian/x")?
+        add(dir, "o/from-assets/from-1.jpg")?
+    }
+    let from: str = vault.util.join(dir, "n/from.md")
+    let finder = Finder.new()
+    let image: str = vault.util.join(dir, "n/from-assets/from-1.jpg")
+    let link: str = finder.link_to(from, image) ?? ""
+    let folder: str = if is_vault { "n/from-assets/" } else { "from-assets/" }
+    std.test.assert_eq("eq24", link, "${folder}from-1.jpg")
+    std.test.assert_eq("eq25", finder.find_image(.Some(from.clone()), "[[$link]]"), .Ok(image.clone()))
+
+    std.test.assert_eq("eq26", searched(mut finder, from, "near"), strs(["near.PNG"]))
+    assert(searched(mut finder, from, "from-1").contains(link))
+    std.test.assert_eq("eq27", searched(mut finder, from, "x").len(), 0)
+    // A new one is known at once, by its short name.
+    let new: str = vault.util.join(dir, "n/from-assets/from-2.jpg")
+    add(dir, "n/from-assets/from-2.jpg")?
+    finder.added(new)
+    let second: str = finder.link_to(from, new) ?? ""
+    std.test.assert_eq("eq28", second, if is_vault { "from-2.jpg" } else { "from-assets/from-2.jpg" })
+    std.test.assert_eq("eq29", finder.find_image(.Some(from.clone()), "[[$second]]"), .Ok(new.clone()))
+}
+
+test "links: images can be linked and searched" {
+    provide { std.sys.MemFs } {
+        images_can_be_linked_and_searched(true)?
+    }
+    provide { std.sys.MemFs } {
+        images_can_be_linked_and_searched(false)?
+    }
+}
+
+priv fn note_at(mut finder: Finder, from: str, link: str) -> Result<str, LinkError> needs { std.sys.Fs } {
+    finder.begin()
+    finder.find(.Some(from.clone()), link)
+}
+
+test "links: t11 finds notes in the vault" {
+    provide { std.sys.MemFs } {
+        let dir: str = create("find", [".obsidian/app.json", "main.md", "one/from.md", "one/near.md", "one/shared/near.md", "shared/near.md", "two/near.md", "two/Far v1.2.md", "two/twice.md", "three/twice.md", ".trash/hidden.md", "two/text.txt"])?
+        let from: str = vault.util.join(dir, "one/from.md")
+        let finder = Finder.new()
+        std.test.assert_eq("eq30", note_at(mut finder, from, "near"), .Ok("$dir/one/near.md"))
+        std.test.assert_eq("eq31", note_at(mut finder, from, "[[far V1.2|label]]"), .Ok("$dir/two/Far v1.2.md"))
+        std.test.assert_eq("eq32", note_at(mut finder, from, "two/near#x"), .Ok("$dir/two/near.md"))
+        // From the vault folder, and from the note's own folder.
+        std.test.assert_eq("eq33", note_at(mut finder, from, "shared/near"), .Ok("$dir/shared/near.md"))
+        std.test.assert_eq("eq34", note_at(mut finder, from, "./shared/near"), .Ok("$dir/one/shared/near.md"))
+        std.test.assert_eq("eq35", note_at(mut finder, from, "./near"), .Ok("$dir/one/near.md"))
+        std.test.assert_eq("eq36", note_at(mut finder, from, "main.md"), .Ok("$dir/main.md"))
+        for missing in ["hidden", "text", "one/main", "../main", "two/../main", "/main", "./main", "./../main", "C:main", ""] {
+            std.test.assert_eq("eq37", note_at(mut finder, from, missing), .Err(.NotFound { name: missing.clone() }))
+        }
+        std.test.assert_eq("eq38", note_at(mut finder, from, "twice"), .Err(.Several { name: "twice", notes: strs(["three/twice.md", "two/twice.md"]) }))
+        std.test.assert_eq("eq39", finder.find(.None, "near"), .Err(.Unsaved))
+    }
+}
+
+test "links: the list is refreshed when needed but once per command" {
+    provide { std.sys.MemFs } {
+        let dir: str = create("refresh", [".obsidian/x", "a/from.md", "b/old.md"])?
+        let from: str = vault.util.join(dir, "a/from.md")
+        let finder = Finder.new()
+        assert(finder.find(.Some(from.clone()), "old").is_ok())
+        add(dir, "b/new.md")?
+        assert(finder.find(.Some(from.clone()), "new").is_err())
+        finder.begin()
+        assert(finder.find(.Some(from.clone()), "new").is_ok())
+        std.sys.Fs.rename("$dir/b/old.md", "$dir/old.md")?
+        finder.begin()
+        std.test.assert_eq("eq40", finder.find(.Some(from.clone()), "old"), .Ok("$dir/old.md"))
+    }
+}
+
+priv fn suggested(mut finder: Finder, from: str, open: str, typed: str) -> Vec<str> needs { std.sys.Fs, std.test.Asserts } {
+    let found = finder.search(from, typed, false, [open.clone()], true, 8)
+    // Each leads to one note.
+    for item in found {
+        assert(finder.find(.Some(from.clone()), item.link).is_ok())
+    }
+    let out: Vec<str> = []
+    for item in found {
+        out.push(item.link.clone())
+    }
+    out
+}
+
+test "links: suggests links that lead to the note" {
+    provide { std.sys.MemFs } {
+        let dir: str = create("suggest", [".obsidian/x", "a/from.md", "a/plate.md", "b/plate.md", "b/old plate.md", "b/motor.md", "b/bad[1].md", "top.md"])?
+        let from: str = vault.util.join(dir, "a/from.md")
+        let open: str = vault.util.join(dir, "b/old plate.md")
+        let finder = Finder.new()
+        // The open one first, and then those that start with it.
+        std.test.assert_eq("eq41", suggested(mut finder, from, open, "PLA"), strs(["old plate", "plate", "b/plate"]))
+        std.test.assert_eq("eq42", suggested(mut finder, from, open, "b/m"), strs(["motor"]))
+        std.test.assert_eq("eq43", suggested(mut finder, from, open, ""), strs(["old plate", "top", "motor", "plate", "b/plate"]))
+        std.test.assert_eq("eq44", suggested(mut finder, from, open, "nothing").len(), 0)
+    }
+}
+
+test "links: without a vault only the own folder counts" {
+    provide { std.sys.MemFs } {
+        let dir: str = create("none", ["from.md", "near.md", "sub/far.md"])?
+        let from: str = vault.util.join(dir, "from.md")
+        let finder = Finder.new()
+        std.test.assert_eq("eq45", finder.find(.Some(from.clone()), "near"), .Ok("$dir/near.md"))
+        assert(finder.find(.Some(from.clone()), "far").is_err())
+    }
+}
+
+test "links: windows paths with drives and backslashes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("C:\\v\\.obsidian")?
+        std.sys.Fs.make_dir_all("C:\\v\\a")?
+        std.sys.Fs.make_dir_all("C:\\v\\b")?
+        for file in ["C:\\v\\a\\from.md", "C:\\v\\a\\twice.md", "C:\\v\\b\\twice.md", "C:\\v\\b\\far.md"] {
+            std.sys.write_text(file, "")?
+        }
+        let from: str = "C:\\v\\a\\from.md"
+        let finder = Finder.new()
+        std.test.assert_eq("eq46", note_at(mut finder, from, "far"), .Ok("C:\\v\\b\\far.md"))
+        std.test.assert_eq("eq47", note_at(mut finder, from, "b/far"), .Ok("C:\\v\\b\\far.md"))
+        std.sys.Fs.make_dir_all("C:\\v\\c")?
+        std.sys.write_text("C:\\v\\c\\other.md", "")?
+        std.sys.write_text("C:\\v\\b\\other.md", "")?
+        std.test.assert_eq("eq48", note_at(mut finder, from, "other"), .Err(.Several { name: "other", notes: strs(["b\\other.md", "c\\other.md"]) }))
+        std.test.assert_eq("eq49", finder.link_to(from, "C:/v/b/far.md"), .Some("far"))
+        std.test.assert_eq("eq50", finder.link_to(from, "C:\\v\\b\\twice.md"), .Some("b/twice"))
+    }
+}

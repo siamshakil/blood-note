@@ -1,0 +1,686 @@
+/// Calculating the notes, and what else can be done with their formulas.
+namespace vault.calc
+
+/// Whether there is anything to calculate.
+pub fn is_needed(text: str) -> bool {
+    if !has_syntax(text) { return false }
+    let letters = vault.util.Letters.new()
+    for part in regions(text) {
+        if part.table { return true }
+        for reference in references(mut letters, text, part.body) {
+            if reference.source.link.is_some() { return true }
+        }
+        if !settings(text, part.body).is_empty() { return true }
+    }
+    false
+}
+
+// A quick check that rules out most texts.
+priv fn has_syntax(text: str) -> bool { text.contains("{") || text.contains("```") }
+
+// The note and the variable in it. The note being calculated is the first.
+@derive(Copy)
+priv struct VariableId {
+    note: u64
+    index: u64
+}
+
+priv fn number_of(id: VariableId) -> u64 { id.note * 4294967296 + id.index }
+
+@derive(Copy)
+priv enum State {
+    Busy
+    Done { value: f64 }
+    // The reason is among the problems.
+    Failed
+}
+
+// Where the value of a source comes from.
+@derive(Copy)
+priv enum Lookup {
+    Variable { id: VariableId }
+    // It is not defined, so it is 0.
+    Nothing
+    // The reason is among the problems.
+    Problem
+}
+
+priv struct Problem {
+    // The name, if this is only about a variable that is not defined. That counts as 0, but is
+    // listed if there are other problems.
+    undefined: Option<str>
+    note: u64
+    line: u64
+    message: str
+}
+
+priv struct Linked {
+    note: u64
+    error: Option<str>
+}
+
+priv struct Calc {
+    notes: Vec<Note>
+    // Which note a link leads to, for each note that has it.
+    links: Map<str, Linked> = []
+    states: Map<u64, State> = []
+    problems: Vec<Problem> = []
+}
+
+// A variable that waits for its sources.
+priv struct Waiting {
+    id: VariableId
+    values: Vec<f64> = []
+    // How many sources have been looked at.
+    seen: u64 = 0
+    failed: bool = false
+}
+
+priv fn problem(mut calc: Calc, note: u64, line: u64, message: str) {
+    calc.problems.push(Problem { undefined: .None, note, line, message: message.clone() })
+}
+
+priv fn compare_problems(a: Problem, b: Problem) -> Ordering {
+    if a.note != b.note { return a.note.cmp(b.note) }
+    a.line.cmp(b.line)
+}
+
+// All problems, first those of the note itself.
+priv fn messages(mut calc: Calc) -> Vec<str> {
+    calc.problems.sort_by { a, b => compare_problems(a, b) }
+    let out: Vec<str> = []
+    let seen: Set<str> = []
+    for i in 0..calc.problems.len() {
+        let note: u64 = calc.problems[i].note
+        let line: u64 = calc.problems[i].line
+        let text: str = calc.problems[i].message.clone()
+        let message: str = if note == 0 {
+            "Line $line: $text"
+        } else {
+            let name: str = file_name(calc.notes[note])
+            "$name, line $line: $text"
+        }
+        if seen.insert(message.clone()) {
+            out.push(message)
+        }
+    }
+    out
+}
+
+// Reads another note when it is first needed.
+priv fn linked_note(mut calc: Calc, mut letters: vault.util.Letters, from: u64, link: str, fetch: |str, str| -> Result<Fetched, str>) -> Result<u64, str> {
+    let place: str = "$from\n$link"
+    if calc.links.get_view(place) is .Some(known) {
+        return match known.error {
+            .Some(message) => .Err(message.clone()),
+            .None => .Ok(known.note),
+        }
+    }
+    let note: u64 = 0
+    let error: Option<str> = .None
+    let key: str = calc.notes[from].key.clone()
+    match fetch(key, link) {
+        .Err(message) => error = .Some(message.clone()),
+        .Ok(found) => {
+            let known: Option<u64> = .None
+            for i in 0..calc.notes.len() {
+                if calc.notes[i].key == found.key {
+                    known = .Some(i)
+                    break
+                }
+            }
+            if known is .Some(i) {
+                note = i
+            } else {
+                calc.notes.push(read_note(mut letters, found.key, found.text))
+                note = calc.notes.len() - 1
+            }
+        },
+    }
+    let result: Result<u64, str> = match error {
+        .Some(message) => .Err(message.clone()),
+        .None => .Ok(note),
+    }
+    calc.links.insert(place, Linked { note, error })
+    result
+}
+
+priv fn look_up(mut calc: Calc, mut letters: vault.util.Letters, from: u64, source: Source, line: u64, fetch: |str, str| -> Result<Fetched, str>) -> Lookup {
+    let note: u64 = from
+    if source.link is .Some(link) {
+        match linked_note(mut calc, mut letters, from, link, fetch) {
+            .Ok(found) => note = found,
+            .Err(message) => {
+                problem(mut calc, from, line, message)
+                return .Problem
+            },
+        }
+    }
+    if calc.notes[note].names.lookup(source.name) is .Some(index) {
+        return .Variable(VariableId { note, index })
+    }
+    if calc.notes[note].unclosed is .Some(at) {
+        // It is probably in there.
+        problem(mut calc, note, at, NO_END)
+        return .Problem
+    }
+    let message: str = "\"${source.name}\" is not defined"
+    if source.link.is_some() {
+        let name: str = file_name(calc.notes[note])
+        message.push(" in $name")
+        if note == from {
+            message.push(" (this note)")
+        }
+    }
+    calc.problems.push(Problem { undefined: .Some(source.name.clone()), note: from, line, message })
+    .Nothing
+}
+
+// The value of a variable, after those it needs. Without recursion, as there can be thousands in
+// a row.
+priv fn evaluate(mut calc: Calc, mut letters: vault.util.Letters, id: VariableId, fetch: |str, str| -> Result<Fetched, str>) -> Option<f64> {
+    let stack: Vec<Waiting> = []
+    if !calc.states.contains(number_of(id)) {
+        calc.states.insert(number_of(id), State.Busy)
+        stack.push(Waiting { id })
+    }
+    while !stack.is_empty() {
+        let top: u64 = stack.len() - 1
+        let here: VariableId = stack[top].id
+        let line: u64 = calc.notes[here.note].variables[here.index].line
+        let seen: u64 = stack[top].seen
+        let source: Option<Source> = .None
+        if calc.notes[here.note].variables[here.index].error.is_none() && seen < calc.notes[here.note].variables[here.index].formula.sources.len() {
+            source = .Some(calc.notes[here.note].variables[here.index].formula.sources[seen].clone())
+        }
+        if source is .Some(wanted) {
+            match look_up(mut calc, mut letters, here.note, wanted, line, fetch) {
+                .Nothing => stack[top].values.push(0.0),
+                .Problem => stack[top].failed = true,
+                .Variable(next) => {
+                    match calc.states.lookup(number_of(next)) {
+                        .None => {
+                            calc.states.insert(number_of(next), State.Busy)
+                            stack.push(Waiting { id: next })
+                            continue // Comes back to this source later.
+                        },
+                        .Some(.Done(value)) => stack[top].values.push(value),
+                        .Some(.Busy) => {
+                            stack[top].failed = true
+                            report_circle(mut calc, stack, next)
+                        },
+                        .Some(.Failed) => stack[top].failed = true,
+                    }
+                },
+            }
+            stack[top].seen += 1
+            continue
+        }
+        let result: Option<Result<f64, str>> = .None
+        if calc.notes[here.note].variables[here.index].error is .Some(message) {
+            result = .Some(.Err(message.clone()))
+        } else if !stack[top].failed {
+            result = .Some(compute(calc.notes[here.note].variables[here.index].formula, stack[top].values))
+        }
+        let again: Vec<u64> = calc.notes[here.note].variables[here.index].again.clone()
+        let name: str = calc.notes[here.note].variables[here.index].name.clone()
+        let state: State = .Failed
+        match result {
+            .Some(.Ok(value)) => {
+                if again.is_empty() {
+                    state = .Done(value)
+                }
+            },
+            .Some(.Err(message)) => problem(mut calc, here.note, line, message),
+            .None => {},
+        }
+        for other in again {
+            problem(mut calc, here.note, other, "\"$name\" is already defined on line $line")
+        }
+        calc.states.insert(number_of(here), state)
+        let _ = stack.pop() catch { NotFound { .. } => break }
+    }
+    if calc.states.lookup(number_of(id)) is .Some(.Done(value)) { .Some(value) } else { .None }
+}
+
+priv fn report_circle(mut calc: Calc, stack: [Waiting], first: VariableId) {
+    let start: u64 = 0
+    for i in 0..stack.len() {
+        if number_of(stack[i].id) == number_of(first) {
+            start = i
+            break
+        }
+    }
+    let names: Vec<str> = []
+    for i in start..stack.len() + 1 {
+        let id: VariableId = if i < stack.len() { stack[i].id } else { first }
+        let name: str = calc.notes[id.note].variables[id.index].name.clone()
+        if id.note == 0 {
+            names.push(name)
+        } else {
+            let file: str = file_name(calc.notes[id.note])
+            if file.ends_with(".md") {
+                file = file[0..file.len() - 3].clone()
+            }
+            names.push("[[$file]].$name")
+        }
+    }
+    let line: u64 = calc.notes[first.note].variables[first.index].line
+    let circle: str = std.text.join(names, " > ")
+    problem(mut calc, first.note, line, "circular: $circle")
+}
+
+priv fn add_edit(mut edits: Vec<Edit>, text: str, start: u64, end: u64, new: str) {
+    if text[start..end] != new {
+        edits.push(Edit { range: vault.util.Span { start, end }, text: new.clone() })
+    }
+}
+
+priv fn is_white(text: str, start: u64, end: u64) -> bool {
+    vault.util.skip_space(text, start, end) >= end
+}
+
+/// Calculates a note. `fetch` gets the key of the note that has a link, and the text between
+/// `[[` and `]]`. With any error, returns all of them instead of changes.
+pub fn calculate(key: str, text: str, fetch: |str, str| -> Result<Fetched, str>) -> Result<Outcome, Vec<str>> {
+    let letters = vault.util.Letters.new()
+    let calc = Calc { notes: [read_note(mut letters, key, text)] }
+    let outcome = Outcome {}
+
+    let found: Vec<LineProblem> = []
+    for i in 0..calc.notes[0].bad_lines.len() {
+        found.push(LineProblem { line: calc.notes[0].bad_lines[i].line, message: calc.notes[0].bad_lines[i].message.clone() })
+    }
+    if calc.notes[0].unclosed is .Some(line) {
+        found.push(LineProblem { line, message: NO_END.clone() })
+    }
+    for bad in found {
+        problem(mut calc, 0, bad.line, bad.message)
+    }
+    let removals: Vec<vault.util.Span> = calc.notes[0].stray.clone()
+    let count: u64 = calc.notes[0].variables.len()
+    for i in 0..count {
+        let value: Option<f64> = evaluate(mut calc, mut letters, VariableId { note: 0, index: i }, fetch)
+        for old in calc.notes[0].variables[i].old_results {
+            removals.push(old)
+        }
+        let .Some(number) = value else { continue }
+        let shown: str = format_number(number)
+        let slot: Slot = calc.notes[0].variables[i].slot
+        match slot {
+            .New(at) => {
+                let space: str = calc.notes[0].variables[i].space.clone()
+                add_edit(mut outcome.edits, text, at, at, "$space $ARROW $shown")
+            },
+            .Old(range) => {
+                let space: str = if is_white(text, range.start, range.end) { " " } else { "" }
+                add_edit(mut outcome.edits, text, range.start, range.end, "$space$shown")
+            },
+            .Nowhere => {},
+        }
+    }
+    let warnings: u64 = 0
+    let line: u64 = 1
+    let counted: u64 = 0
+    for part in regions(text) {
+        if part.table { continue }
+        for reference in references(mut letters, text, part.body) {
+            // The constant works in the text too. No variable can have its name.
+            let is_pi: bool = reference.source.link.is_none() && reference.source.name == "pi"
+            let known: bool = is_pi || calc.notes[0].names.contains(reference.source.name)
+            if reference.source.link.is_none() && reference.value.is_none() && !known {
+                warnings += 1
+                continue
+            }
+            for i in counted..reference.range.start {
+                if text.byte(i) == '\n' { line += 1 }
+            }
+            counted = reference.range.start
+            let value: Option<f64> = .None
+            if is_pi {
+                value = .Some(std.f64.PI)
+            } else {
+                match look_up(mut calc, mut letters, 0, reference.source, line, fetch) {
+                    .Variable(id) => value = evaluate(mut calc, mut letters, id, fetch),
+                    .Nothing => value = .Some(0.0),
+                    .Problem => {},
+                }
+            }
+            let .Some(number) = value else { continue }
+            let shown: str = format_number(number)
+            match reference.value {
+                // Before the closing bracket.
+                .None => add_edit(mut outcome.edits, text, reference.name_end, reference.range.end - 1, " = $shown"),
+                .Some(old) => {
+                    if is_white(text, old.start, old.end) {
+                        add_edit(mut outcome.edits, text, old.start, old.end, " $shown")
+                    } else {
+                        add_edit(mut outcome.edits, text, old.start, old.end, shown)
+                    }
+                },
+            }
+        }
+    }
+    let only_undefined: bool = true
+    for i in 0..calc.problems.len() {
+        if calc.problems[i].undefined.is_none() { only_undefined = false }
+    }
+    if !only_undefined { return .Err(messages(mut calc)) }
+    let listed: Set<str> = []
+    for i in 0..calc.problems.len() {
+        if calc.problems[i].undefined is .Some(name) {
+            if listed.insert(name.clone()) {
+                outcome.undefined.push(name.clone())
+            }
+        }
+    }
+    outcome.warnings = warnings
+    outcome.values = outcome.edits.len()
+    for range in removals {
+        outcome.edits.push(Edit { range, text: "" })
+    }
+    outcome.edits.sort_by { a, b => a.range.start.cmp(b.range.start) }
+    .Ok(outcome)
+}
+
+// The results of a line or a `{set ...}`, which starts at `offset`.
+priv fn clear_line(mut letters: vault.util.Letters, mut ranges: Vec<vault.util.Span>, line: str, offset: u64) {
+    if read_result(line) is .Some(result) {
+        if result is .Ok(r) {
+            ranges.push(vault.util.Span { start: r.start + offset, end: r.end + offset })
+        }
+        return
+    }
+    match read_line(mut letters, line, offset) {
+        .Err(_) => {},
+        .Ok(found) => {
+            let .Some(variable) = found else { return }
+            for old in variable.old_results {
+                ranges.push(old)
+            }
+            if variable.slot is .Old(number) {
+                let before: u64 = vault.util.skip_space_back(line, 0, number.start - offset)
+                while before >= ARROW.len() && line[before - ARROW.len()..before] == ARROW {
+                    before -= ARROW.len()
+                }
+                before = vault.util.skip_space_back(line, 0, before)
+                ranges.push(vault.util.Span { start: offset + before, end: number.end })
+            }
+        },
+    }
+}
+
+/// What to remove so that only the formulas and names are left, without results.
+pub fn clear(text: str) -> Vec<Edit> {
+    if !is_needed(text) { return [] }
+    let letters = vault.util.Letters.new()
+    let ranges: Vec<vault.util.Span> = []
+    let values: Vec<vault.util.Span> = []
+    for part in regions(text) {
+        if part.table {
+            for line in vault.util.lines_inclusive(text, part.body.start, part.body.end) {
+                clear_line(mut letters, mut ranges, text[line.start..line.end].clone(), line.start)
+            }
+        } else {
+            for setting in settings(text, part.body) {
+                clear_line(mut letters, mut ranges, text[setting.body.start..setting.body.end].clone(), setting.body.start)
+            }
+            for reference in references(mut letters, text, part.body) {
+                if reference.value.is_some() {
+                    values.push(vault.util.Span { start: reference.name_end, end: reference.range.end - 1 })
+                }
+            }
+        }
+    }
+    for value in values {
+        ranges.push(value)
+    }
+    ranges.sort_by { a, b => a.start.cmp(b.start) }
+    let edits: Vec<Edit> = []
+    for range in ranges {
+        edits.push(Edit { range, text: "" })
+    }
+    edits
+}
+
+/// Makes the changes, which must be in order.
+pub fn apply(text: str, edits: [Edit]) -> str {
+    let out: str = std.text.with_capacity(text.len() + edits.len() * 12)
+    let done: u64 = 0
+    for edit in edits {
+        out.push(text[done..edit.range.start])
+        out.push(edit.text)
+        done = edit.range.end
+    }
+    out.push(text[done..text.len()])
+    out
+}
+
+/// Where a place in the text is after the changes.
+pub fn moved(at: u64, edits: [Edit]) -> u64 {
+    let to: u64 = at
+    for edit in edits {
+        if at <= edit.range.start { break }
+        // Within a number that gets shorter, the place moves to its end.
+        let passed: u64 = std.num.min(at, edit.range.end) - edit.range.start
+        let inside: u64 = if at < edit.range.end { std.num.min(passed, edit.text.len()) } else { edit.text.len() }
+        to = to - passed + inside
+    }
+    to
+}
+
+/// A part of the text for counting words, without tables and with each value as one word.
+pub fn for_counting(text: str, within: vault.util.Span) -> str {
+    if !has_syntax(text) { return text[within.start..within.end].clone() }
+    let letters = vault.util.Letters.new()
+    let out: str = ""
+    let done: u64 = within.start
+    for part in regions(text) {
+        let words: Vec<vault.util.Span> = []
+        let with: str = "x"
+        if part.table {
+            words.push(vault.util.Span { start: part.start, end: part.end })
+            with = "\n"
+        } else {
+            for reference in references(mut letters, text, part.body) {
+                words.push(reference.range)
+            }
+            for setting in settings(text, part.body) {
+                words.push(setting.whole)
+            }
+            words.sort_by { a, b => a.start.cmp(b.start) }
+        }
+        for range in words {
+            if range.start < within.end && range.end > within.start {
+                out.push(text[done..std.num.max(range.start, done)])
+                out.push(with)
+                done = std.num.min(range.end, within.end)
+            }
+        }
+    }
+    out.push(text[done..within.end])
+    out
+}
+
+/// The variables of a note, also in a table that is still being written.
+pub fn variable_names(text: str) -> Vec<str> {
+    let names: Vec<str> = []
+    if !has_syntax(text) { return names }
+    let letters = vault.util.Letters.new()
+    let seen: Set<str> = []
+    for part in regions(text) {
+        let lines: Vec<vault.util.Span> = []
+        if part.table {
+            lines = vault.util.lines_inclusive(text, part.body.start, part.body.end)
+        } else {
+            for setting in settings(text, part.body) {
+                lines.push(setting.body)
+            }
+        }
+        for span in lines {
+            let line: str = text[span.start..span.end].clone()
+            if read_result(line).is_some() { continue }
+            match read_line(mut letters, line, 0) {
+                .Err(_) => {},
+                .Ok(found) => {
+                    if found is .Some(variable) {
+                        if seen.insert(variable.name.clone()) {
+                            names.push(variable.name.clone())
+                        }
+                    }
+                },
+            }
+        }
+    }
+    names
+}
+
+// ---- Suggestions ----
+
+/// What is wanted where something is being typed.
+@derive(Eq)
+pub enum Wanted {
+    Note
+    /// In this note, or in the one with this link.
+    Variable { link: Option<str> }
+}
+
+/// Something that is being typed, and could be completed.
+@derive(Eq)
+pub struct Typing {
+    pub wanted: Wanted
+    /// What has been typed so far, and the rest of the word after the cursor.
+    pub range: vault.util.Span
+    /// What still has to come after it, such as `}`.
+    pub ending: str
+    /// The variable that this line defines, which can't be used in it.
+    pub defines: Option<str>
+    /// In a formula or after `{`, so only what has a value makes sense.
+    pub is_formula: bool
+}
+
+// The name that ends a line, with the `[[note]].` before it.
+priv struct LastName {
+    // Where the link or else the name starts.
+    start: u64
+    name_start: u64
+    link: Option<str>
+}
+
+priv fn last_name(mut letters: vault.util.Letters, before: str) -> LastName {
+    let end: u64 = before.len()
+    let word: u64 = end
+    while word > 0 {
+        let p: u64 = vault.util.prev_start(before, word)
+        if !vault.util.is_word(vault.util.char_at(before, p)) { break }
+        word = p
+    }
+    let name_start: u64 = word
+    while name_start < end && !letters.starts_name(vault.util.char_at(before, name_start)) {
+        name_start += vault.util.char_len(before, name_start)
+    }
+    // "[[note]]." right before the name.
+    if name_start >= 3 && before.byte(name_start - 1) == '.' && before.byte(name_start - 2) == ']' && before.byte(name_start - 3) == ']' {
+        let inner: u64 = name_start - 3
+        while inner > 0 && before.byte(inner - 1) != '[' && before.byte(inner - 1) != ']' && before.byte(inner - 1) != '\n' {
+            inner -= 1
+        }
+        if inner < name_start - 3 && inner >= 2 && before.byte(inner - 1) == '[' && before.byte(inner - 2) == '[' {
+            return LastName { start: inner - 2, name_start, link: .Some(before[inner..name_start - 3].clone()) }
+        }
+    }
+    LastName { start: name_start, name_start, link: .None }
+}
+
+// What follows the name in `{name = value}`.
+priv fn is_rest_of_reference(text: str, from: u64) -> bool {
+    let i: u64 = skip_blank(text, from, text.len())
+    if i < text.len() && text.byte(i) == '=' {
+        i = brace_or_line_end(text, i + 1, text.len())
+    }
+    i < text.len() && text.byte(i) == '}'
+}
+
+/// What is being typed at this place, if it is a link, or a variable in a formula or after `{`.
+pub fn typing_at(text: str, at: u64) -> Option<Typing> {
+    let line: u64 = at
+    while line > 0 && text.byte(line - 1) != '\n' {
+        line -= 1
+    }
+    let before: str = text[line..at].clone()
+    // First what is quick to see, as this happens while typing.
+    let link: Option<u64> = .None
+    if (try std.text.rfind(before, "[[")) is .Ok(i) {
+        let rest: str = before[i + 2..before.len()].clone()
+        if !rest.contains("[") && !rest.contains("]") && !rest.contains("|") && !rest.contains("#") {
+            link = .Some(i + 2)
+        }
+    }
+    let letters = vault.util.Letters.new()
+    let last: LastName = last_name(mut letters, before)
+    let formula_start: u64 = match link {
+        .Some(start) => start - 2,
+        .None => last.start,
+    }
+    let lead: str = before[0..formula_start].clone()
+    let bracket: u64 = lead.len()
+    while bracket > 0 && is_blank(lead.byte(bracket - 1)) {
+        bracket -= 1
+    }
+    let after_bracket: bool = bracket > 0 && lead.byte(bracket - 1) == '{'
+    let setting: Option<vault.util.Span> = open_setting(before)
+    if link.is_none() && !after_bracket && !lead.contains("=") { return .None }
+
+    let in_region: Option<bool> = .None
+    for r in regions(text) {
+        if !r.table && r.body.start < at && at <= r.body.end { in_region = .Some(false) }
+        if r.table && r.body.start <= at && at <= r.body.end { in_region = .Some(true) }
+        if in_region.is_some() { break }
+    }
+    let .Some(in_table) = in_region else { return .None }
+    let defines: Option<str> = .None
+    // After the "=" of a definition.
+    let in_formula: bool = in_table || setting.is_some()
+    if !in_table && setting is .Some(name) {
+        if before[name.end..before.len()].contains(ARROW) { return .None }
+        defines = .Some(before[name.start..name.end].clone())
+    } else if in_table {
+        let split = split_line(before)
+        let is_comment: bool = split.slashes.is_some() || split.comment < before.len()
+        let .Some(equals) = next_byte(lead, 0, lead.len(), '=') else { return .None }
+        if is_comment || before.contains(ARROW) { return .None }
+        defines = .Some(vault.util.trim(lead[0..equals].clone()))
+    }
+    let is_formula: bool = in_formula || after_bracket
+    if link is .Some(start) {
+        let closed: bool = text[at..text.len()].starts_with("]]")
+        let ending: str = if closed { "" } else if is_formula { "]]." } else { "]]" }
+        return .Some(Typing {
+            wanted: .Note,
+            range: vault.util.Span { start: line + start, end: at },
+            ending,
+            defines,
+            is_formula,
+        })
+    }
+    if in_formula {
+        // Not after every operator, and not in numbers such as "2e5".
+        let in_word: bool = false
+        if !lead.is_empty() {
+            let c: u32 = vault.util.char_at(lead, vault.util.prev_start(lead, lead.len()))
+            in_word = c == '.' || c == '_' || std.text.is_alphanumeric(std.text.Char(c))
+        }
+        if in_word || (last.link.is_none() && last.name_start == before.len()) { return .None }
+    } else if !after_bracket {
+        return .None
+    }
+    let end: u64 = vault.util.word_end(text, at)
+    let closed: bool = in_formula || is_rest_of_reference(text, end)
+    .Some(Typing {
+        wanted: .Variable(last.link.clone()),
+        range: vault.util.Span { start: line + last.name_start, end },
+        ending: if closed { "" } else { "}" },
+        defines,
+        is_formula,
+    })
+}

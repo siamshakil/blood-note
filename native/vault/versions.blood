@@ -1,0 +1,316 @@
+/// Named versions of a note, and how they follow from each other. They are kept as plain text
+/// files in `.versions/<note>/` next to the note, with a list of them in `versions.json`.
+namespace vault.versions
+
+priv const FOLDER: str = ".versions"
+priv const LIST: str = "versions.json"
+// How the time is written in the list.
+priv const TIME: str = "%Y-%m-%d %H:%M"
+
+/// One saved version.
+@derive(Eq, std.Json)
+pub struct Version {
+    pub id: u32
+    pub name: str
+    /// The version it was made from.
+    pub parent: Option<u32>
+    pub saved: str
+    pub words: u64
+    priv file: str
+}
+
+// The part of `saved` between separators, as a number.
+priv fn number(part: str) -> Option<u64> {
+    let n: Option<u64> = try std.text.parse_u64(part)
+    n
+}
+
+/// When it was saved, such as `28 Dec 17:40`, or `28 Dec 2025` for another year.
+pub fn Version.time(v: Version, current_year: i32) -> str {
+    let parts: Vec<str> = v.saved.replace(" ", "-").replace(":", "-").split("-")
+    if parts.len() != 5 { return v.saved.clone() }
+    let .Some(year) = number(parts[0]) else { return v.saved.clone() }
+    let .Some(month) = number(parts[1]) else { return v.saved.clone() }
+    let .Some(day) = number(parts[2]) else { return v.saved.clone() }
+    let .Some(hour) = number(parts[3]) else { return v.saved.clone() }
+    let .Some(minute) = number(parts[4]) else { return v.saved.clone() }
+    if year > 9999 || month < 1 || month > 12 || day < 1 || hour > 23 || minute > 59 { return v.saved.clone() }
+    let m: std.time.Month = std.time.Month(month.to_u8())
+    if day > std.time.days_in_month(year.to_i64().to_i32(), m).to_u64() { return v.saved.clone() }
+    let name: str = std.time.month_short(m)
+    if year.to_i64() == current_year.to_i64() {
+        let h: str = if hour < 10 { "0$hour" } else { "$hour" }
+        let min: str = if minute < 10 { "0$minute" } else { "$minute" }
+        "$day $name $h:$min"
+    } else {
+        "$day $name $year"
+    }
+}
+
+@derive(Eq, std.Json)
+priv struct List {
+    // The version that the note's text follows from.
+    current: Option<u32> = .None
+    versions: Vec<Version>
+}
+
+/// A line of the tree.
+@derive(Copy, Eq)
+pub struct Row {
+    pub id: u32
+    /// How far it is moved to the right. Only branches are, so that a long row of versions
+    /// doesn't need more space.
+    pub depth: u64
+    /// The line of its parent.
+    pub parent: Option<u64>
+}
+
+/// The versions of one note.
+pub struct History {
+    priv folder: str
+    priv list: List
+}
+
+priv fn folder_of(note: str) -> str {
+    let beside: str = vault.util.join(vault.util.parent(note) ?? "", FOLDER)
+    vault.util.join(beside, vault.util.file_name(note) ?? "")
+}
+
+/// The versions of a note. Nothing is created before there is one.
+pub fn History.open(note: str) -> History needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let folder: str = folder_of(note)
+    let path: str = vault.util.join(folder, LIST)
+    let list = List { versions: [] }
+    match try std.sys.Fs.read(path) {
+        .Ok(bytes) => list = std.json.decode<List>(std.text.from_utf8_slice(bytes)?)?,
+        .Err(e) => {
+            if !(e.kind is .NotFound) { fail e.clone() }
+        },
+    }
+    History { folder, list }
+}
+
+/// Whether there is no version.
+pub fn History.is_empty(h: History) -> bool { h.list.versions.is_empty() }
+
+/// The version that the note's text follows from.
+pub fn History.current(h: History) -> Option<u32> { h.list.current }
+
+/// The version with this number.
+pub fn History.get(h: History, id: u32) -> Option<Version> {
+    for v in h.list.versions {
+        if v.id == id { return .Some(v.clone()) }
+    }
+    .None
+}
+
+/// The text of a version.
+pub fn History.text(h: History, id: u32) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let .Some(version) = h.get(id) else { fail std.sys.IoError { kind: .NotFound, path: h.folder.clone() } }
+    std.sys.Fs.read_text(vault.util.join(h.folder, version.file))?
+}
+
+/// Whether one of the versions has this text.
+pub fn History.has(h: History, text: str) -> bool needs { std.sys.Fs } {
+    for v in h.list.versions {
+        let saved: Option<str> = try h.text(v.id)
+        if saved is .Some(s) && s == text { return true }
+    }
+    false
+}
+
+priv fn next_id(h: History) -> u32 {
+    let highest: u32 = 0
+    for v in h.list.versions {
+        if v.id > highest {
+            highest = v.id
+        }
+    }
+    highest + 1
+}
+
+/// The name for the next version if it is given none.
+pub fn History.next_name(h: History) -> str {
+    let id: u32 = next_id(h)
+    "Version $id"
+}
+
+// A name that Windows accepts. The number in front makes it the only one.
+priv fn file_name(id: u32, name: str) -> str {
+    let kept: str = ""
+    let i: u64 = 0
+    let count: u64 = 0
+    while i < name.len() && count < 60 {
+        let c: u32 = vault.util.char_at(name, i)
+        let n: u64 = vault.util.char_len(name, i)
+        let bad: bool = c < 32 || (c >= 127 && c < 160) || c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'
+        if bad {
+            kept.push("_")
+        } else {
+            kept.push(name[i..i + n])
+        }
+        i += n
+        count += 1
+    }
+    let trimmed: str = vault.util.trim(kept)
+    "$id $trimmed.md"
+}
+
+priv fn create_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .CreateNew)?
+    let written = try std.sys.Fs.write_all(fd, std.bytes.of_str(text))
+    std.sys.Fs.close(move fd)?
+    if written is .Err(e) { fail e.clone() }
+}
+
+/// Saves a text as a new version, following from the current one.
+pub fn History.add(mut h: History, name: str, text: str, words: u64, now: std.time.DateTime) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(h.folder)?
+    let id: u32 = next_id(h)
+    let file: str = file_name(id, name)
+    let path: str = vault.util.join(h.folder, file)
+    create_new(path, text)?
+    let list: List = h.list.clone()
+    list.versions.push(Version {
+        id,
+        name: name.clone(),
+        parent: list.current,
+        saved: std.time.format_civil(now, TIME),
+        words,
+        file,
+    })
+    list.current = .Some(id)
+    match try store(mut h, move list) {
+        .Ok(_) => {},
+        .Err(e) => {
+            // The list's error is the one to report, as in TempoWriter.
+            let _ = try std.sys.Fs.remove(path)
+            fail e.clone()
+        },
+    }
+    id
+}
+
+/// The note's text now follows from this version.
+pub fn History.set_current(mut h: History, id: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let list: List = h.list.clone()
+    list.current = .Some(id)
+    store(mut h, move list)?
+}
+
+/// Gives a version another name. Its file keeps the old one.
+pub fn History.rename(mut h: History, id: u32, name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let list: List = h.list.clone()
+    for i in 0..list.versions.len() {
+        if list.versions[i].id == id {
+            list.versions[i].name = name.clone()
+            break
+        }
+    }
+    store(mut h, move list)?
+}
+
+/// Deletes a version. Those made from it then follow from its parent.
+pub fn History.delete(mut h: History, id: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(version) = h.get(id) else { return }
+    let list = List { current: h.list.current, versions: [] }
+    for v in h.list.versions {
+        if v.id == id { continue }
+        let kept: Version = v.clone()
+        if kept.parent == .Some(id) {
+            kept.parent = version.parent
+        }
+        list.versions.push(kept)
+    }
+    if list.current == .Some(id) {
+        list.current = version.parent
+    }
+    store(mut h, move list)?
+    std.sys.Fs.remove(vault.util.join(h.folder, version.file))?
+}
+
+// Replaces the list in one step, so there is a complete one at any moment.
+priv fn store(mut h: History, move list: List) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let new: str = vault.util.join(h.folder, "versions.new")
+    // The text of an encoded list is always good JSON.
+    let json: str = std.json.encode(list)
+    let pretty: str = std.json.format_pretty(json) catch { std.json.Bad { .. } => json.clone() }
+    std.sys.write_text(new, pretty)?
+    std.sys.Fs.rename(new, vault.util.join(h.folder, LIST))?
+    h.list = list
+}
+
+// How many versions were made from this one.
+priv fn children(versions: [Version], id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for v in versions {
+        if v.parent == .Some(id) {
+            out.push(v.id)
+        }
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Next {
+    id: u32
+    depth: u64
+    parent: Option<u64>
+}
+
+/// The versions as a tree, each one below the one it was made from.
+pub fn History.rows(h: History) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let next: Vec<Next> = []
+    let ids: Set<u32> = []
+    for v in h.list.versions {
+        ids.insert(v.id)
+    }
+    let count: u64 = h.list.versions.len()
+    for i in 0..count {
+        let j: u64 = count - 1 - i
+        let parent: Option<u32> = h.list.versions[j].parent
+        let is_root: bool = true
+        if parent is .Some(p) {
+            is_root = !ids.contains(p)
+        }
+        if is_root {
+            next.push(Next { id: h.list.versions[j].id, depth: 0, parent: .None })
+        }
+    }
+    while !next.is_empty() {
+        let here: Next = next.pop() catch { NotFound { .. } => break }
+        let row: u64 = rows.len()
+        rows.push(Row { id: here.id, depth: here.depth, parent: here.parent })
+        let made: Vec<u32> = children(h.list.versions, here.id)
+        let depth: u64 = here.depth + if made.len() > 1 { 1 } else { 0 }
+        for i in 0..made.len() {
+            next.push(Next { id: made[made.len() - 1 - i], depth, parent: .Some(row) })
+        }
+    }
+    rows
+}
+
+/// Everything that is kept for a note.
+pub fn files(note: str) -> Vec<str> needs { std.sys.Fs } {
+    let folder: str = folder_of(note)
+    let out: Vec<str> = []
+    let found = try std.sys.Fs.list(folder)
+    let .Ok(entries) = found else { return out }
+    for entry in entries {
+        let path: str = vault.util.join(folder, entry.name)
+        if vault.util.is_file(path) {
+            out.push(path)
+        }
+    }
+    out.sort_by { a, b => vault.util.compare_paths(a, b) }
+    out
+}
+
+/// Keeps the versions with a note that got another name in the same folder.
+pub fn note_renamed(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let old: str = folder_of(from)
+    let new: str = folder_of(to)
+    if vault.util.same_path(old, new) || !vault.util.is_dir(old) { return }
+    std.sys.Fs.rename(old, new)?
+}

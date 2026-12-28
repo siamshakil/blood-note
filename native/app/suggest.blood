@@ -1,0 +1,122 @@
+namespace app
+
+// The box of suggestions for links and variables, under the word being typed.
+
+pub const SUGGEST_W: f32 = 300.0
+pub const SUGGEST_ROW: f32 = 27.0
+
+// Only a line with one of these can have something to suggest, which is quick to see.
+priv fn may_suggest(mut s: app.App, i: u64) -> bool {
+    let caret = s.tabs[i].ed.caret()
+    let para = s.tabs[i].ed.para_at(caret)
+    let start = s.tabs[i].ed.para_start(para)
+    let before = s.tabs[i].ed.slice(core.TextRange { start, end: caret })
+    before.contains("[[") || before.contains("{") || before.contains("=")
+}
+
+priv fn open_docs(mut s: app.App) -> Vec<vault.suggest.Doc> {
+    s.sync_all()
+    let out: Vec<vault.suggest.Doc> = []
+    for i in 0..s.tabs.len() {
+        let t = s.tabs[i].doc
+        let path: Option<str> = .None
+        if t.path is .Some(p) { path = .Some(p.clone()) }
+        out.push(vault.suggest.Doc { id: t.id, path, name: t.name(), text: t.text.clone() })
+    }
+    out
+}
+
+/// Works out what fits at the cursor of a tab. An open box stays open if it still has something.
+pub fn App.suggest_at_cursor(mut s: app.App, i: u64) needs { std.sys.Fs } {
+    let was_open = s.suggestions.is_some()
+    s.suggestions = .None
+    let sel = s.tabs[i].ed.selection()
+    if sel.end > sel.start || !may_suggest(mut s, i) { return }
+    let docs = open_docs(mut s)
+    s.finder.begin()
+    s.suggestions = vault.suggest.suggest(docs.view_of(), i, s.tabs[i].ed.caret(), was_open, mut s.finder)
+}
+
+/// Whether the box is for the document with this id.
+pub fn App.suggests_for(s: app.App, id: u64) -> bool {
+    s.suggestions is .Some(found) && found.doc == id
+}
+
+pub fn App.select_suggestion(mut s: app.App, down: bool) {
+    let .Some(found) = std.mem.take(mut s.suggestions) else { return }
+    let n = found.items.len()
+    found.selected = (found.selected + if down { 1u64 } else { n - 1 }) % n
+    s.suggestions = .Some(found)
+}
+
+/// Whether Enter would take the suggestion, and not only start a new line.
+pub fn App.suggestion_is_new(mut s: app.App) -> bool {
+    let docs = open_docs(mut s)
+    let .Some(found) = s.suggestions else { return false }
+    vault.suggest.is_new(docs.view_of(), found)
+}
+
+/// Writes a suggestion into the note.
+pub fn App.accept_suggestion(mut s: app.App, index: u64) needs { std.sys.Fs, editor.Measure } {
+    let .Some(found) = std.mem.take(mut s.suggestions) else { return }
+    let .Some(i) = s.index_of(found.doc) else { return }
+    if index >= found.items.len() { return }
+    found.selected = index
+    s.sync(i)
+    let .Some(accepted) = vault.suggest.accept(s.tabs[i].doc.text, found) else { return }
+    let insert: str = found.items[index].insert.clone()
+    s.tabs[i].ed.replace(core.TextRange { start: found.range.start, end: found.range.end }, insert)
+    s.tabs[i].ed.set_selection(accepted.cursor, accepted.cursor)
+    s.typed_in(i)
+    s.sync(i)
+    s.focus = .Some(.Editor)
+    s.reveal(i, accepted.cursor)
+    // After "]]." comes a variable in that note.
+    if accepted.again { s.suggest_at_cursor(i) }
+}
+
+pub fn App.accept_selected(mut s: app.App) needs { std.sys.Fs, editor.Measure } {
+    let .Some(found) = s.suggestions else { return }
+    let index = found.selected
+    s.accept_suggestion(index)
+}
+
+priv fn box_height(n: u64) -> f32 { n.to_f64().to_f32() * SUGGEST_ROW + 10.0 }
+
+/// Where the box goes: under the word, else above it.
+pub fn App.place_suggestions(mut s: app.App) needs { editor.Measure } {
+    let .Some(found) = s.suggestions else { return }
+    let id = found.doc
+    let start = found.range.start
+    let h = box_height(found.items.len())
+    for pane in s.panes() {
+        if s.tabs[pane.tab].doc.id != id { continue }
+        let area = s.text_area(pane)
+        let word = s.tabs[pane.tab].ed.rect_of(start)
+        let x = std.f32.clamp(area.x + word.x - 14.0, 4.0, std.f32.max(s.width - SUGGEST_W - 4.0, 4.0))
+        let y = area.y + word.y + word.h + 2.0
+        if y + h > s.height - BOTTOM_H && area.y + word.y - h - 2.0 > 0.0 { y = area.y + word.y - h - 2.0 }
+        s.suggest_box = rect(x, y, SUGGEST_W, h)
+    }
+}
+
+/// Whether the mouse is on the box.
+pub fn App.over_suggestions(s: app.App) -> bool {
+    let at = s.suggest_box
+    s.suggestions.is_some() && s.mouse_x >= at.x && s.mouse_x < at.x + at.w && s.mouse_y >= at.y && s.mouse_y < at.y + at.h
+}
+
+pub fn suggestion_items(s: app.App, mut out: Vec<app.Item>) {
+    let .Some(found) = s.suggestions else { return }
+    let p = s.theme.palette()
+    let at = s.suggest_box
+    out.push(Item.Panel { at, fill: p.popup, radius: 10.0, shadow: 18.0, edge: 1.0 })
+    for i in 0..found.items.len() {
+        let item = found.items[i]
+        let y = at.y + 5.0 + i.to_f64().to_f32() * SUGGEST_ROW
+        out.push(Item.Press { button: app.Btn {
+            at: rect(at.x + 5.0, y, at.w - 10.0, SUGGEST_ROW), label: "${item.label} ${item.detail}", text: item.label.clone(), hint: item.detail.clone(),
+            command: .Some(.AcceptSuggestion { index: i }), style: .TreeRow, on: i == found.selected,
+        } })
+    }
+}

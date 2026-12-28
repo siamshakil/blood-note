@@ -1,0 +1,689 @@
+// The patience and Myers diffs of the `similar` crate 3.3.0, which TempoWriter uses, over
+// interned ids. Ported step by step, so the changes and their counts are the same.
+namespace core.diff
+
+@derive(Copy, Eq)
+enum Tag {
+    Equal
+    Delete
+    Insert
+    Replace
+}
+
+// One step. A part that is not used by the tag has length 0.
+@derive(Copy)
+struct Op {
+    tag: Tag
+    old: u64
+    old_len: u64
+    new: u64
+    new_len: u64
+}
+
+priv fn equal_op(old: u64, new: u64, len: u64) -> Op {
+    Op { tag: .Equal, old, old_len: len, new, new_len: len }
+}
+
+priv fn delete_op(old: u64, len: u64, new: u64) -> Op {
+    Op { tag: .Delete, old, old_len: len, new, new_len: 0 }
+}
+
+priv fn insert_op(old: u64, new: u64, len: u64) -> Op {
+    Op { tag: .Insert, old, old_len: 0, new, new_len: len }
+}
+
+// A range in each of the two sequences.
+@derive(Copy)
+struct Box2 {
+    a0: u64
+    a1: u64
+    b0: u64
+    b1: u64
+}
+
+priv fn expired(deadline: u64) -> bool needs { std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    now > deadline
+}
+
+priv fn prefix_len(old: [u64], a0: u64, a1: u64, new: [u64], b0: u64, b1: u64) -> u64 {
+    if a1 <= a0 || b1 <= b0 { return 0 }
+    let max = std.num.min(a1 - a0, b1 - b0)
+    let n: u64 = 0
+    while n < max && new[b0 + n] == old[a0 + n] { n += 1 }
+    n
+}
+
+priv fn suffix_len(old: [u64], a0: u64, a1: u64, new: [u64], b0: u64, b1: u64) -> u64 {
+    if a1 <= a0 || b1 <= b0 { return 0 }
+    let max = std.num.min(a1 - a0, b1 - b0)
+    let n: u64 = 0
+    while n < max && new[b1 - 1 - n] == old[a1 - 1 - n] { n += 1 }
+    n
+}
+
+// ---- Shortcuts before the search ----
+
+// Both sides are long and clearly different at both ends.
+priv fn should_scan(old: [u64], new: [u64], r: Box2, deadline: u64) -> bool needs { std.sys.Clock } {
+    if expired(deadline) { return false }
+    let old_len = r.a1 - r.a0
+    let new_len = r.b1 - r.b0
+    if old_len < 512 || new_len < 512 || old_len * new_len < 128 * 1024 { return false }
+    if new[r.b0] == old[r.a0] || new[r.b1 - 1] == old[r.a1 - 1] { return false }
+    for skip in 1..9u64 {
+        if new[r.b0 + skip] == old[r.a0]
+            || new[r.b0] == old[r.a0 + skip]
+            || new[r.b1 - 1 - skip] == old[r.a1 - 1]
+            || new[r.b1 - 1] == old[r.a1 - 1 - skip] { return false }
+    }
+    true
+}
+
+// Almost nothing in common: one side replaces the other without searching.
+priv fn replace_fast_path(old: [u64], new: [u64], r: Box2, mut ops: Vec<Op>, deadline: u64) -> bool needs { std.sys.Clock } {
+    if !should_scan(old, new, r, deadline) { return false }
+    let old_len = r.a1 - r.a0
+    let new_len = r.b1 - r.b0
+    let budget = std.num.clamp(std.num.min(old_len, new_len) / 1024, 1, 64)
+    let present: Set<u64> = Set.new()
+    for i in r.a0..r.a1 {
+        if (i - r.a0) % 1024 == 0 && expired(deadline) { return false }
+        let _ = present.insert(old[i])
+    }
+    let common: u64 = 0
+    for i in r.b0..r.b1 {
+        if (i - r.b0) % 1024 == 0 && expired(deadline) { return false }
+        if present.contains(new[i]) {
+            common += 1
+            if common > budget { return false }
+        }
+    }
+    ops.push(delete_op(r.a0, old_len, r.b0))
+    ops.push(insert_op(r.a0, r.b0, new_len))
+    true
+}
+
+const NO_MATCH: u64 = 0xFFFF_FFFF_FFFF_FFFF
+
+// 0 to discard, 1 to keep, 2 to look at what is around it.
+priv fn record_actions(ids: Vec<u64>, opposite: Vec<u64>) -> Vec<u8> {
+    let limit = std.num.clamp(std.u64.isqrt(ids.len()), 1, 1024)
+    let out: Vec<u8> = []
+    for id in ids {
+        let action: u8 = 0
+        if id != NO_MATCH {
+            let count = opposite[id]
+            if count > 0 { action = if count < limit { 1 } else { 2 } }
+        }
+        out.push(action)
+    }
+    out
+}
+
+@derive(Copy)
+struct Run {
+    discards: u64
+    investigates: u64
+}
+
+// Counts up to 100 records on one side of `index`, until one that is kept.
+priv fn scan_run(actions: Vec<u8>, index: u64, forward: bool) -> Run {
+    let run = Run { discards: 0, investigates: 0 }
+    let available = if forward { actions.len() - index - 1 } else { index }
+    for step in 0..std.num.min(available, 100) {
+        let at = if forward { index + 1 + step } else { index - 1 - step }
+        if actions[at] == 0 {
+            run.discards += 1
+        } else if actions[at] == 2 {
+            run.investigates += 1
+        } else {
+            break
+        }
+    }
+    run
+}
+
+priv fn keep_record(actions: Vec<u8>, index: u64) -> bool {
+    if actions[index] == 0 { return false }
+    if actions[index] == 1 { return true }
+    let left = scan_run(actions, index, false)
+    if left.discards == 0 { return true }
+    let right = scan_run(actions, index, true)
+    if right.discards == 0 { return true }
+    let discards = left.discards + right.discards
+    let investigates = left.investigates + right.investigates + 1
+    !(investigates * 4 < investigates + discards)
+}
+
+// The records that have a counterpart, and where each of them was.
+struct Reduced {
+    values: Vec<u64>
+    indices: Vec<u64>
+}
+
+priv fn reduce(ids: Vec<u64>, opposite: Vec<u64>, start: u64, deadline: u64, mut out: Reduced) -> bool needs { std.sys.Clock } {
+    let actions = record_actions(ids, opposite)
+    for offset in 0..ids.len() {
+        if offset % 1024 == 0 && expired(deadline) { return false }
+        if keep_record(actions, offset) {
+            out.values.push(ids[offset])
+            out.indices.push(start + offset)
+        }
+    }
+    true
+}
+
+// ---- Myers ----
+
+// Removes common ends and searches what is left.
+priv fn myers_trimmed(old: [u64], new: [u64], r: Box2, mut ops: Vec<Op>, deadline: u64, heuristic: bool) needs { std.sys.Clock } {
+    let prefix = prefix_len(old, r.a0, r.a1, new, r.b0, r.b1)
+    let suffix = suffix_len(old, r.a0 + prefix, r.a1, new, r.b0 + prefix, r.b1)
+    let inner = Box2 { a0: r.a0 + prefix, a1: r.a1 - suffix, b0: r.b0 + prefix, b1: r.b1 - suffix }
+    myers_pretrimmed(old, new, r, inner, mut ops, deadline, heuristic)
+}
+
+priv fn myers_pretrimmed(old: [u64], new: [u64], r: Box2, inner: Box2, mut ops: Vec<Op>, deadline: u64, heuristic: bool) needs { std.sys.Clock } {
+    let prefix = inner.a0 - r.a0
+    let suffix = r.a1 - inner.a1
+    if prefix > 0 { ops.push(equal_op(r.a0, r.b0, prefix)) }
+    let n = inner.a1 - inner.a0
+    let m = inner.b1 - inner.b0
+    if n == 0 {
+        if m > 0 { ops.push(insert_op(inner.a0, inner.b0, m)) }
+    } else if m == 0 {
+        ops.push(delete_op(inner.a0, n, inner.b0))
+    } else {
+        let max_d = max_d(n, m)
+        let vf: Vec<u64> = Vec.filled(2 * max_d, 0)
+        let vb: Vec<u64> = Vec.filled(2 * max_d, 0)
+        conquer(old, new, inner, mut vf, mut vb, mut ops, deadline, heuristic)
+    }
+    if suffix > 0 { ops.push(equal_op(r.a1 - suffix, r.b1 - suffix, suffix)) }
+}
+
+// The default entrance, which first leaves out records that can't match.
+priv fn myers(old: [u64], new: [u64], r: Box2, mut ops: Vec<Op>, deadline: u64) needs { std.sys.Clock } {
+    if expired(deadline) {
+        myers_trimmed(old, new, r, mut ops, deadline, true)
+        return
+    }
+    let prefix = prefix_len(old, r.a0, r.a1, new, r.b0, r.b1)
+    let suffix = suffix_len(old, r.a0 + prefix, r.a1, new, r.b0 + prefix, r.b1)
+    let inner = Box2 { a0: r.a0 + prefix, a1: r.a1 - suffix, b0: r.b0 + prefix, b1: r.b1 - suffix }
+    if !should_scan(old, new, inner, deadline) {
+        myers_pretrimmed(old, new, r, inner, mut ops, deadline, true)
+        return
+    }
+    let by_value: Map<u64, u64> = Map.new()
+    let old_values: Vec<u64> = []
+    let old_counts: Vec<u64> = []
+    let new_counts: Vec<u64> = []
+    let new_values: Vec<u64> = []
+    for i in inner.a0..inner.a1 {
+        if (i - inner.a0) % 1024 == 0 && expired(deadline) {
+            myers_pretrimmed(old, new, r, inner, mut ops, deadline, true)
+            return
+        }
+        let id: u64 = 0
+        if by_value.lookup(old[i]) is .Some(known) {
+            id = known
+        } else {
+            id = old_counts.len()
+            by_value.insert(old[i], id)
+            old_counts.push(0)
+            new_counts.push(0)
+        }
+        old_counts[id] += 1
+        old_values.push(id)
+    }
+    for i in inner.b0..inner.b1 {
+        if (i - inner.b0) % 1024 == 0 && expired(deadline) {
+            myers_pretrimmed(old, new, r, inner, mut ops, deadline, true)
+            return
+        }
+        let id = by_value.lookup(new[i]) ?? NO_MATCH
+        if id != NO_MATCH { new_counts[id] += 1 }
+        new_values.push(id)
+    }
+    let a = Reduced { values: [], indices: [] }
+    let b = Reduced { values: [], indices: [] }
+    if !reduce(old_values, new_counts, inner.a0, deadline, mut a)
+        || !reduce(new_values, old_counts, inner.b0, deadline, mut b)
+        || (a.indices.len() == inner.a1 - inner.a0 && b.indices.len() == inner.b1 - inner.b0) {
+        myers_pretrimmed(old, new, r, inner, mut ops, deadline, true)
+        return
+    }
+    myers_reduced(r, inner, a, b, mut ops, deadline)
+}
+
+// Where the whole sequences have been covered up to.
+@derive(Copy)
+struct Cursors {
+    old: u64
+    new: u64
+}
+
+priv fn emit_gaps(mut at: Cursors, old_anchor: u64, new_anchor: u64, mut ops: Vec<Op>) {
+    if at.old < old_anchor {
+        ops.push(delete_op(at.old, old_anchor - at.old, at.new))
+        at.old = old_anchor
+    }
+    if at.new < new_anchor {
+        ops.push(insert_op(at.old, at.new, new_anchor - at.new))
+        at.new = new_anchor
+    }
+}
+
+priv fn myers_reduced(r: Box2, inner: Box2, a: Reduced, b: Reduced, mut ops: Vec<Op>, deadline: u64) needs { std.sys.Clock } {
+    let prefix = inner.a0 - r.a0
+    let suffix = r.a1 - inner.a1
+    if prefix > 0 { ops.push(equal_op(r.a0, r.b0, prefix)) }
+    let found: Vec<Op> = []
+    let whole = Box2 { a0: 0, a1: a.values.len(), b0: 0, b1: b.values.len() }
+    myers_trimmed(a.values.view_of(), b.values.view_of(), whole, mut found, deadline, true)
+    let at = Cursors { old: inner.a0, new: inner.b0 }
+    for op in found {
+        if op.tag != .Equal { continue }
+        let offset: u64 = 0
+        while offset < op.old_len {
+            let old_anchor = a.indices[op.old + offset]
+            let new_anchor = b.indices[op.new + offset]
+            emit_gaps(mut at, old_anchor, new_anchor, mut ops)
+            let run: u64 = 1
+            while offset + run < op.old_len
+                && a.indices[op.old + offset + run] == old_anchor + run
+                && b.indices[op.new + offset + run] == new_anchor + run {
+                run += 1
+            }
+            ops.push(equal_op(old_anchor, new_anchor, run))
+            at.old = old_anchor + run
+            at.new = new_anchor + run
+            offset += run
+        }
+    }
+    emit_gaps(mut at, inner.a1, inner.b1, mut ops)
+    if suffix > 0 { ops.push(equal_op(r.a1 - suffix, r.b1 - suffix, suffix)) }
+}
+
+priv fn max_d(n: u64, m: u64) -> u64 { (n + m + 1) / 2 + 1 }
+
+priv fn conquer(old: [u64], new: [u64], range: Box2, mut vf: Vec<u64>, mut vb: Vec<u64>, mut ops: Vec<Op>, deadline: u64, heuristic: bool) needs { std.sys.Clock } {
+    let r = range
+    let prefix = prefix_len(old, r.a0, r.a1, new, r.b0, r.b1)
+    if prefix > 0 { ops.push(equal_op(r.a0, r.b0, prefix)) }
+    r.a0 += prefix
+    r.b0 += prefix
+    let suffix = suffix_len(old, r.a0, r.a1, new, r.b0, r.b1)
+    let suffix_old = r.a1 - suffix
+    let suffix_new = r.b1 - suffix
+    r.a1 -= suffix
+    r.b1 -= suffix
+    while r.a0 < r.a1 && r.b0 < r.b1 {
+        let a_before = r.a0
+        let b_before = r.b0
+        front_anchor(old, new, mut r, mut ops, deadline)
+        if r.a0 == a_before && r.b0 == b_before { break }
+    }
+    let n = r.a1 - r.a0
+    let m = r.b1 - r.b0
+    if n == 0 && m == 0 {
+    } else if m == 0 {
+        ops.push(delete_op(r.a0, n, r.b0))
+    } else if n == 0 {
+        ops.push(insert_op(r.a0, r.b0, m))
+    } else if small_side_exact(old, new, r, mut ops, deadline) {
+    } else if middle_snake(old, new, r, mut vf, mut vb, deadline, heuristic) is .Some(split) {
+        let left = Box2 { a0: r.a0, a1: split.old, b0: r.b0, b1: split.new }
+        let right = Box2 { a0: split.old, a1: r.a1, b0: split.new, b1: r.b1 }
+        conquer(old, new, left, mut vf, mut vb, mut ops, deadline, split.left_heuristic)
+        conquer(old, new, right, mut vf, mut vb, mut ops, deadline, split.right_heuristic)
+    } else {
+        ops.push(delete_op(r.a0, n, r.b0))
+        ops.push(insert_op(r.a0, r.b0, m))
+    }
+    if suffix > 0 { ops.push(equal_op(suffix_old, suffix_new, suffix)) }
+}
+
+// A long common run right after a few extra records at the start is taken at once.
+priv fn front_anchor(old: [u64], new: [u64], mut r: Box2, mut ops: Vec<Op>, deadline: u64) needs { std.sys.Clock } {
+    let old_len = r.a1 - r.a0
+    let new_len = r.b1 - r.b0
+    if old_len <= 96 || new_len <= 96 { return }
+    if std.num.max(old_len, new_len) < std.num.min(old_len, new_len) * 2 { return }
+    // Only the longer side is skipped. Both are never of the same length here.
+    let insert = new_len > old_len
+    let best_skip: u64 = 0
+    let best_common: u64 = 0
+    for skip in 1..5u64 {
+        if expired(deadline) { return }
+        let a = r.a0 + (if insert { 0 } else { skip })
+        let b = r.b0 + (if insert { skip } else { 0 })
+        if new[b] != old[a] { continue }
+        let max = std.num.min(r.a1 - a, r.b1 - b)
+        let common: u64 = 0
+        while common < max {
+            if common % 1024 == 0 && expired(deadline) { return }
+            if new[b + common] != old[a + common] { break }
+            common += 1
+        }
+        if common >= 96 {
+            if common >= 768 {
+                best_skip = skip
+                best_common = common
+                break
+            }
+            // Longer is better, then a shorter skip.
+            if common > best_common {
+                best_skip = skip
+                best_common = common
+            }
+        }
+    }
+    if best_skip == 0 { return }
+    let old_skip = if insert { 0 } else { best_skip }
+    let new_skip = if insert { best_skip } else { 0 }
+    if insert {
+        ops.push(insert_op(r.a0, r.b0, new_skip))
+    } else {
+        ops.push(delete_op(r.a0, old_skip, r.b0))
+    }
+    ops.push(equal_op(r.a0 + old_skip, r.b0 + new_skip, best_common))
+    r.a0 += old_skip + best_common
+    r.b0 += new_skip + best_common
+}
+
+// An exact table search when one side is tiny and the other long.
+// `i` walks the short side and `j` the long one.
+priv fn small_side_exact(old: [u64], new: [u64], r: Box2, mut ops: Vec<Op>, deadline: u64) -> bool needs { std.sys.Clock } {
+    if expired(deadline) { return false }
+    let old_len = r.a1 - r.a0
+    let new_len = r.b1 - r.b0
+    let small = std.num.min(old_len, new_len)
+    let large = std.num.max(old_len, new_len)
+    if small == 0 || small > 64 || large < 512 || old_len * new_len > 64_000_000 { return false }
+    let short_is_old = old_len <= new_len
+    let short: [u64] = if short_is_old { old[r.a0..r.a1] } else { new[r.b0..r.b1] }
+    let long: [u64] = if short_is_old { new[r.b0..r.b1] } else { old[r.a0..r.a1] }
+    let n = small
+    let m = large
+    let width = m + 1
+    let dp: Vec<u8> = Vec.filled((n + 1) * width, 0)
+    for back in 0..n {
+        let i = n - 1 - back
+        if expired(deadline) { return false }
+        let row = i * width
+        let next = (i + 1) * width
+        for behind in 0..m {
+            let j = m - 1 - behind
+            if j % 1024 == 0 && expired(deadline) { return false }
+            dp[row + j] = if long[j] == short[i] {
+                dp[next + j + 1] + 1
+            } else {
+                std.num.max(dp[next + j], dp[row + j + 1])
+            }
+        }
+    }
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < n && j < m {
+        if long[j] == short[i] && dp[i * width + j] == dp[(i + 1) * width + j + 1] + 1 {
+            let start_i = i
+            let start_j = j
+            while i < n && j < m && long[j] == short[i] && dp[i * width + j] == dp[(i + 1) * width + j + 1] + 1 {
+                i += 1
+                j += 1
+            }
+            let a = r.a0 + (if short_is_old { start_i } else { start_j })
+            let b = r.b0 + (if short_is_old { start_j } else { start_i })
+            ops.push(equal_op(a, b, i - start_i))
+        } else if dp[(i + 1) * width + j] >= dp[i * width + j + 1] {
+            let start_i = i
+            while i < n {
+                if long[j] == short[i] && dp[i * width + j] == dp[(i + 1) * width + j + 1] + 1 { break }
+                if dp[(i + 1) * width + j] >= dp[i * width + j + 1] { i += 1 } else { break }
+            }
+            if short_is_old {
+                ops.push(delete_op(r.a0 + start_i, i - start_i, r.b0 + j))
+            } else {
+                ops.push(insert_op(r.a0 + j, r.b0 + start_i, i - start_i))
+            }
+        } else {
+            let start_j = j
+            while j < m {
+                if long[j] == short[i] && dp[i * width + j] == dp[(i + 1) * width + j + 1] + 1 { break }
+                if dp[(i + 1) * width + j] < dp[i * width + j + 1] { j += 1 } else { break }
+            }
+            if short_is_old {
+                ops.push(insert_op(r.a0 + i, r.b0 + start_j, j - start_j))
+            } else {
+                ops.push(delete_op(r.a0 + start_j, j - start_j, r.b0 + i))
+            }
+        }
+    }
+    if short_is_old {
+        if i < n { ops.push(delete_op(r.a0 + i, n - i, r.b0 + j)) }
+        if j < m { ops.push(insert_op(r.a0 + i, r.b0 + j, m - j)) }
+    } else {
+        if j < m { ops.push(delete_op(r.a0 + j, m - j, r.b0 + i)) }
+        if i < n { ops.push(insert_op(r.a0 + j, r.b0 + i, n - i)) }
+    }
+    true
+}
+
+// Where to cut the two ranges, and how thoroughly to search each half.
+@derive(Copy)
+struct Split {
+    old: u64
+    new: u64
+    left_heuristic: bool
+    right_heuristic: bool
+}
+
+@derive(Copy)
+struct Candidate {
+    old: u64
+    new: u64
+    progress: u64
+    forward: bool
+}
+
+priv fn exact(old: u64, new: u64) -> Split {
+    Split { old, new, left_heuristic: false, right_heuristic: false }
+}
+
+priv fn rough(c: Candidate, a0: u64, b0: u64) -> Split {
+    Split { old: a0 + c.old, new: b0 + c.new, left_heuristic: !c.forward, right_heuristic: c.forward }
+}
+
+priv fn better(mut best: Option<Candidate>, c: Candidate) {
+    if best is .Some(current) && c.progress <= current.progress { return }
+    best = .Some(c)
+}
+
+priv fn is_interior(x: u64, y: u64, n: u64, m: u64) -> bool {
+    x <= n && y <= m && (x != 0 || y != 0) && (x != n || y != m)
+}
+
+// The point on diagonal `k` nearest to `x` that is inside the ranges.
+priv fn on_diagonal(x: u64, k: i64, n: u64, m: u64, forward: bool) -> Option<Candidate> {
+    if k < 0 && (0 - k).to_u64() > m { return .None }
+    let low: u64 = if k > 0 { k.to_u64() } else { 0 }
+    let high: u64 = 0
+    if k >= 0 {
+        high = std.num.min(n, m + k.to_u64())
+    } else {
+        let down = (0 - k).to_u64()
+        high = std.num.min(n, if m > down { m - down } else { 0 })
+    }
+    if low > high { return .None }
+    let at = std.num.clamp(x, low, high)
+    let other = (at.to_i64() - k).to_u64()
+    .Some(Candidate { old: at, new: other, progress: 0, forward })
+}
+
+// The `v` arrays are indexed by the diagonal, from `-max_d` up.
+priv fn get_v(v: Vec<u64>, k: i64) -> u64 { v[((v.len() / 2).to_i64() + k).to_u64()] }
+
+priv fn set_v(mut v: Vec<u64>, k: i64, x: u64) {
+    let at = ((v.len() / 2).to_i64() + k).to_u64()
+    v[at] = x
+}
+
+priv fn middle_snake(old: [u64], new: [u64], r: Box2, mut vf: Vec<u64>, mut vb: Vec<u64>, deadline: u64, heuristic: bool) -> Option<Split> needs { std.sys.Clock } {
+    let n = r.a1 - r.a0
+    let m = r.b1 - r.b0
+    let delta: i64 = n.to_i64() - m.to_i64()
+    let odd = (n + m) % 2 == 1
+    set_v(mut vf, 1, 0)
+    set_v(mut vb, 1, 0)
+    let d_max = max_d(n, m)
+    let max_cost: u64 = if heuristic { std.num.max(std.u64.isqrt(n + m), 256) } else { NO_MATCH }
+    for step in 0..d_max {
+        if expired(deadline) { break }
+        let d: i64 = step.to_i64()
+        let good: Option<Candidate> = .None
+        let ahead: Option<Candidate> = .None
+        let behind: Option<Candidate> = .None
+        let track_limit = heuristic && step >= max_cost
+        let track_good = heuristic && step > 256
+        let k: i64 = d
+        while k >= 0 - d {
+            let x: u64 = if k == 0 - d || (k != d && get_v(vf, k - 1) < get_v(vf, k + 1)) {
+                get_v(vf, k + 1)
+            } else {
+                get_v(vf, k - 1) + 1
+            }
+            let y: u64 = (x.to_i64() - k).to_u64()
+            let x0 = x
+            let y0 = y
+            if x < n && y < m { x += prefix_len(old, r.a0 + x, r.a1, new, r.b0 + y, r.b1) }
+            let snake = x - x0
+            set_v(mut vf, k, x)
+            let mirror: i64 = k - delta
+            if odd && std.num.max(mirror, 0 - mirror) <= d - 1 && x + get_v(vb, 0 - mirror) >= n {
+                return .Some(exact(x0 + r.a0, y0 + r.b0))
+            }
+            if track_limit && on_diagonal(x, k, n, m, true) is .Some(point) {
+                let c = point
+                if is_interior(c.old, c.new, n, m) {
+                    c.progress = c.old + c.new
+                    better(mut ahead, c)
+                }
+            }
+            if track_good && snake >= 20 && x < n {
+                let other = (x.to_i64() - k).to_u64()
+                if other < m {
+                    let sum = x + other
+                    let off = std.num.max(k, 0 - k).to_u64()
+                    let useful: u64 = if sum > off { sum - off } else { 0 }
+                    if useful > 4 * step && is_interior(x0, y0, n, m) {
+                        better(mut good, Candidate { old: x0, new: y0, progress: useful, forward: true })
+                    }
+                }
+            }
+            k -= 2
+        }
+        k = d
+        while k >= 0 - d {
+            let x: u64 = if k == 0 - d || (k != d && get_v(vb, k - 1) < get_v(vb, k + 1)) {
+                get_v(vb, k + 1)
+            } else {
+                get_v(vb, k - 1) + 1
+            }
+            // Backwards, a diagonal can start past the far edge, where nothing is left to match.
+            let signed_y: i64 = x.to_i64() - k
+            let y: u64 = signed_y.to_u64()
+            let x0 = x
+            if x < n && y < m {
+                let advance = suffix_len(old, r.a0, r.a0 + n - x, new, r.b0, r.b0 + m - y)
+                x += advance
+                y += advance
+            }
+            let snake = x - x0
+            set_v(mut vb, k, x)
+            let mirror: i64 = k - delta
+            if !odd && std.num.max(mirror, 0 - mirror) <= d && x + get_v(vf, 0 - mirror) >= n {
+                return .Some(exact(n - x + r.a0, m - y + r.b0))
+            }
+            if track_limit && on_diagonal(x, k, n, m, false) is .Some(point) {
+                let c = Candidate { old: n - point.old, new: m - point.new, progress: point.old + point.new, forward: false }
+                if is_interior(c.old, c.new, n, m) { better(mut behind, c) }
+            }
+            if track_good && snake >= 20 && x <= n && y <= m {
+                let sum = x + y
+                let off = std.num.max(k, 0 - k).to_u64()
+                let useful: u64 = if sum > off { sum - off } else { 0 }
+                if x < n && y < m && useful > 4 * step {
+                    better(mut good, Candidate { old: n - x, new: m - y, progress: useful, forward: false })
+                }
+            }
+            k -= 2
+        }
+        if good is .Some(split) { return .Some(rough(split, r.a0, r.b0)) }
+        if step >= max_cost {
+            if ahead is .Some(forward) {
+                if behind is .Some(backward) {
+                    let pick = if forward.progress > backward.progress { forward } else { backward }
+                    return .Some(rough(pick, r.a0, r.b0))
+                }
+                return .Some(rough(forward, r.a0, r.b0))
+            }
+            if behind is .Some(backward) { return .Some(rough(backward, r.a0, r.b0)) }
+            break
+        }
+    }
+    .None
+}
+
+// ---- Patience ----
+
+// Where the values that occur only once in the range are.
+priv fn unique(seq: [u64], from: u64, to: u64) -> Vec<u64> {
+    let counts: Map<u64, u64> = Map.new()
+    for i in from..to {
+        counts.insert(seq[i], (counts.lookup(seq[i]) ?? 0) + 1)
+    }
+    [i for i in from..to if (counts.lookup(seq[i]) ?? 0) == 1]
+}
+
+priv fn patience(old: [u64], new: [u64], mut ops: Vec<Op>, deadline: u64) needs { std.sys.Clock } {
+    let r = Box2 { a0: 0, a1: old.len(), b0: 0, b1: new.len() }
+    if replace_fast_path(old, new, r, mut ops, deadline) { return }
+    if r.a1 == 0 || r.b1 == 0 {
+        if r.b1 > 0 {
+            ops.push(insert_op(0, 0, r.b1))
+        } else if r.a1 > 0 {
+            ops.push(delete_op(0, r.a1, 0))
+        }
+        return
+    }
+    let old_at = unique(old, 0, r.a1)
+    let new_at = unique(new, 0, r.b1)
+    let old_values: Vec<u64> = [old[i] for i in old_at]
+    let new_values: Vec<u64> = [new[i] for i in new_at]
+    let anchors: Vec<Op> = []
+    let whole = Box2 { a0: 0, a1: old_values.len(), b0: 0, b1: new_values.len() }
+    myers(old_values.view_of(), new_values.view_of(), whole, mut anchors, deadline)
+    let a: u64 = 0
+    let b: u64 = 0
+    for op in anchors {
+        if op.tag != .Equal { continue }
+        for k in 0..op.old_len {
+            let next_a = old_at[op.old + k]
+            let next_b = new_at[op.new + k]
+            let a0 = a
+            let b0 = b
+            while a < next_a && b < next_b && new[b] == old[a] {
+                a += 1
+                b += 1
+            }
+            if a > a0 { ops.push(equal_op(a0, b0, a - a0)) }
+            myers(old, new, Box2 { a0: a, a1: next_a, b0: b, b1: next_b }, mut ops, deadline)
+            a = next_a
+            b = next_b
+        }
+    }
+    myers(old, new, Box2 { a0: a, a1: r.a1, b0: b, b1: r.b1 }, mut ops, deadline)
+}

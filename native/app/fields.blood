@@ -1,0 +1,43 @@
+namespace app
+
+// The text boxes: their text, and what typing in them does.
+
+/// Puts `text` in a box, with the cursor at its end.
+pub fn App.set_field(mut s: app.App, entry: app.Entry, text: str) {
+    match entry {
+        .Find => s.fields.find.set(text)
+        .Replace => s.fields.replace.set(text)
+        .Rename => s.fields.rename.set(text)
+        .Font => s.fields.font.set(text)
+        .Goal => s.fields.goal.set(text)
+        .Length => s.fields.length.set(text)
+        .Version => s.fields.version.set(text)
+        .Picture => s.fields.picture.set(text)
+    }
+}
+
+priv fn changed(mut f: ui.TextField, change: ui.FieldChange) -> Option<str> {
+    if f.apply_change(change) is .Changed { return .Some(f.value.clone()) }
+    .None
+}
+
+/// Takes a message as it arrives from the screen. A box is edited at once, so that keys
+/// which come faster than the screen is redrawn are not lost.
+pub fn receive(mut s: app.App, mut inbox: Vec<app.Msg>, move msg: app.Msg) {
+    match move msg {
+        .Field { entry, change } => {
+            let text = match entry {
+                .Find => changed(mut s.fields.find, change),
+                .Replace => changed(mut s.fields.replace, change),
+                .Rename => changed(mut s.fields.rename, change),
+                .Font => changed(mut s.fields.font, change),
+                .Goal => changed(mut s.fields.goal, change),
+                .Length => changed(mut s.fields.length, change),
+                .Version => changed(mut s.fields.version, change),
+                .Picture => changed(mut s.fields.picture, change),
+            }
+            if text is .Some(t) { inbox.push(.Typed { entry, text: t.clone() }) }
+        }
+        other => inbox.push(move other)
+    }
+}

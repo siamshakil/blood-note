@@ -1,0 +1,92 @@
+namespace app
+
+// Putting a note and the files it needs into a zip file.
+
+/// What the dialog shows and what was chosen in it.
+pub struct Zipping {
+    pub doc: u64
+    pub bundle: vault.bundle.Bundle
+    pub images: bool = true
+    pub notes: bool = true
+    pub versions: bool = false
+    /// Other notes in it that are not saved.
+    pub unsaved: str = ""
+    pub error: str = ""
+}
+
+pub fn Zipping.parts(z: app.Zipping) -> vault.bundle.Parts {
+    vault.bundle.Parts { images: z.images, notes: z.notes, versions: z.versions }
+}
+
+/// Finds what the note needs, and asks what to put in.
+pub fn App.ask_to_zip(mut s: app.App) needs { std.sys.Fs } {
+    s.menu = .None
+    s.focus = .Some(.Editor)
+    s.sync_all()
+    s.finder.begin()
+    let calc = s.notes_for_calc(s.active)
+    let .Some(note) = s.tabs[s.active].doc.path else {
+        s.notify("Save this note first to zip it")
+        return
+    }
+    let note_path: str = note.clone()
+    let bundle = vault.bundle.Bundle.find(note_path, s.tabs[s.active].doc.text, calc.view_of(), mut s.finder)
+    let unsaved: Vec<str> = []
+    for path in bundle.notes.paths {
+        for i in 0..s.tabs.len() {
+            if s.tabs[i].doc.path is .Some(p) && vault.util.same_file(p, path) && s.tabs[i].dirty() { unsaved.push(s.tabs[i].doc.name()) }
+        }
+    }
+    s.zipping = .Some(app.Zipping { doc: s.active_id(), bundle: move bundle, unsaved: std.text.join(unsaved, ", ") })
+    s.dialog = .Some(.Zip)
+}
+
+pub fn App.toggle_part(mut s: app.App, part: u8) {
+    let .Some(z) = std.mem.take(mut s.zipping) else { return }
+    if part == 0u8 {
+        z.images = !z.images
+    } else if part == 1u8 {
+        z.notes = !z.notes
+    } else {
+        z.versions = !z.versions
+    }
+    s.zipping = .Some(move z)
+}
+
+
+/// The time as it goes into file names: `2026-12-29-174005`.
+pub fn file_time(t: win.LocalTime) -> str {
+    "${t.year}-${two(t.month.to_u64())}-${two(t.day.to_u64())}-${two(t.hour.to_u64())}${two(t.minute.to_u64())}${two(t.second.to_u64())}"
+}
+
+/// Saves the note, writes the zip file next to it and shows it.
+pub fn App.zip_now(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
+    let .Some(z) = std.mem.take(mut s.zipping) else { return }
+    s.dialog = .None
+    s.focus = .Some(.Editor)
+    let .Some(i) = s.index_of(z.doc) else { return }
+    s.sync(i)
+    // Saving may ask or fail, with a dialog of its own.
+    if s.tabs[i].dirty() && !s.save(i, .Normal, .Stay) { return }
+    let now = win.Desktop.now() catch { e => { s.dialog = .Some(.Error { message: "Could not make the zip file: $e" }); return } }
+    let failed = ""
+    let made = ""
+    try {
+        made = z.bundle.write(z.parts(), file_time(now), now.utc_offset)?
+    } catch {
+        vault.bundle.Failed { message } => { failed = "Could not make the zip file: $message" }
+    }
+    if !failed.is_empty() {
+        z.error = failed
+        s.zipping = .Some(move z)
+        s.dialog = .Some(.Zip)
+        return
+    }
+    s.tree.refresh()
+    s.notify("Saved as ${vault.util.file_name(made) ?? made.clone()}")
+    try {
+        win.Desktop.reveal(made)?
+    } catch {
+        e => { s.notify("Saved, but Windows could not show it: $e") }
+    }
+}

@@ -1,70 +1,91 @@
-# Blood Writer 0.2.0
+# Blood Note
 
-A native Windows x64 editor for timed writing and linked notes. The application code on this branch is entirely Blood. It uses Windows controls, GDI+, the Blood standard library and the first-party Blood regex and zip packages. The older Rust/egui version remains on main.
+Simple text editor with a live word count, a writing timer, linked notes and calculated values. Written in [Blood](https://github.com/anomalyco/blood), a young programming language, and drawn on the graphics card with Blood's own UI toolkit.
 
-![A draft and outline in Blood Writer](preview.png)
+It does what [TempoWriter](https://github.com/siamshakil/tempo-writer) does, which is built with Rust and egui, and uses the same files. A note, its versions and its images can be opened in both.
 
-## Start writing
+![A draft on the left and its outline with calculated values on the right, in the Sanguine theme](docs/split-view.png)
 
-Open BloodWriter.exe, or pass UTF-8 .md or .txt paths on its command line. Click the Blood Writer label at top left for the menu. The first button after the menu creates a new tab. A star marks unsaved text.
+## What it does
 
-| Action | Key |
+- **Timer:** count up or down, log the time into the text with Ctrl+P, or write for one Pomodoro.
+- **Word count:** live, with a goal and words per minute.
+- **Split view:** two notes side by side (Alt+V) or stacked (Alt+H).
+- **Find and replace:** plain, wildcard or regex, with live highlights.
+- **Calc:** define a value once in a `table` block and use it anywhere, also from other notes. F9 calculates.
+- **Links:** `[[note]]` opens with Ctrl+click. A box suggests notes, images and variables while you type.
+- **Images:** a preview when the mouse rests on a link, and a pane with zoom. Ctrl+V pastes a screenshot.
+- **Versions (F6):** keep named versions of a note, and compare them word by word while you write.
+- **Zip it:** a note with its images and linked notes in one zip file.
+- **Zen mode (F12):** nothing on screen but your text.
+- **Six themes:** Sky, Sunset, Jade, Sanguine, Dark and White, with the fonts installed on your computer.
+- **Crash recovery:** unsaved text is back at the next start.
+- **No internet, no account, no installer.**
+
+It opens and saves `.txt` and `.md` files. Markdown is shown as plain text. TempoWriter's [product document](https://github.com/siamshakil/tempo-writer/blob/main/PRD.md) describes the functions and rules in detail.
+
+### Sanguine
+
+Red blood from clotted to arterial, with a blue accent. The blue is the blood of the horseshoe crab, which carries copper instead of iron.
+
+## Install
+
+1. Download the zip file from the [latest release](https://github.com/siamshakil/blood-note/releases/latest).
+2. Unzip it anywhere and run `BloodNote.exe`.
+
+The program is not digitally signed, so Windows may show a warning the first time. To start it anyway, choose **More info**, then **Run anyway**.
+
+It needs 64-bit Windows 10 or 11, and a processor with AVX2 (most since 2015). It has been tested on Windows 11.
+
+## Shortcuts
+
+| Shortcut | Action |
 |---|---|
-| New, open, save, save as | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S |
-| Rename a file, close tab, next tab | F2, Ctrl+W, Ctrl+Tab |
-| Side-by-side or stacked split | Alt+V, Alt+H |
-| Zen mode | F11, Esc |
-| Find and replace, next match | Ctrl+F, F3 |
-| Start or pause, log time, insert date | F5, Ctrl+P, Ctrl+semicolon |
-| Increase or decrease text size | Ctrl+plus, Ctrl+minus |
-| Save version, next changed line in split | F6, F8 |
-| Nearby notes, follow a link | Ctrl+E, Ctrl+L |
-| Paste an image, hide preview | F7, Esc |
-| Calculate tables | F9 |
+| Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+W | New, open, save, close tab |
+| Ctrl+Tab | Next tab, or the other pane in split view |
+| F5 / Shift+F5 | Start or pause / reset the timer |
+| Ctrl+P | Log time |
+| Ctrl+; | Today's date |
+| Ctrl+F, F3 / Shift+F3 | Find and replace, next / previous match |
+| F9 | Calculate the note |
+| Ctrl+E | File tree |
+| F6, F8 / Shift+F8 | Versions, next / previous change |
+| Alt+V / Alt+H | Split view side by side / stacked |
+| Alt+Z / Ctrl+L | Line wrapping / line numbers |
+| F12 / F11 | Zen mode / full screen |
+| Ctrl+scroll | Text size |
 
-Choose View to switch Georgia, Segoe UI and Consolas, turn wrapping or display-line numbers on and off or cycle split proportions. Changing wrapping recreates the text controls and clears their undo history. Split by opening two tabs, then pressing Alt+V or Alt+H. Repeat the shortcut to return to one pane.
+## Known limits
 
-The timer counts up by default. The timer menu offers 5, 15, 30 and 60 minutes and a 25-minute Pomodoro. The word goal can be disabled or set to 150, 250, 500 or 1000. Speed counts net words added since starting. Embedded time logs and table blocks are excluded from the word count.
+- Blood is at version 0.0.25 and changes often. Keep copies of important notes.
+- Arabic and Hebrew are shown with the letters in the wrong order.
+- Emoji are shown in one colour.
+- Some installed fonts can't be loaded. The app then says so and uses the usual one.
+- A tab has to be double-clicked quickly to rename it.
 
-Choose plain, wildcard or regex in the search menu. The left field is the query and the right field is the replacement. Next selects a match, Replace changes one and All changes all. Regex replacements accept $1 and $2. Copy all matches places them on the clipboard.
+## Build and test
 
-## Notes
+Needs Blood 0.0.25, LLVM, the Microsoft C++ Build Tools and the Windows SDK. Run in the `native` folder:
 
-Use [[outline]] for outline.md or ![[diagram.png]] for a local image. Ctrl+L lists links. Image pasting requires a saved note and a new .png filename in its folder. Zip it exports the active buffer and readable direct same-folder links from disk. Save linked edits before exporting. Subfolders, recursive links and version history are outside this export.
-
-F6 places a snapshot in a .versions folder beside the saved note. Open version creates a separate unsaved draft in a split. F8 compares matching line numbers. Use Save As to keep a separate branch.
-
-Press F9 on this example. Expressions support decimal arithmetic, parentheses and previously assigned names. Clear results removes generated values.
-
-~~~~markdown
-```table
-pages = 12
-minutes = pages * 5
+```powershell
+blood test
 ```
 
-Time needed in minutes: {minutes}
-~~~~
+```powershell
+blood build app.main -o out/BloodNote.exe
+```
 
-## Files and recovery
+| Folder | Holds |
+|---|---|
+| `native/core` | search, comparing texts, documents, timer, recovery |
+| `native/vault` | Calc, links, suggestions, versions, zipping |
+| `native/editor` | the text widget |
+| `native/win` | Windows functions: dialogs, clipboard, fonts, title bar |
+| `native/app` | the window and everything on it |
+| `writer` | an earlier attempt with Windows' own edit control, no longer developed |
 
-Ordinary save checks for external changes and uses an atomic write. The first running instance keeps periodic draft copies under %LOCALAPPDATA%\Blood Writer Native\Recovery, with a roughly five-second interval. Recovered text opens as unsaved tabs. Save it to a file. Additional simultaneous instances have no recovery. Preferences for typeface, size, word goal, wrap, line numbering and split ratio are in preferences.txt under the same application directory.
+All code here is Blood. Its UI toolkit brings a layer in C for Windows.
 
-This experimental release uses the Windows multiline edit control. Its undo and scrolling behavior follow Windows. Compared with TempoWriter, this version lacks animated scrolling and cursor motion, a draggable divider, live all-match highlighting, complete Calc syntax and cross-note formulas, branch history with word-level diffs, inline link suggestions and image pan/zoom. Test on copies before relying on it for important drafts.
+## Licence
 
-## Build on Windows x64
-
-Blood 0.0.25, LLVM, MSVC Build Tools and Windows SDK are required. The lockfile pins the two Blood packages. The first fetch needs network access.
-
-~~~powershell
-Set-Location writer
-blood pkg fetch
-blood test
-blood check
-blood lint
-blood build --release -o BloodWriter.exe
-.\BloodWriter.exe
-~~~
-
-The executable uses Windows system libraries and the Microsoft Visual C++ runtime. Rust, Cargo and blood_session.dll are unnecessary. The build was tested on the development PC. No clean-machine or code-signing test was performed.
-
-Inspired by [TempoWriter](https://github.com/siamshakil/tempo-writer). MIT license.
+MIT, see [LICENSE](LICENSE). Blood and its packages are also under the MIT licence, © 2026 Anomaly.

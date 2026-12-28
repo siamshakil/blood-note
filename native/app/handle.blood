@@ -1,0 +1,242 @@
+namespace app
+
+// Every message goes through `handle`; `settle` brings the rest up to date afterwards.
+
+priv fn editor_input(mut s: app.App, id: u64, move input: editor.Input) needs { std.sys.Fs, editor.Measure } {
+    // Under a dialog nothing is typed, but the end of a drag and the focus still arrive.
+    let edits = input is .Key || input is .Text || input is .Compose || input is .Down || input is .Wheel
+    if s.dialog.is_some() && edits { return }
+    let .Some(i) = s.index_of(id) else { return }
+    if input is .Focus {
+        s.editing = .Some(id)
+        s.in_tree = false
+    }
+    if input is .Blur && s.editing == .Some(id) { s.editing = .None }
+    if input is .Down {
+        if s.renaming.is_some() { s.rename_commit() }
+        s.menu = .None
+        // Clicking in the other pane makes it the one written in; the wheel only scrolls it.
+        if i != s.active { s.select(i) }
+        s.editing = .Some(id)
+    }
+    // Typing next to a resting mouse hides the preview until the mouse moves.
+    if edits { s.dismiss_preview() }
+    // Writing or scrolling makes the note the one that the version follows.
+    if edits && std.mem.take(mut s.versions) is .Some(pane) {
+        pane.leads = false
+        s.versions = .Some(move pane)
+    }
+    if s.suggests_for(id) && suggestion_key(mut s, input) { return }
+    // What is typed, or changes an open box, asks for suggestions again.
+    let types = input is .Text || input is .Compose || input is .Key
+    let before = (s.tabs[i].ed.revision(), s.tabs[i].ed.caret())
+    if input is .Blur && !s.over_suggestions() { s.suggestions = .None }
+    let events = s.tabs[i].ed.handle(move input)
+    for event in events {
+        match event {
+            .Changed => s.typed_in(i)
+            .Copy { text } => s.effects.push(.Copy { text: text.clone() })
+            .Cut { text } => s.effects.push(.Copy { text: text.clone() })
+            .PasteWanted => s.effects.push(.Paste)
+            .CtrlClick { at } => {
+                if link_at(s.tabs[i].ed.text(), at) is .Some(link) { s.follow(i, link) }
+            }
+            .Hover { at } => { s.hover = if at is .Some(byte) { .Some((id, byte)) } else { .None } }
+            .ZoomBy { steps } => {
+                s.settings.font_size = std.f32.clamp(std.f32.round(s.settings.font_size + steps), FONT_MIN, FONT_MAX)
+                s.look_stale = true
+            }
+            .Focused => {}
+        }
+    }
+    let changed = s.tabs[i].ed.revision() != before.0
+    if changed && (types || s.suggests_for(id)) {
+        s.suggest_at_cursor(i)
+    } else if !changed && s.tabs[i].ed.caret() != before.1 && s.suggests_for(id) {
+        s.suggestions = .None
+    }
+}
+
+// The keys the box takes before the text does. True if it was one.
+priv fn suggestion_key(mut s: app.App, input: editor.Input) -> bool needs { std.sys.Fs, editor.Measure } {
+    let .Key { key, mods, time_ns: _ } = input else { return false }
+    if mods.cmd || mods.shift || mods.opt { return false }
+    match key {
+        .Down => s.select_suggestion(true)
+        .Up => s.select_suggestion(false)
+        .Tab => s.accept_selected()
+        .Enter => {
+            if !s.suggestion_is_new() { return false }
+            s.accept_selected()
+        }
+        _ => return false
+    }
+    true
+}
+
+/// Zen mode shows a bar while the mouse is at its edge or on it.
+pub fn App.pointer_at(mut s: app.App, x: f32, y: f32) {
+    s.mouse_x = x
+    s.mouse_y = y
+    if !s.zen { return }
+    let top = s.zen_top
+    let bottom = s.zen_bottom
+    s.zen_top = (y >= 0.0 && y <= EDGE) || (top && y <= TOOL_H + 4.0) || (s.menu != .None && top)
+    s.zen_bottom = y >= s.height - EDGE || (bottom && y >= s.height - BOTTOM_H) || s.menu != .None || s.renaming.is_some()
+}
+
+priv const SLIDE_NS: u64 = 180000000
+
+priv fn towards(at: f32, shown: bool, step: f32) -> f32 {
+    if shown { std.f32.min(at + step, 1.0) } else { std.f32.max(at - step, 0.0) }
+}
+
+/// Whether a bar of zen mode is on its way in or out.
+pub fn App.sliding(s: app.App) -> bool {
+    if !s.zen { return false }
+    s.top_slide != (if s.zen_top { 1.0f32 } else { 0.0 }) || s.bottom_slide != (if s.zen_bottom { 1.0f32 } else { 0.0 })
+}
+
+priv fn slide(mut s: app.App) -> bool {
+    let passed = if s.now_ns > s.slid_ns { s.now_ns - s.slid_ns } else { 0 }
+    s.slid_ns = s.now_ns
+    if !s.sliding() { return false }
+    // A first step after idling must not jump to the end.
+    let step = std.num.min(passed, SLIDE_NS / 6).to_f64().to_f32() / SLIDE_NS.to_f64().to_f32()
+    s.top_slide = towards(s.top_slide, s.zen_top, step)
+    s.bottom_slide = towards(s.bottom_slide, s.zen_bottom, step)
+    true
+}
+
+priv fn count_selected(mut s: app.App) {
+    let t = s.active
+    let sel = s.tabs[t].ed.selection()
+    if sel.end <= sel.start || s.tabs[t].behind {
+        s.selected_key = ""
+        s.selected_words = 0
+        return
+    }
+    let key = "${s.tabs[t].doc.id} ${s.tabs[t].ed.revision()} ${sel.start} ${sel.end}"
+    if key == s.selected_key { return }
+    s.selected_words = s.tabs[t].doc.words_in(sel)
+    s.selected_key = key
+}
+
+pub fn App.handle(mut s: app.App, move msg: app.Msg) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    match move msg {
+        .Do { command } => s.run(move command)
+        .Click { command } => {
+            let searching = command is .FindNext || command is .FindPrevious || command is .Replace || command is .ReplaceAll
+                || command is .CopyMatches || command is .SearchMode { mode: _ } || command is .MatchCase
+            s.run(move command)
+            let typing = s.menu != .None || s.renaming.is_some() || s.dialog.is_some() || s.focus == .Some(.Tree)
+            if s.focus.is_none() && !typing { s.focus = .Some(if searching { app.Focus.Find } else { .Editor }) }
+        }
+        .Edit { id, input } => editor_input(mut s, id, move input)
+        .Typed { entry, text } => {
+            if s.dialog.is_none() { s.typed_entry(entry, text) }
+        }
+        .Field { entry: _, change: _ } => {}
+        .Slide { dial, at, press } => {
+            if press == .Down { s.grab = .Some(.Dial { dial }) }
+            if s.grab == .Some(.Dial { dial }) { s.set_dial(dial, at) }
+            if press == .Up { s.grab = .None }
+        }
+        .Divide { x, y, press } => {
+            if press == .Down { s.grab = .Some(.Divider) }
+            if s.grab == .Some(.Divider) && press == .Move { s.divide(x, y) }
+            if press == .Up { s.grab = .None }
+        }
+        .ScrollFonts { rows } => {
+            let at = s.font_first.to_i64() + rows
+            let found = s.found_fonts().len()
+            s.font_first = std.num.min(std.num.max(at, 0i64).to_u64(), if found > 0 { found - 1 } else { 0 })
+        }
+        .ScrollTree { rows } => s.scroll_tree(rows)
+        .TreeEdge { x, press } => {
+            if press == .Down { s.grab = .Some(.Edge) }
+            if s.grab == .Some(.Edge) && press == .Move { s.tree_wanted = std.f32.clamp(x - GAP, TREE_MIN, TREE_MAX) }
+            if press == .Up { s.grab = .None }
+        }
+        .ScrollVersions { rows } => s.scroll_versions(rows)
+        .Version { input } => {
+            if input is .Focus { s.in_versions = false }
+            s.read_version(move input)
+        }
+        .PictureDrag { x, y, press } => s.drag_picture(x, y, press)
+        .PictureWheel { x, y, dy } => s.zoom_picture(x, y, dy)
+        .Size { w, h } => {
+            s.width = w
+            s.height = h
+        }
+        .Pasted { text } => {
+            if s.dialog.is_none() && !text.is_empty() {
+                let clean = text.replace("\r\n", "\n").replace("\r", "\n")
+                s.tabs[s.active].ed.insert(clean, s.now_ns)
+                s.typed_in(s.active)
+                s.reveal(s.active, s.tabs[s.active].ed.caret())
+            }
+        }
+        .CloseRequested => {
+            if s.renaming.is_some() { s.rename_commit() }
+            s.menu = .None
+            if s.may_quit() { s.effects.push(.Quit) }
+        }
+        .Focus => {}
+        .Ignore => {}
+    }
+    s.settle()
+}
+
+/// Work that is due at this time: pauses in typing, the timer, opened files and the layout.
+pub fn App.tick(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    let changed = false
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].behind && s.now_ns >= s.tabs[i].due {
+            s.sync(i)
+            changed = true
+        }
+    }
+    if s.timer.tick(s.now_ns) {
+        s.time_up()
+        changed = true
+    }
+    if !s.notice.is_empty() && s.now_ns >= s.notice_until {
+        s.notice = ""
+        changed = true
+    }
+    if s.copied_until > 0 && s.now_ns >= s.copied_until {
+        s.copied_until = 0
+        changed = true
+    }
+    if s.uncalculated.len() > 0 { changed = true }
+    let preview = preview_state(s)
+    if slide(mut s) { changed = true }
+    s.settle()
+    changed || preview != preview_state(s)
+}
+
+// Changes when the preview comes, goes or says something else.
+priv fn preview_state(s: app.App) -> str {
+    if s.preview_layout() is .Some(l) { return l.caption.clone() }
+    ""
+}
+
+/// Brings looks, sizes, highlights and results up to date.
+pub fn App.settle(mut s: app.App) needs { std.sys.Fs, editor.Measure, std.sys.Clock } {
+    s.calculate_opened()
+    s.update_versions()
+    s.update_tree()
+    if s.look_stale { s.restyle() }
+    s.arrange()
+    if s.follow_caret {
+        s.follow_caret = false
+        let caret = s.tabs[s.active].ed.caret()
+        s.reveal(s.active, caret)
+    }
+    s.place_suggestions()
+    s.mark()
+    s.follow_scroll()
+    s.update_preview()
+    count_selected(mut s)
+}

@@ -1,0 +1,153 @@
+namespace app
+
+// What is remembered between runs, in `settings.json` in the data folder.
+
+pub const FONT_MIN: f32 = 10.0
+pub const FONT_MAX: f32 = 72.0
+pub const FONT_DEFAULT: f32 = 18.0
+pub const WIDTH_MIN: u64 = 40
+pub const WIDTH_MAX: u64 = 140
+pub const WIDTH_DEFAULT: u64 = 75
+pub const MAX_GOAL: u64 = 100000
+
+/// Where a window was.
+@derive(Copy, Eq, std.Json)
+pub struct Spot {
+    pub x: i32
+    pub y: i32
+    pub width: i32
+    pub height: i32
+    pub maximized: bool
+}
+
+@derive(std.Json)
+pub struct Settings {
+    pub font: str
+    pub font_file: str
+    pub font_size: f32
+    pub theme: str
+    pub text_width: u64
+    pub full_width: bool
+    pub line_numbers: bool
+    pub wrap: bool
+    pub motion: core.motion.Motion
+    pub goal: u64
+    pub sound: bool
+    pub spot: Option<app.Spot>
+}
+
+pub fn Settings.new() -> app.Settings {
+    Settings {
+        font: "", font_file: "", font_size: FONT_DEFAULT, theme: "Sky", text_width: WIDTH_DEFAULT,
+        full_width: false, line_numbers: false, wrap: true, motion: core.motion.Motion.new(),
+        goal: 0, sound: true, spot: .None,
+    }
+}
+
+priv fn repair(mut s: app.Settings) {
+    if !(s.font_size >= FONT_MIN && s.font_size <= FONT_MAX) { s.font_size = FONT_DEFAULT }
+    s.text_width = std.num.clamp(s.text_width, WIDTH_MIN, WIDTH_MAX)
+    s.goal = std.num.min(s.goal, MAX_GOAL)
+    s.motion = core.motion.load(s.motion.save())
+}
+
+// What is read back. A key that a file does not have, as one from an older version, keeps
+// its usual value.
+@derive(std.Json)
+priv struct Stored {
+    @std.Json(omit_empty)
+    font: Option<str> = .None
+    @std.Json(omit_empty)
+    font_file: Option<str> = .None
+    @std.Json(omit_empty)
+    font_size: Option<f32> = .None
+    @std.Json(omit_empty)
+    theme: Option<str> = .None
+    @std.Json(omit_empty)
+    text_width: Option<u64> = .None
+    @std.Json(omit_empty)
+    full_width: Option<bool> = .None
+    @std.Json(omit_empty)
+    line_numbers: Option<bool> = .None
+    @std.Json(omit_empty)
+    wrap: Option<bool> = .None
+    @std.Json(omit_empty)
+    motion: Option<core.motion.Motion> = .None
+    @std.Json(omit_empty)
+    goal: Option<u64> = .None
+    @std.Json(omit_empty)
+    sound: Option<bool> = .None
+    @std.Json(omit_empty)
+    spot: Option<app.Spot> = .None
+}
+
+priv fn fill(mut s: app.Settings, stored: app.Stored) {
+    if stored.font is .Some(v) { s.font = v.clone() }
+    if stored.font_file is .Some(v) { s.font_file = v.clone() }
+    if stored.font_size is .Some(v) { s.font_size = v }
+    if stored.theme is .Some(v) { s.theme = v.clone() }
+    if stored.text_width is .Some(v) { s.text_width = v }
+    if stored.full_width is .Some(v) { s.full_width = v }
+    if stored.line_numbers is .Some(v) { s.line_numbers = v }
+    if stored.wrap is .Some(v) { s.wrap = v }
+    if stored.motion is .Some(v) { s.motion = v }
+    if stored.goal is .Some(v) { s.goal = v }
+    if stored.sound is .Some(v) { s.sound = v }
+    s.spot = stored.spot
+}
+
+/// Reads saved settings; anything odd gives the usual ones.
+pub fn parse_settings(text: str) -> app.Settings {
+    let s = app.Settings.new()
+    try {
+        let stored = std.json.decode<app.Stored>(text)?
+        fill(mut s, stored)
+    } catch {
+        // Damaged settings give the usual ones, without a word, as in TempoWriter.
+        std.json.Bad { .. } => {}
+    }
+    repair(mut s)
+    s
+}
+
+pub fn load_settings(dir: str) -> app.Settings needs { std.sys.Fs } {
+    try {
+        let text = std.sys.Fs.read_text(std.path.join(dir, "settings.json"))?
+        return parse_settings(text)
+    } catch {
+        // No settings yet, or unreadable ones: the usual ones, as in TempoWriter.
+        std.sys.IoError { .. } => {}
+        std.Malformed { .. } => {}
+    }
+    app.Settings.new()
+}
+
+pub fn store_settings(dir: str, s: app.Settings) needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.write_text(std.path.join(dir, "settings.json"), std.json.encode(s))?
+    } catch {
+        // TempoWriter's storage only logs this; losing a setting is not worth a dialog.
+        std.sys.IoError { .. } => {}
+    }
+}
+
+/// The folder for settings and recovery: `override` if set, else under `appdata`.
+pub fn data_dir(override: Option<str>, appdata: Option<str>) -> str {
+    if override is .Some(o) && !o.is_empty() { return o.clone() }
+    std.path.join(appdata ?? ".", "Blood Note")
+}
+
+/// The app was called Blood Writer before its first release. Its folder is taken over once.
+pub fn carry_over(appdata: Option<str>) needs { std.sys.Fs } {
+    let .Some(root) = appdata else { return }
+    let old = std.path.join(root, "Blood Writer 1")
+    let new = std.path.join(root, "Blood Note")
+    try {
+        if std.sys.Fs.exists(new)? || !std.sys.Fs.exists(old)? { return }
+        std.sys.Fs.rename(old, new)?
+    } catch {
+        // The old folder stays as it is, for example while the old app runs. Settings start anew.
+        std.sys.IoError { .. } => {}
+    }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "vault"
+    caps: []
+    test_caps: [.Env, .Fs]
+    deps: [Dep { name: "zip", source: .Blood }, Dep { name: "regex", source: .Blood }]
+}

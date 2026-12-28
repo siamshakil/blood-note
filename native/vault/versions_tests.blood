@@ -1,0 +1,133 @@
+namespace vault.versions
+
+priv fn note(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir: str = "/tmp/tempo-versions-$name"
+    std.sys.Fs.make_dir_all(dir)?
+    "$dir/essay.md"
+}
+
+priv fn now() -> std.time.DateTime {
+    std.time.DateTime { date: std.time.Date { year: 2026, month: std.time.Month(12), day: std.time.Day(28) }, time: std.time.TimeOfDay { hour: std.time.Hour(17), minute: std.time.Minute(4), second: std.time.Second(9), nano: std.time.Nano(0) } }
+}
+
+priv fn row(id: u32, depth: u64, parent: Option<u64>) -> Row { Row { id, depth, parent } }
+
+test "versions: branch and come back" {
+    provide { std.sys.MemFs } {
+        let file: str = note("branch")?
+        let history = History.open(file)?
+        assert(history.is_empty() && !std.sys.Fs.exists("/tmp/tempo-versions-branch/.versions")?)
+        std.test.assert_eq("next", history.next_name(), "Version 1")
+        let base: u32 = history.add("Base", "base\n", 1, now())?
+        let a: u32 = history.add("Flow A: what?", "flow a", 2, now())?
+        let shorter: u32 = history.add("shorter", "a", 1, now())?
+        history.set_current(base)?
+        let b: u32 = history.add("Flow B", "flow b", 2, now())?
+        assert(history.has("flow a") && !history.has("flow c"))
+
+        let again = History.open(file)?
+        std.test.assert_eq("current", again.current(), .Some(b))
+        std.test.assert_eq("text", again.text(a)?, "flow a")
+        if again.get(a) is .Some(v) {
+            std.test.assert_eq("name", v.name, "Flow A: what?")
+        }
+        assert(vault.util.is_file("/tmp/tempo-versions-branch/.versions/essay.md/2 Flow A_ what_.md"))
+        std.test.assert_eq("rows", again.rows(), [row(base, 0, .None), row(a, 1, .Some(0)), row(shorter, 1, .Some(1)), row(b, 1, .Some(0))])
+    }
+}
+
+test "versions: deleting keeps what followed" {
+    provide { std.sys.MemFs } {
+        let file: str = note("delete")?
+        let history = History.open(file)?
+        let one: u32 = history.add("one", "one", 1, now())?
+        let two: u32 = history.add("two", "two", 1, now())?
+        let three: u32 = history.add("three", "three", 1, now())?
+        history.delete(two)?
+        if history.get(three) is .Some(v) {
+            std.test.assert_eq("parent", v.parent, .Some(one))
+        }
+        let gone: Option<str> = try history.text(two)
+        assert(gone.is_none())
+        history.delete(three)?
+        std.test.assert_eq("current", history.current(), .Some(one))
+        history.rename(one, "first")?
+        let renamed = History.open(file)?.get(one)
+        std.test.assert_eq("found", renamed.is_some(), true)
+        if renamed is .Some(v) {
+            std.test.assert_eq("name", v.name, "first")
+        }
+        history.delete(one)?
+        std.test.assert_eq("none", history.current(), .None)
+        std.test.assert_eq("rows", history.rows().len(), 0)
+    }
+}
+
+test "versions: follow a renamed note and a damaged list is kept" {
+    provide { std.sys.MemFs } {
+        let file: str = note("rename")?
+        let new: str = "/tmp/tempo-versions-rename/story.md"
+        note_renamed(file, new)? // There are none yet.
+        let history = History.open(file)?
+        let _ = history.add("Base", "text", 1, now())?
+        note_renamed(file, new)?
+        assert(History.open(file)?.is_empty())
+        std.test.assert_eq("moved", History.open(new)?.text(1)?, "text")
+        let list: str = "/tmp/tempo-versions-rename/.versions/story.md/versions.json"
+        std.sys.write_text(list, "{ damaged")?
+        let opened: Option<History> = try History.open(new)
+        assert(opened.is_none())
+        std.test.assert_eq("kept", std.sys.Fs.read_text(list)?, "{ damaged")
+    }
+}
+
+// `versions.json` as TempoWriter writes it with serde_json: two spaces, no new line at the end.
+priv const WRITTEN_BY_RUST: str = "{\n  \"current\": 2,\n  \"versions\": [\n    {\n      \"id\": 1,\n      \"name\": \"Base\",\n      \"parent\": null,\n      \"saved\": \"2026-12-28 17:04\",\n      \"words\": 1,\n      \"file\": \"1 Base.md\"\n    },\n    {\n      \"id\": 2,\n      \"name\": \"a \\\"b\\\" \\\\c\\t\\u0001\u{7f} নোট\",\n      \"parent\": 1,\n      \"saved\": \"2026-12-28 17:04\",\n      \"words\": 2,\n      \"file\": \"2 a _b_ _c__\u{7f} নোট.md\"\n    }\n  ]\n}"
+
+test "versions: the list is the same as TempoWriter writes and reads" {
+    provide { std.sys.MemFs } {
+        let file: str = note("json")?
+        let history = History.open(file)?
+        let _ = history.add("Base", "base", 1, now())?
+        let _ = history.add("a \"b\" \\c\t\u{1}\u{7f} নোট", "two", 2, now())?
+        let list: str = "/tmp/tempo-versions-json/.versions/essay.md/versions.json"
+        // DEL is a control character, so it can't be in the file name.
+        let want: str = WRITTEN_BY_RUST.replace("_c__\u{7f}", "_c___")
+        std.test.assert_eq(std.sys.Fs.read_text(list)?, std.sys.Fs.read_text(list)?, want)
+        // What Rust wrote can be read.
+        std.sys.write_text(list, want)?
+        let read = History.open(file)?
+        std.test.assert_eq("current", read.current(), .Some(2))
+        std.test.assert_eq("text", read.text(2)?, "two")
+        std.sys.write_text(list, "{}")?
+        let bare: Option<History> = try History.open(file)
+        assert(bare.is_none())
+        std.sys.write_text(list, "{\n  \"current\": null,\n  \"versions\": []\n}")?
+        let empty = History.open(file)?
+        assert(empty.is_empty() && empty.current().is_none())
+    }
+}
+
+test "versions: the time is short" {
+    let v = Version { id: 1, name: "a", parent: .None, saved: "2026-12-08 07:05", words: 0, file: "x" }
+    std.test.assert_eq("this year", v.time(2026), "8 Dec 07:05")
+    std.test.assert_eq("another", v.time(2027), "8 Dec 2026")
+    v.saved = "yesterday"
+    std.test.assert_eq("other text", v.time(2026), "yesterday")
+}
+
+test "versions: the list is replaced on the real file system" {
+    provide { std.sys.Env = std.sys.SystemEnv, std.sys.Fs = std.sys.SystemFs } {
+        let dir = std.r#test.TempDir.with_prefix("tempo-versions")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let file: str = std.path.join(dir.path(), "essay.md")
+        let history = History.open(file)?
+        let first: u32 = history.add("one", "one", 1, now())?
+        let _ = history.add("two", "two", 1, now())?
+        history.set_current(first)?
+        std.test.assert_eq("current", History.open(file)?.current(), .Some(first))
+        std.test.assert_eq("files", files(file).len(), 3)
+        note_renamed(file, std.path.join(dir.path(), "story.md"))?
+        std.test.assert_eq("moved", History.open(std.path.join(dir.path(), "story.md"))?.current(), .Some(first))
+    }
+}

@@ -1,0 +1,191 @@
+namespace win
+
+// The desktop for tests. `win.Memory` answers from what `win.Control` was given and keeps a
+// log of what was asked. File swaps run on `std.sys.Fs`, so they work with `MemFs`.
+
+pub struct MemoryState {
+    pub windows: Vec<(str, win.Hwnd)> = []
+    pub open_answers: Vec<Vec<str>> = []
+    pub save_answers: Vec<str> = []
+    pub image: Option<win.ClipImage> = .None
+    pub text: bool = false
+    pub fonts: Vec<win.FontEntry> = []
+    pub placement: win.Placement
+    pub title_bar: bool = true
+    pub pointer: Option<win.Pointer> = .None
+    pub time: win.LocalTime
+    pub log: Vec<str> = []
+}
+
+fn empty_memory() -> win.MemoryState {
+    win.MemoryState {
+        placement: win.Placement { x: 100i32, y: 100i32, width: 1000i32, height: 700i32, maximized: false },
+        time: win.LocalTime { year: 2000i32, month: 1u8, day: 1u8, hour: 0u8, minute: 0u8, second: 0u8, utc_offset: 0i64 },
+    }
+}
+
+pub service Control {
+    fn add_window(title: str, window: win.Hwnd);
+    /// The files the next open dialog returns. Without an answer a dialog is cancelled.
+    fn answer_open(files: Vec<str>);
+    fn answer_save(file: str);
+    fn put_clipboard(image: Option<win.ClipImage>, text: bool);
+    fn add_font(name: str, file: str);
+    fn put_pointer(pointer: Option<win.Pointer>);
+    fn put_time(time: win.LocalTime);
+    /// What was asked for, oldest first.
+    fn log() -> Vec<str>;
+}
+
+fn note(state: std.sync.Shared<std.sync.Mutex<win.MemoryState>>, line: str) {
+    std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () {
+        st.log.push(line.clone())
+    })
+}
+
+fn exists_or_fail(path: str) -> () needs { std.sys.Fs } fails { win.Error } {
+    let there = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+    if !there { fail win.Error.Missing }
+}
+
+fn fs_rename(from: str, to: str) -> () needs { std.sys.Fs } fails { win.Error } {
+    try { std.sys.Fs.rename(from, to)? } catch {
+        std.sys.IoError { .. } => { fail win.Error.Failed { op: "rename", code: 0u64 } }
+    }
+}
+
+pub layer Memory: win.Desktop, win.Control needs { std.sys.Fs } {
+    let state: std.sync.Shared<std.sync.Mutex<win.MemoryState>> =
+        std.sync.Shared.new_mutex<win.MemoryState>(empty_memory())
+
+    fn find_window(title: str) -> Option<win.Hwnd> {
+        std.sync.Shared.with_mutex<win.MemoryState, Option<win.Hwnd>>(state, |mut st: win.MemoryState| -> Option<win.Hwnd> {
+            for i in 0..st.windows.len() {
+                if st.windows[i].0 == title { return .Some(st.windows[i].1) }
+            }
+            .None
+        })
+    }
+    fn open_files(owner: Option<win.Hwnd>, folder: Option<str>) -> Vec<str> fails { win.Error } {
+        note(state, "open_files ${folder ?? ""}")
+        std.sync.Shared.with_mutex<win.MemoryState, Vec<str>>(state, |mut st: win.MemoryState| -> Vec<str> {
+            let none: Vec<str> = []
+            if st.open_answers.is_empty() { return none }
+            let first = st.open_answers[0u64].clone()
+            let rest: Vec<Vec<str>> = []
+            for i in 1..st.open_answers.len() { rest.push(st.open_answers[i].clone()) }
+            st.open_answers = rest
+            first
+        })
+    }
+    fn save_file(owner: Option<win.Hwnd>, suggested: str, folder: Option<str>) -> Option<str> fails { win.Error } {
+        note(state, "save_file $suggested ${folder ?? ""}")
+        std.sync.Shared.with_mutex<win.MemoryState, Option<str>>(state, |mut st: win.MemoryState| -> Option<str> {
+            if st.save_answers.is_empty() { return .None }
+            let first = st.save_answers[0u64].clone()
+            let rest: Vec<str> = []
+            for i in 1..st.save_answers.len() { rest.push(st.save_answers[i].clone()) }
+            st.save_answers = rest
+            .Some(first)
+        })
+    }
+    fn clipboard_image(owner: Option<win.Hwnd>) -> Option<win.ClipImage> fails { win.Error } {
+        std.sync.Shared.with_mutex<win.MemoryState, Option<win.ClipImage>>(state, |mut st: win.MemoryState| -> Option<win.ClipImage> {
+            st.image.clone()
+        })
+    }
+    fn clipboard_has_text() -> bool {
+        std.sync.Shared.with_mutex<win.MemoryState, bool>(state, |mut st: win.MemoryState| -> bool { st.text })
+    }
+    fn font_families() -> Vec<str> {
+        std.sync.Shared.with_mutex<win.MemoryState, Vec<str>>(state, |mut st: win.MemoryState| -> Vec<str> {
+            let names: Vec<str> = []
+            for i in 0..st.fonts.len() {
+                let families = win.registry_families(st.fonts[i].name)
+                for k in 0..families.len() { names.push(families[k].clone()) }
+            }
+            win.family_list(names.view_of())
+        })
+    }
+    fn font_file(family: str) -> Option<str> {
+        std.sync.Shared.with_mutex<win.MemoryState, Option<str>>(state, |mut st: win.MemoryState| -> Option<str> {
+            win.match_font(st.fonts.view_of(), family)
+        })
+    }
+    fn chime() { note(state, "chime") }
+    fn flash(window: win.Hwnd) { note(state, "flash") }
+    fn reveal(path: str) fails { win.Error } {
+        let _ = win.select_argument(path)?
+        exists_or_fail(path)?
+        note(state, "reveal $path")
+    }
+    fn open_picture(path: str) fails { win.Error } {
+        win.check_open_path(path)?
+        exists_or_fail(path)?
+        note(state, "open_picture $path")
+    }
+    fn replace_file(temp: str, target: str) fails { win.Error } {
+        exists_or_fail(temp)?
+        exists_or_fail(target)?
+        fs_rename(temp, target)?
+    }
+    fn rename_file(from: str, to: str) fails { win.Error } {
+        exists_or_fail(from)?
+        let taken = try { std.sys.Fs.exists(to)? } catch { std.sys.IoError { .. } => false }
+        if taken { fail win.Error.Exists }
+        fs_rename(from, to)?
+    }
+    fn placement(window: win.Hwnd) -> win.Placement fails { win.Error } {
+        std.sync.Shared.with_mutex<win.MemoryState, win.Placement>(state, |mut st: win.MemoryState| -> win.Placement { st.placement })
+    }
+    fn restore_placement(window: win.Hwnd, stored: win.Placement) fails { win.Error } {
+        std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () {
+            if win.sane_size(stored) && win.sane_position(stored) { st.placement = stored }
+        })
+    }
+    fn set_title_bar(window: win.Hwnd, visible: bool) fails { win.Error } {
+        std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.title_bar = visible })
+        note(state, "title_bar $visible")
+    }
+    fn set_title_bar_colors(window: win.Hwnd, dark: bool, background: u32, text: u32) -> bool {
+        note(state, "title_bar_colors $dark $background $text")
+        true
+    }
+    fn pointer(window: win.Hwnd) -> Option<win.Pointer> {
+        std.sync.Shared.with_mutex<win.MemoryState, Option<win.Pointer>>(state, |mut st: win.MemoryState| -> Option<win.Pointer> { st.pointer })
+    }
+    fn now() -> win.LocalTime fails { win.Error } {
+        std.sync.Shared.with_mutex<win.MemoryState, win.LocalTime>(state, |mut st: win.MemoryState| -> win.LocalTime { st.time })
+    }
+    fn process_id() -> u32 { 1u32 }
+
+    fn add_window(title: str, window: win.Hwnd) {
+        std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.windows.push((title.clone(), window)) })
+    }
+    fn answer_open(files: Vec<str>) {
+        std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.open_answers.push(files.clone()) })
+    }
+    fn answer_save(file: str) {
+        std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.save_answers.push(file.clone()) })
+    }
+    fn put_clipboard(image: Option<win.ClipImage>, text: bool) {
+        std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () {
+            st.image = image.clone()
+            st.text = text
+        })
+    }
+    fn add_font(name: str, file: str) {
+        std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () {
+            st.fonts.push(win.FontEntry { name: name.clone(), file: file.clone() })
+        })
+    }
+    fn put_pointer(pointer: Option<win.Pointer>) {
+        std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.pointer = pointer })
+    }
+    fn put_time(time: win.LocalTime) {
+        std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.time = time })
+    }
+    fn log() -> Vec<str> {
+        std.sync.Shared.with_mutex<win.MemoryState, Vec<str>>(state, |mut st: win.MemoryState| -> Vec<str> { st.log.clone() })
+    }
+}

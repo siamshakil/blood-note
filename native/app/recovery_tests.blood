@@ -1,0 +1,85 @@
+namespace app
+
+// A recovery copy that can't be written. A folder where the new copy goes makes the write fail.
+
+priv fn begun(time: u64) -> (core.recovery.Recovery, Vec<core.recovery.LeftBehind>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let started = core.recovery.Recovery.start("/data/recovery", 1, time)?
+    started.parts()
+}
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.exists(path) {
+        .Ok(found) => found,
+        .Err(_) => false,
+    }
+}
+
+priv fn warned(s: app.App) -> bool {
+    if s.dialog is .Some(dialog) && dialog is .Error { message } {
+        return message.starts_with("Unsaved text can't be protected against a crash this time, so save often.\n")
+    }
+    false
+}
+
+test "a recovery copy that can't be written is said once and not tried again" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = App.new("/data", app.Settings.new())
+        s.handle(.Edit { id: s.active_id(), input: .Text { text: "unsaved", time_ns: 1 } })
+        let (rec, left) = begun(2)?
+        assert left.is_empty()
+        left.drain_with { move one => one.keep() }
+        assert (try std.sys.Fs.make_dir_all("/data/recovery/1-2.new")).is_ok()
+        s.keep_unsaved(rec)
+        assert s.unprotected && warned(s)
+        s.dialog = .None
+        assert (try std.sys.Fs.remove("/data/recovery/1-2.new")).is_ok()
+        s.keep_unsaved(rec)
+        assert s.dialog.is_none()
+        assert !there("/data/recovery/1-2.json")
+        rec.abandon()
+    }
+}
+
+test "text left behind stays if the new copy can't be written" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let (first, none) = begun(1)?
+        none.drain_with { move one => one.keep() }
+        assert (try first.write([core.recovery.Unsaved { path: .None, name: .None, text: "lost?", disk: .None }])).is_ok()
+        first.abandon()
+        let (rec, left) = begun(2)?
+        assert left.len() == 1
+        assert (try std.sys.Fs.make_dir_all("/data/recovery/1-2.new")).is_ok()
+        let s = App.new("/data", app.Settings.new())
+        let rec = adopt(mut s, move rec, move left)
+        assert s.unprotected
+        // As in TempoWriter, the message about the recovered text takes the other's place.
+        assert s.dialog is .Some(.Recovered { count: 1 })
+        assert there("/data/recovery/1-1.json")
+        rec.abandon()
+    }
+}
+
+test "the timer and goal boxes start empty, so that typing replaces the shown value" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = App.new("/data", app.Settings.new())
+        s.handle(.Do { command: .CountDown })
+        s.handle(.Do { command: .Show { menu: .Mode } })
+        assert s.fields.length.value == "" && !s.length_text.is_empty()
+        s.handle(.Do { command: .Goal { words: 250 } })
+        assert s.fields.goal.value == "" && s.goal_text == "250"
+    }
+}
+
+test "the folder from before the new name is taken over once" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/roaming/Blood Writer 1")?
+        std.sys.write_text("/roaming/Blood Writer 1/settings.json", "{\"theme\":\"Jade\"}")?
+        carry_over(.Some("/roaming"))
+        assert load_settings(data_dir(.None, .Some("/roaming"))).theme == "Jade"
+        // A folder that is there already is left alone.
+        std.sys.Fs.make_dir_all("/roaming/Blood Writer 1")?
+        std.sys.write_text("/roaming/Blood Writer 1/settings.json", "{\"theme\":\"Dark\"}")?
+        carry_over(.Some("/roaming"))
+        assert load_settings(data_dir(.None, .Some("/roaming"))).theme == "Jade"
+    }
+}

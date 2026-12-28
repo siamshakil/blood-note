@@ -1,0 +1,190 @@
+namespace win
+
+// The file dialogs, as TempoWriter has them: the COM dialogs of Windows Vista and later,
+// which take long paths, leave the current folder alone and ask before replacing.
+
+/// HRESULT_FROM_WIN32(ERROR_CANCELLED)
+const CANCELLED: i32 = -2147023673i32
+
+fn hresult(hr: i32, op: str) -> () fails { win.Error } {
+    if hr < 0i32 {
+        let code = (hr.to_i64() + 4294967296i64).to_u64()
+        fail win.Error.Failed { op: op.clone(), code }
+    }
+}
+
+fn guid(a: u32, b: u16, c: u16, tail: [u8; 8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let first = a
+    for _i in 0..4 {
+        out.push((first % 256u32).to_u8())
+        first = first / 256u32
+    }
+    out.push((b % 256u16).to_u8())
+    out.push((b / 256u16).to_u8())
+    out.push((c % 256u16).to_u8())
+    out.push((c / 256u16).to_u8())
+    for i in 0..8u64 { out.push(tail[i]) }
+    out
+}
+
+fn item_iid() -> Vec<u8> {
+    guid(0x43826d1eu32, 0xe718u16, 0x42eeu16, [0xbcu8, 0x55u8, 0xa1u8, 0xe2u8, 0x61u8, 0xc3u8, 0x7bu8, 0xfeu8])
+}
+
+fn word_at(address: u64) -> u64 needs { win.Api } {
+    let out = 0u64
+    win.Api.peek_word(mut out, address, 8u64)
+    out
+}
+
+/// The function in slot `index` of a COM object's vtable.
+fn method(object: u64, index: u64) -> u64 needs { win.Api } {
+    word_at(word_at(object) + index * 8u64)
+}
+
+fn release(object: u64) needs { win.Api, win.Com } {
+    if object != 0u64 { let _ = win.Com.call(method(object, 2u64), object) }
+}
+
+/// A copy of the text in memory that stays put. Zero if there is no memory.
+fn native_text(text: str) -> u64 needs { win.Api } {
+    let units = win.wide(text)
+    let bytes = units.len() * 2u64
+    let memory = win.Api.task_alloc(bytes)
+    if memory != 0u64 { win.Api.poke_units(memory, units.view_of(), bytes) }
+    memory
+}
+
+fn text_at(address: u64) -> str needs { win.Api } {
+    if address == 0u64 { return "" }
+    let n = win.Api.units_len(address)
+    if n <= 0i32 { return "" }
+    let units = Vec.filled<u16>(n.to_u64(), 0u16)
+    win.Api.peek_units(mut units.items.slice_mut(0u64, n.to_u64()), address, n.to_u64() * 2u64)
+    win.from_wide(units.view_of())
+}
+
+/// The file system path of a shell item, which is released.
+fn item_path(item: u64) -> str needs { win.Api, win.Com } fails { win.Error } {
+    defer release(item)
+    let text = 0u64
+    // IShellItem::GetDisplayName(SIGDN_FILESYSPATH)
+    hresult(win.Com.display_name(method(item, 5u64), item, 0x80058000u32, mut text), "GetDisplayName")?
+    let path = text_at(text)
+    win.Api.task_free(text)
+    path
+}
+
+/// IFileDialog::SetFileTypes with TempoWriter's two filters. The dialog copies them.
+fn set_filters(dialog: u64) -> () needs { win.Api, win.Com } fails { win.Error } {
+    let texts = ["Text files", "*.md;*.txt", "All files", "*.*"]
+    let table = win.Api.task_alloc(32u64)
+    if table == 0u64 { fail win.Error.Failed { op: "CoTaskMemAlloc", code: 0u64 } }
+    defer win.Api.task_free(table)
+    let made: Vec<u64> = []
+    for i in 0..4u64 {
+        let text = native_text(texts[i])
+        made.push(text)
+        let value = text
+        win.Api.poke_word(table + i * 8u64, mut value, 8u64)
+    }
+    let hr = if made.contains(0u64) { -1i32 } else { win.Com.call_filters(method(dialog, 4u64), dialog, 2u32, table) }
+    for i in 0..4u64 { win.Api.task_free(made[i]) }
+    hresult(hr, "SetFileTypes")?
+}
+
+/// Options, filters, default ending and start folder. A folder that does not exist is ignored.
+fn prepare(dialog: u64, add: u32, folder: Option<str>) -> () needs { win.Api, win.Com } fails { win.Error } {
+    let options = 0u32
+    hresult(win.Com.get_flags(method(dialog, 10u64), dialog, mut options), "GetOptions")?
+    hresult(win.Com.call_flags(method(dialog, 9u64), dialog, options | add), "SetOptions")?
+    set_filters(dialog)?
+    let extension = win.wide("md")
+    hresult(win.Com.call_text(method(dialog, 22u64), dialog, extension.view_of()), "SetDefaultExtension")?
+    if folder is .Some(f) {
+        if !win.has_nul(f) && !f.is_empty() {
+            let path = win.wide(win.native_path(f))
+            let iid = item_iid()
+            let item = 0u64
+            if win.Api.item_from_path(path.view_of(), 0u64, iid.view_of(), mut item) >= 0i32 && item != 0u64 {
+                // IFileDialog::SetFolder. A refusal only means the dialog starts elsewhere.
+                let _ = win.Com.call_value(method(dialog, 12u64), dialog, item)
+                release(item)
+            }
+        }
+    }
+}
+
+fn create(clsid: [u8], iid: [u8]) -> u64 needs { win.Api } fails { win.Error } {
+    let dialog = 0u64
+    // CLSCTX_INPROC_SERVER
+    hresult(win.Api.co_create(clsid, 0u64, 1u32, iid, mut dialog), "CoCreateInstance")?
+    dialog
+}
+
+/// COM on this thread. S_OK and S_FALSE must be undone, "changed mode" must not.
+fn com_start() -> bool needs { win.Api } {
+    // COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE
+    win.Api.co_initialize(0u64, 6u32) >= 0i32
+}
+
+fn com_end(started: bool) needs { win.Api } {
+    if started { win.Api.co_uninitialize() }
+}
+
+/// IModalWindow::Show. False if the user cancelled.
+fn show(dialog: u64, owner: u64) -> bool needs { win.Api, win.Com } fails { win.Error } {
+    let hr = win.Com.call_value(method(dialog, 3u64), dialog, owner)
+    if hr == CANCELLED { return false }
+    hresult(hr, "Show")?
+    true
+}
+
+/// Several files at once. Empty if the user cancelled.
+pub fn ask_open(owner: Option<win.Hwnd>, folder: Option<str>) -> Vec<str> needs { win.Api, win.Com } fails { win.Error } {
+    let started = com_start()
+    defer com_end(started)
+    let clsid = guid(0xdc1c5a9cu32, 0xe88au16, 0x4ddeu16, [0xa5u8, 0xa1u8, 0x60u8, 0xf8u8, 0x2au8, 0x20u8, 0xaeu8, 0xf7u8])
+    let iid = guid(0xd57c7288u32, 0xd4adu16, 0x4768u16, [0xbeu8, 0x02u8, 0x9du8, 0x96u8, 0x95u8, 0x32u8, 0xd9u8, 0x60u8])
+    let dialog = create(clsid.view_of(), iid.view_of())?
+    defer release(dialog)
+    // NOCHANGEDIR, FORCEFILESYSTEM, ALLOWMULTISELECT, PATHMUSTEXIST, FILEMUSTEXIST
+    prepare(dialog, 0x1a48u32, folder)?
+    let out: Vec<str> = []
+    if !show(dialog, win.owner_raw(owner))? { return out }
+    let items = 0u64
+    // IFileOpenDialog::GetResults
+    hresult(win.Com.get_pointer(method(dialog, 27u64), dialog, mut items), "GetResults")?
+    defer release(items)
+    let count = 0u32
+    hresult(win.Com.get_flags(method(items, 7u64), items, mut count), "GetCount")?
+    for i in 0..count {
+        let item = 0u64
+        hresult(win.Com.item_at(method(items, 8u64), items, i, mut item), "GetItemAt")?
+        out.push(item_path(item)?)
+    }
+    out
+}
+
+/// Ends in `.md` unless another ending is typed, and asks before replacing.
+pub fn ask_save(owner: Option<win.Hwnd>, suggested: str, folder: Option<str>) -> Option<str> needs { win.Api, win.Com } fails { win.Error } {
+    let started = com_start()
+    defer com_end(started)
+    let clsid = guid(0xc0b4e2f3u32, 0xba21u16, 0x4773u16, [0x8du8, 0xbau8, 0x33u8, 0x5eu8, 0xc9u8, 0x46u8, 0xebu8, 0x8bu8])
+    let iid = guid(0x84bccd23u32, 0x5fdeu16, 0x4cdbu16, [0xaeu8, 0xa4u8, 0xafu8, 0x64u8, 0xb8u8, 0x3du8, 0x78u8, 0xabu8])
+    let dialog = create(clsid.view_of(), iid.view_of())?
+    defer release(dialog)
+    // OVERWRITEPROMPT, NOCHANGEDIR, FORCEFILESYSTEM, PATHMUSTEXIST
+    prepare(dialog, 0x84au32, folder)?
+    if !suggested.is_empty() && !win.has_nul(suggested) {
+        let name = win.wide(suggested)
+        // IFileDialog::SetFileName
+        hresult(win.Com.call_text(method(dialog, 15u64), dialog, name.view_of()), "SetFileName")?
+    }
+    if !show(dialog, win.owner_raw(owner))? { return .None }
+    let item = 0u64
+    // IFileDialog::GetResult
+    hresult(win.Com.get_pointer(method(dialog, 20u64), dialog, mut item), "GetResult")?
+    .Some(item_path(item)?)
+}

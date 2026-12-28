@@ -1,0 +1,590 @@
+/// Variables and formulas in `table` blocks and in `{set name = value}`, and their values in the
+/// text. Knows nothing about files: a function that is passed in finds the text of other notes.
+namespace vault.calc
+
+// How deep brackets and signs can be nested, so that no text can exhaust the stack.
+priv const MAX_DEPTH: u64 = 100
+// Comes before a result, at the end of its formula's line.
+priv const ARROW: str = "==>"
+priv const USE_HASH: str = "Use # for comments"
+priv const NO_END: str = "this table block has no end (```)"
+
+/// Replaces a part of the text.
+@derive(Eq)
+pub struct Edit {
+    pub range: vault.util.Span
+    pub text: str
+}
+
+/// What calculating a note changes.
+@derive(Eq)
+pub struct Outcome {
+    /// From start to end. Empty if everything is up to date.
+    pub edits: Vec<Edit> = []
+    /// How many values are new. There can be more edits, as some only remove old results.
+    pub values: u64 = 0
+    /// The number of `{names}` that are not defined, and may be ordinary text.
+    pub warnings: u64 = 0
+    /// Names that formulas and values use, but that are not defined. They count as 0.
+    pub undefined: Vec<str> = []
+}
+
+/// Another note: a key that is always the same for the same note, and its text.
+pub struct Fetched {
+    pub key: str
+    pub text: str
+}
+
+// ---- Scanning ----
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+priv fn skip_blank(s: str, from: u64, to: u64) -> u64 {
+    let i: u64 = from
+    while i < to && is_blank(s.byte(i)) {
+        i += 1
+    }
+    i
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn digits_end(s: str, from: u64) -> u64 {
+    let i: u64 = from
+    while i < s.len() && is_digit(s.byte(i)) {
+        i += 1
+    }
+    i
+}
+
+// Where the number that starts at `from` ends, or `from` if none starts there.
+priv fn number_end(s: str, from: u64) -> u64 {
+    let n: u64 = s.len()
+    let i: u64 = digits_end(s, from)
+    if i > from {
+        if i < n && s.byte(i) == '.' {
+            i = digits_end(s, i + 1)
+        }
+    } else {
+        if i >= n || s.byte(i) != '.' || digits_end(s, i + 1) == i + 1 { return from }
+        i = digits_end(s, i + 1)
+    }
+    if i < n && (s.byte(i) == 'e' || s.byte(i) == 'E') {
+        let j: u64 = i + 1
+        if j < n && (s.byte(j) == '+' || s.byte(j) == '-') {
+            j += 1
+        }
+        let k: u64 = digits_end(s, j)
+        if k > j {
+            i = k
+        }
+    }
+    i
+}
+
+// A whole text that is a number, such as an earlier result.
+priv fn is_result(s: str) -> bool {
+    let from: u64 = if s.starts_with("-") { 1 } else { 0 }
+    let end: u64 = number_end(s, from)
+    end > from && end == s.len()
+}
+
+// Where the `[[link]]` that starts at `from` ends, if one does.
+priv fn link_end(s: str, from: u64) -> Option<u64> {
+    let n: u64 = s.len()
+    if from + 2 > n || s.byte(from) != '[' || s.byte(from + 1) != '[' { return .None }
+    let i: u64 = from + 2
+    while i < n && s.byte(i) != '[' && s.byte(i) != ']' && s.byte(i) != '\n' {
+        i += 1
+    }
+    if i == from + 2 || i + 2 > n || s.byte(i) != ']' || s.byte(i + 1) != ']' { return .None }
+    .Some(i + 2)
+}
+
+priv fn next_byte(s: str, from: u64, to: u64, c: u8) -> Option<u64> {
+    if from >= to { return .None }
+    let at: u64 = std.text.find_byte_in(s, from, to, c)
+    if at < to { .Some(at) } else { .None }
+}
+
+// The first place where `c` or a brace or a new line is.
+priv fn brace_or_line_end(s: str, from: u64, to: u64) -> u64 {
+    let i: u64 = from
+    while i < to {
+        let b: u8 = s.byte(i)
+        if b == '{' || b == '}' || b == '\n' { break }
+        i += 1
+    }
+    i
+}
+
+/// A variable, in this note or another one.
+priv struct Source {
+    link: Option<str>
+    name: str
+}
+
+// `{name}` or `{name = value}` in the text.
+priv struct Reference {
+    range: vault.util.Span
+    source: Source
+    name_end: u64
+    // Where the old value is, or where it goes, if there is a `=`.
+    value: Option<vault.util.Span>
+}
+
+// `{name}`, `{[[note]].name}`, and both with `= value`.
+priv fn references(mut letters: vault.util.Letters, text: str, range: vault.util.Span) -> Vec<Reference> {
+    let out: Vec<Reference> = []
+    let to: u64 = range.end
+    let at: u64 = range.start
+    let s: view str = text[0..to]
+    while at < to {
+        let .Some(open) = next_byte(s, at, to, '{') else { break }
+        at = open + 1
+        let i: u64 = skip_blank(s, open + 1, to)
+        let link: Option<str> = .None
+        if link_end(s, i) is .Some(end) && end < to && s.byte(end) == '.' {
+            link = .Some(s[i + 2..end - 2].clone())
+            i = end + 1
+        }
+        let name_end: u64 = letters.name_end(s, i)
+        if name_end == i { continue }
+        let j: u64 = skip_blank(s, name_end, to)
+        let value: Option<vault.util.Span> = .None
+        if j < to && s.byte(j) == '=' {
+            let start: u64 = j + 1
+            let stop: u64 = brace_or_line_end(s, start, to)
+            if stop >= to || s.byte(stop) != '}' { continue }
+            value = .Some(vault.util.Span { start, end: stop })
+            j = stop
+        }
+        if j >= to || s.byte(j) != '}' { continue }
+        at = j + 1
+        if value is .Some(v) {
+            let a: u64 = vault.util.skip_space(s, v.start, v.end)
+            let b: u64 = vault.util.skip_space_back(s, a, v.end)
+            if a < b {
+                // Other text after the "=".
+                if !is_result(s[a..b].clone()) { continue }
+                value = .Some(vault.util.Span { start: a, end: b })
+            }
+        }
+        out.push(Reference {
+            range: vault.util.Span { start: open, end: j + 1 },
+            source: Source { link, name: s[i..name_end].clone() },
+            name_end,
+            value,
+        })
+    }
+    out
+}
+
+// A `{set name = expression}`: all of it, and the part after `set`.
+@derive(Copy)
+priv struct Setting {
+    whole: vault.util.Span
+    body: vault.util.Span
+}
+
+priv fn is_name_byte(s: str, i: u64) -> bool {
+    let b: u8 = s.byte(i)
+    if b == '{' || b == '}' || b == '=' { return false }
+    !vault.util.is_space(vault.util.char_at(s, i))
+}
+
+// Reads `{ set name =` at `open`. Gives where the name starts and ends, and the place after `=`.
+priv fn set_head(s: str, open: u64, to: u64) -> Option<(u64, u64, u64)> {
+    let i: u64 = skip_blank(s, open + 1, to)
+    if i + 3 > to || s.byte(i) != 's' || s.byte(i + 1) != 'e' || s.byte(i + 2) != 't' { return .None }
+    let start: u64 = skip_blank(s, i + 3, to)
+    if start == i + 3 { return .None }
+    let end: u64 = start
+    while end < to && is_name_byte(s, end) {
+        end += vault.util.char_len(s, end)
+    }
+    if end == start { return .None }
+    let equals: u64 = skip_blank(s, end, to)
+    if equals >= to || s.byte(equals) != '=' { return .None }
+    .Some((start, end, equals + 1))
+}
+
+// Each `{set name = expression}`. More words before the `=` make it ordinary text.
+priv fn settings(text: str, range: vault.util.Span) -> Vec<Setting> {
+    let out: Vec<Setting> = []
+    let to: u64 = range.end
+    let at: u64 = range.start
+    let s: view str = text[0..to]
+    while at < to {
+        let .Some(open) = next_byte(s, at, to, '{') else { break }
+        at = open + 1
+        let .Some((start, _, after)) = set_head(s, open, to) else { continue }
+        let stop: u64 = brace_or_line_end(s, after, to)
+        if stop >= to || s.byte(stop) != '}' { continue }
+        at = stop + 1
+        out.push(Setting { whole: vault.util.Span { start: open, end: stop + 1 }, body: vault.util.Span { start, end: stop } })
+    }
+    out
+}
+
+// The name in a `{set name = ...` that is being typed up to the end of the line.
+priv fn open_setting(before: str) -> Option<vault.util.Span> {
+    let to: u64 = before.len()
+    let at: u64 = 0
+    while at < to {
+        let .Some(open) = next_byte(before, at, to, '{') else { break }
+        at = open + 1
+        let .Some((start, end, after)) = set_head(before, open, to) else { continue }
+        if brace_or_line_end(before, after, to) == to { return .Some(vault.util.Span { start, end }) }
+    }
+    .None
+}
+
+// ---- The parts of a note ----
+
+// Ordinary text without code and math, or a table block.
+@derive(Copy)
+priv struct Region {
+    table: bool
+    // Of a table: without the first and last line.
+    body: vault.util.Span
+    // Where a table starts.
+    start: u64
+    end: u64
+    closed: bool
+}
+
+priv fn prose_region(start: u64, end: u64) -> Region {
+    Region { table: false, body: vault.util.Span { start, end }, start, end, closed: true }
+}
+
+// The start of a code block.
+@derive(Copy)
+priv struct Fence {
+    mark: u8
+    length: u64
+    // Inside a quote with `>`.
+    quoted: bool
+    table: bool
+    start: u64
+    body: u64
+}
+
+// Where a line starts after spaces and `>`.
+priv fn unquoted_at(text: str, line: vault.util.Span) -> u64 {
+    let i: u64 = line.start
+    while i < line.end && (is_blank(text.byte(i)) || text.byte(i) == '>') {
+        i += 1
+    }
+    i
+}
+
+// Leaves out code and math, except for tables.
+priv fn regions(text: str) -> Vec<Region> {
+    let out: Vec<Region> = []
+    let open: Option<Fence> = .None
+    let prose: u64 = 0
+    for line in vault.util.lines_inclusive(text, 0, text.len()) {
+        let unquoted: u64 = unquoted_at(text, line)
+        let first: u64 = vault.util.skip_space(text, line.start, line.end)
+        let quoted: bool = first < line.end && text.byte(first) == '>'
+        if open is .Some(fence) {
+            if quoted || !fence.quoted {
+                let a: u64 = if fence.quoted { unquoted } else { line.start }
+                let b: u64 = vault.util.skip_space_back(text, a, line.end)
+                a = vault.util.skip_space(text, a, b)
+                let closes: bool = b - a >= fence.length
+                for i in a..b {
+                    if text.byte(i) != fence.mark { closes = false }
+                }
+                if closes {
+                    if fence.table {
+                        out.push(Region { table: true, body: vault.util.Span { start: fence.body, end: line.start }, start: fence.start, end: line.end, closed: true })
+                    }
+                    open = .None
+                    prose = line.end
+                }
+                continue
+            }
+            // The quote is over, and the code block with it.
+            open = .None
+            prose = line.start
+        }
+        if unquoted >= line.end { continue }
+        let mark: u8 = text.byte(unquoted)
+        if mark != '`' && mark != '~' { continue }
+        let info: u64 = unquoted
+        while info < line.end && text.byte(info) == mark {
+            info += 1
+        }
+        let length: u64 = info - unquoted
+        // With another backtick, it is code within a line.
+        let another: bool = mark == '`' && next_byte(text, info, line.end, '`').is_some()
+        if length >= 3 && !another {
+            add_prose(text, prose, line.start, mut out)
+            open = .Some(Fence {
+                mark,
+                length,
+                quoted,
+                table: mark == '`' && !quoted && vault.util.trim(text[info..line.end].clone()) == "table",
+                start: line.start,
+                body: line.end,
+            })
+        }
+    }
+    match open {
+        .None => add_prose(text, prose, text.len(), mut out),
+        .Some(fence) => {
+            if fence.table {
+                out.push(Region { table: true, body: vault.util.Span { start: fence.body, end: text.len() }, start: fence.start, end: text.len(), closed: false })
+            }
+        },
+    }
+    out
+}
+
+priv fn add_region(mut out: Vec<Region>, from: u64, to: u64) {
+    if from < to {
+        out.push(prose_region(from, to))
+    }
+}
+
+priv fn is_punctuation(b: u8) -> bool {
+    (b >= 33 && b <= 47) || (b >= 58 && b <= 64) || (b >= 91 && b <= 96) || (b >= 123 && b <= 126)
+}
+
+priv fn is_ascii_white(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 12 }
+
+// Adds the text between inline code and math.
+priv fn add_prose(text: str, start: u64, end: u64, mut out: Vec<Region>) {
+    let from: u64 = start
+    let at: u64 = start
+    let paragraph_end: u64 = start
+    // What is known to have no end before a certain place, so nothing is searched twice.
+    let no_code: Map<u64, u64> = []
+    let no_math: u64 = 0
+    let no_block: bool = false
+    while at < end {
+        if at >= paragraph_end {
+            paragraph_end = end_of_paragraph(text, at, end)
+        }
+        let length: u64 = 1
+        let found: Option<u64> = .None
+        let b: u8 = text.byte(at)
+        if b == '\\' {
+            // The next character is only itself.
+            if at + 1 < end && is_punctuation(text.byte(at + 1)) {
+                length = 2
+            }
+        } else if b == '`' {
+            length = run_length(text, at, end)
+            if no_code.lookup(length) != .Some(paragraph_end) {
+                found = end_of_code(text, at + length, paragraph_end, length)
+                if found.is_none() {
+                    no_code.insert(length, paragraph_end)
+                }
+            }
+        } else if b == '$' && at + 1 < end && text.byte(at + 1) == '$' {
+            length = 2
+            if !no_block {
+                if std.text.find_sub_in(text, at + 2, end, "$$$$") is .Some(i) {
+                    found = .Some(i + 2)
+                }
+            }
+            no_block = found.is_none()
+        } else if b == '$' && at + 1 < end && !is_ascii_white(text.byte(at + 1)) && no_math != paragraph_end {
+            found = end_of_math(text, at + 1, paragraph_end)
+            if found.is_none() {
+                no_math = paragraph_end
+            }
+        }
+        if found is .Some(stop) {
+            add_region(mut out, from, at)
+            from = stop
+            at = stop
+        } else {
+            at += length
+        }
+    }
+    add_region(mut out, from, end)
+}
+
+// The next empty line, or the end.
+priv fn end_of_paragraph(text: str, from: u64, end: u64) -> u64 {
+    let empty: bool = false
+    for i in from..end {
+        let b: u8 = text.byte(i)
+        if b == '\n' {
+            if empty { return i + 1 }
+            empty = true
+        } else if !is_blank(b) {
+            empty = false
+        }
+    }
+    end
+}
+
+priv fn run_length(text: str, at: u64, end: u64) -> u64 {
+    let i: u64 = at
+    while i < end && text.byte(i) == '`' {
+        i += 1
+    }
+    i - at
+}
+
+// Inline code ends with as many backticks as it starts with.
+priv fn end_of_code(text: str, from: u64, end: u64, length: u64) -> Option<u64> {
+    let at: u64 = from
+    while at < end {
+        if text.byte(at) == '`' {
+            let run: u64 = run_length(text, at, end)
+            at += run
+            if run == length { return .Some(at) }
+        } else {
+            at += 1
+        }
+    }
+    .None
+}
+
+// Tells math from prices: there is no space before the last `$`, and no digit after it.
+priv fn end_of_math(text: str, start: u64, end: u64) -> Option<u64> {
+    let at: u64 = start
+    while at < end {
+        let b: u8 = text.byte(at)
+        if b == '\\' {
+            at += 1
+        } else if b == '$' && at > start && !is_ascii_white(text.byte(at - 1)) && !(at + 1 < end && is_digit(text.byte(at + 1))) {
+            return .Some(at + 1)
+        }
+        at += 1
+    }
+    .None
+}
+
+priv fn line_at(text: str, at: u64) -> u64 {
+    let line: u64 = 1
+    for i in 0..at {
+        if text.byte(i) == '\n' { line += 1 }
+    }
+    line
+}
+
+// ---- Tables ----
+
+priv struct LineProblem {
+    line: u64
+    message: str
+}
+
+priv struct Note {
+    key: str
+    variables: Vec<Variable> = []
+    // The first variable of each name.
+    names: Map<str, u64> = []
+    // Lines that don't even have a name.
+    bad_lines: Vec<LineProblem> = []
+    // Results on their own line, as version 0.9.3 wrote them. They are removed.
+    stray: Vec<vault.util.Span> = []
+    // The line of a table block without an end.
+    unclosed: Option<u64> = .None
+}
+
+// Where the result goes.
+@derive(Copy)
+priv enum Slot {
+    // Nowhere for a plain number, or after an error.
+    Nowhere
+    // At this place, with an arrow.
+    New { at: u64 }
+    Old { range: vault.util.Span }
+}
+
+priv struct Variable {
+    name: str
+    line: u64
+    formula: Formula
+    // Why the formula can't be used.
+    error: Option<str>
+    // Other lines that define the same name.
+    again: Vec<u64>
+    slot: Slot
+    // What comes before the space and the arrow of a new result.
+    space: str
+    // Results in other places, such as `//50` from version 0.9.1.
+    old_results: Vec<vault.util.Span>
+}
+
+priv fn read_note(mut letters: vault.util.Letters, key: str, text: str) -> Note {
+    let note = Note { key: key.clone() }
+    let line: u64 = 1
+    let counted: u64 = 0
+    for part in regions(text) {
+        for i in counted..part.start {
+            if text.byte(i) == '\n' { line += 1 }
+        }
+        counted = part.start
+        if !part.table {
+            read_settings(mut letters, mut note, text, part, line)
+            continue
+        }
+        let at: u64 = line
+        if !part.closed {
+            note.unclosed = .Some(at)
+            break
+        }
+        for span in vault.util.lines_inclusive(text, part.body.start, part.body.end) {
+            at += 1
+            let content: str = text[span.start..span.end].clone()
+            if read_result(content) is .Some(result) {
+                match result {
+                    .Err(message) => note.bad_lines.push(LineProblem { line: at, message: message.clone() }),
+                    .Ok(range) => note.stray.push(vault.util.Span { start: range.start + span.start, end: range.end + span.start }),
+                }
+            } else {
+                match read_line(mut letters, content, span.start) {
+                    .Err(message) => note.bad_lines.push(LineProblem { line: at, message: message.clone() }),
+                    .Ok(found) => {
+                        if found is .Some(variable) {
+                            add_variable(mut note, variable.clone(), at, " ")
+                        }
+                    },
+                }
+            }
+        }
+    }
+    note
+}
+
+// Reads what is defined in the text. `line` is the line where the region starts.
+priv fn read_settings(mut letters: vault.util.Letters, mut note: Note, text: str, part_of: Region, line: u64) {
+    let at: u64 = line
+    let counted: u64 = part_of.start
+    for setting in settings(text, part_of.body) {
+        for i in counted..setting.whole.start {
+            if text.byte(i) == '\n' { at += 1 }
+        }
+        counted = setting.whole.start
+        match read_line(mut letters, text[setting.body.start..setting.body.end].clone(), setting.body.start) {
+            .Err(message) => note.bad_lines.push(LineProblem { line: at, message: message.clone() }),
+            .Ok(found) => {
+                if found is .Some(variable) {
+                    add_variable(mut note, variable.clone(), at, "")
+                }
+            },
+        }
+    }
+}
+
+priv fn add_variable(mut note: Note, move variable: Variable, line: u64, space: str) {
+    variable.line = line
+    variable.space = space.clone()
+    if note.names.lookup(variable.name) is .Some(first) {
+        note.variables[first].again.push(line)
+    } else {
+        note.names.insert(variable.name.clone(), note.variables.len())
+    }
+    note.variables.push(variable)
+}
+
+priv fn file_name(note: Note) -> str { vault.util.file_name(note.key) ?? "" }

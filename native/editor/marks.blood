@@ -1,0 +1,116 @@
+namespace editor
+
+// Decorations given by the caller. They move with edits until replaced.
+
+/// A colour for a range.
+@derive(Copy)
+pub struct Colored {
+    pub range: core.TextRange
+    pub color: ui.Color
+}
+
+/// A list sorted by start, with the furthest end so far for range queries.
+pub struct Layer {
+    priv items: Vec<editor.Colored>
+    priv reach: Vec<u64>
+}
+
+/// An empty layer.
+pub fn Layer.new() -> editor.Layer { Layer { items: [], reach: [] } }
+
+/// Takes over `items`, in any order.
+pub fn Layer.set(mut l: editor.Layer, move items: Vec<editor.Colored>) {
+    let sorted = true
+    for i in 1..items.len() {
+        if items[i].range.start < items[i - 1].range.start { sorted = false }
+    }
+    if !sorted { items.sort_by { a, b => a.range.start.cmp(b.range.start) } }
+    l.items = move items
+    reindex(mut l)
+}
+
+priv fn reindex(mut l: editor.Layer) {
+    l.reach.clear()
+    let far: u64 = 0
+    for m in l.items {
+        far = std.num.max(far, m.range.end)
+        l.reach.push(far)
+    }
+}
+
+/// Number of ranges.
+pub fn Layer.len(l: editor.Layer) -> u64 { l.items.len() }
+
+/// The range at `i`.
+pub fn Layer.at(l: editor.Layer, i: u64) -> editor.Colored { l.items[i] }
+
+/// Appends the ranges that overlap `a..b`, or touch it when empty, in start order.
+pub fn Layer.within(l: editor.Layer, a: u64, b: u64, mut out: Vec<editor.Colored>) {
+    // The first whose reach passes `a`.
+    let lo: u64 = 0
+    let hi = l.items.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if l.reach[mid] < a { lo = mid + 1 } else { hi = mid }
+    }
+    for i in lo..l.items.len() {
+        let m = l.items[i]
+        if m.range.start > b { break }
+        if m.range.end >= a { out.push(m) }
+    }
+}
+
+/// One replacement of `from..to` by `len` bytes, in the text before the whole batch.
+@derive(Copy)
+pub struct Shift {
+    pub from: u64
+    pub to: u64
+    pub len: u64
+}
+
+priv fn moved(at: u64, delta: i64) -> u64 { (at.to_i64() + delta).to_u64() }
+
+/// Moves positions that are sorted by time of use through sorted shifts in one pass.
+pub struct Mover {
+    priv shifts: Vec<editor.Shift>
+    priv grown: Vec<i64>
+}
+
+/// Prepares sorted, non-overlapping shifts.
+pub fn Mover.new(move shifts: Vec<editor.Shift>) -> editor.Mover {
+    let grown: Vec<i64> = []
+    let total: i64 = 0
+    for s in shifts {
+        grown.push(total)
+        total += s.len.to_i64() - (s.to - s.from).to_i64()
+    }
+    Mover { shifts, grown }
+}
+
+/// Where `at` ends up; `after` moves a position at an insertion past what was inserted.
+pub fn Mover.at(m: editor.Mover, at: u64, after: bool) -> u64 {
+    let lo: u64 = 0
+    let hi = m.shifts.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if m.shifts[mid].from <= at { lo = mid + 1 } else { hi = mid }
+    }
+    if lo == 0 { return at }
+    let s = m.shifts[lo - 1]
+    let start = moved(s.from, m.grown[lo - 1])
+    if at >= s.to && (at > s.from || after) { return start + s.len + (at - s.to) }
+    start + std.num.min(at - s.from, s.len)
+}
+
+/// Moves every range through an edit and drops those that became empty.
+pub fn Layer.shift(mut l: editor.Layer, m: editor.Mover) {
+    if l.items.len() == 0 { return }
+    let kept: Vec<editor.Colored> = Vec.with_capacity(l.items.len())
+    for item in l.items {
+        let start = m.at(item.range.start, true)
+        let end = m.at(item.range.end, false)
+        if end > start { kept.push(Colored { range: core.TextRange { start, end }, color: item.color }) }
+    }
+    l.items = move kept
+    reindex(mut l)
+}

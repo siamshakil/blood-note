@@ -1,0 +1,60 @@
+namespace vault.tree
+
+priv fn names(mut tree: Tree) -> Vec<str> needs { std.sys.Fs } {
+    tree.update()
+    let out: Vec<str> = []
+    for row in tree.rows {
+        out.push("${std.text.repeat(" ", row.depth)}${row.name}")
+    }
+    out
+}
+
+priv fn strs(items: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        out.push(item.clone())
+    }
+    out
+}
+
+priv fn selected(t: Tree) -> str {
+    let .Some(i) = t.selected_row() else { return "" }
+    t.rows[i].name.clone()
+}
+
+test "tree: shows the vault and opens the way to the note" {
+    provide { std.sys.MemFs } {
+        for file in [".obsidian/app.json", "b/deep/note.md", "b/other.txt", "a/x.md", "Zebra.md", "apple.md", "picture.png"] {
+            let path: str = "/t/$file"
+            std.sys.Fs.make_dir_all(vault.util.parent(path) ?? "")?
+            std.sys.write_text(path, "")?
+        }
+        let tree = Tree.new()
+        assert(!tree.go_to(.None))
+        std.test.assert_eq("empty", names(mut tree).len(), 0)
+        let note: str = "/t/b/deep/note.md"
+        assert(tree.go_to(.Some(note.clone())) && !tree.go_to(.Some(note.clone())))
+        std.test.assert_eq("all", names(mut tree), strs(["a", "b", " deep", "  note.md", " other.txt", "apple.md", "Zebra.md"]))
+        std.test.assert_eq("selected", tree.selected_row(), .Some(3))
+        std.test.assert_eq("root", tree.root_name(), .Some("t"))
+
+        // To the folder around it, close it, and go up.
+        tree.collapse()
+        std.test.assert_eq("around", selected(tree), "deep")
+        tree.collapse()
+        std.test.assert_eq("closed", names(mut tree).len(), 6)
+        tree.select_next(false)
+        tree.select_next(false)
+        tree.select_next(false)
+        std.test.assert_eq("top", selected(tree), "a")
+        // New files are there when a folder is opened, or after a refresh.
+        std.sys.write_text("/t/a/new.md", "")?
+        tree.expand()
+        let shown: Vec<str> = names(mut tree)
+        std.test.assert_eq("opened", shown.slice(0, 3), strs(["a", " new.md", " x.md"]))
+        std.sys.write_text("/t/a/newer.md", "")?
+        std.test.assert_eq("old list", names(mut tree)[2].clone(), " x.md")
+        tree.refresh()
+        std.test.assert_eq("new list", names(mut tree)[2].clone(), " newer.md")
+    }
+}

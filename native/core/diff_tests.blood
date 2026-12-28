@@ -1,0 +1,138 @@
+namespace core.diff
+
+// The changes as `[old|new]` in the rest of the text.
+priv fn shown(old: str, new: str) -> str needs { std.sys.Clock } {
+    let diff = Diff.new(old, new)
+    let text: str = ""
+    let a: u64 = 0
+    let b: u64 = 0
+    for change in diff.changes {
+        assert old[a..change.old.start] == new[b..change.new.start]
+        text.push(old[a..change.old.start])
+        text.push("[")
+        text.push(old[change.old.start..change.old.end])
+        text.push("|")
+        text.push(new[change.new.start..change.new.end])
+        text.push("]")
+        a = change.old.end
+        b = change.new.end
+    }
+    assert old[a..old.len()] == new[b..new.len()]
+    text.push(old[a..old.len()])
+    text
+}
+
+test "finds changed words" {
+    provide { std.sys.Clock.Live } {
+        assert shown("same", "same") == "same"
+        assert shown("", "") == ""
+        assert shown("", "new") == "[|new]"
+        assert shown("gone\n", "") == "[gone\n|]"
+        assert shown(
+            "The harbour was very quiet that night.",
+            "The old harbour was quiet that night.",
+        ) == "The [|old ]harbour was[ very|] quiet that night."
+        assert shown(
+            "One line.\nTwo, with more words in it.\nThree.\n",
+            "One line.\nTwo, with many words in it.\nThree.\n",
+        ) == "One line.\nTwo, with [more|many] words in it.\nThree.\n"
+        assert shown("a b c d e f g\n", "a X, Y d e f g\n") == "a [b c|X, Y] d e f g\n"
+        assert shown(
+            "আমি বাংলায় লিখছি। ভালো লাগে।",
+            "আমি বাংলায় গান গাই। ভালো লাগে।",
+        ) == "আমি বাংলায় [লিখছি|গান গাই]। ভালো লাগে।"
+    }
+}
+
+test "a rewritten paragraph is one change" {
+    provide { std.sys.Clock.Live } {
+        let old = "Start.\nThe ship left the harbour at dawn with the tide.\nEnd.\n"
+        let new = "Start.\nNobody in town had slept, and the bells rang for hours.\nEnd.\n"
+        let diff = Diff.new(old, new)
+        assert diff.changes.len() == 1
+        assert diff.removed_words == 10
+        assert diff.added_words == 11
+        // Changes in different paragraphs stay apart.
+        let apart = Diff.new("first one here now\n\nsecond one here now\n", "first two here now\n\nsecond two here now\n")
+        assert apart.changes.len() == 2
+    }
+}
+
+test "places match on both sides" {
+    provide { std.sys.Clock.Live } {
+        let old = "same start\nremoved line\nsame end\n"
+        let new = "same start\nsame end\nadded\n"
+        let diff = Diff.new(old, new)
+        let old_end = old.find("same end")?
+        let new_end = new.find("same end")?
+        assert diff.map(new_end + 3, true) == old_end + 3
+        assert diff.map(old_end + 3, false) == new_end + 3
+        assert diff.map(4, true) == 4
+        // Inside the removed line, the new text stays where it is.
+        assert diff.map(old_end - 4, false) == new_end
+        assert diff.map(new.len(), true) == old.len()
+        assert Diff.empty().map(7, true) == 7
+    }
+}
+
+priv fn expect_first(mut slow: Comparison, text: str, want: str) needs { std.sys.Clock } {
+    slow.follow(text, 5.0)
+    let change = slow.diff.changes[0]
+    assert text[change.new.start..change.new.end] == want
+}
+
+test "slow comparisons wait for a pause" {
+    provide { std.sys.Clock.Live } {
+        let slow = Comparison.new("one two three", "one 2 three")
+        slow.took = 1_000_000_000
+        expect_first(mut slow, "zero one 2 three", "2")
+        expect_first(mut slow, "zero one ২২ three", "২২")
+        expect_first(mut slow, "", "")
+        slow.follow("one two", 5.0)
+        assert slow.settle(5.1).is_some()
+        assert slow.settle(5.4).is_none()
+        let direct = Diff.new("one two three", "one two")
+        assert slow.diff.changes.len() == direct.changes.len()
+        for i in 0..direct.changes.len() {
+            assert slow.diff.changes[i] == direct.changes[i]
+        }
+        assert slow.diff.removed_words == direct.removed_words
+        assert slow.diff.added_words == direct.added_words
+        // Fast ones don't wait.
+        let fast = Comparison.new("one", "one")
+        fast.follow("one two", 1.0)
+        assert fast.diff.added_words == 1
+        assert fast.settle(1.0).is_none()
+    }
+}
+
+priv fn line(i: u64) -> str {
+    "Line $i has a few words, number ${i * 7919 % 1000}.\n"
+}
+
+priv fn expect_quick(old: str, new: str) needs { std.sys.Clock } {
+    let start: u64 = std.sys.Clock.now()
+    let diff = Diff.new(old, new)
+    let end: u64 = std.sys.Clock.now()
+    assert !diff.changes.is_empty()
+    assert end - start < 3_000_000_000
+}
+
+test "long texts stay fast" {
+    provide { std.sys.Clock.Live } {
+        let old: str = ""
+        for i in 0..5000u64 { old.push(line(i)) }
+        let new = old.replace("Line 77 ", "Row 77 ").replace("few words, number 5", "x")
+        let other: str = ""
+        for i in 0..5000u64 { other.push(line((4999 - i) * 31 + 7)) }
+        expect_quick(old, new)
+        expect_quick(old, other)
+    }
+}
+
+test "changes stay on character boundaries in other scripts" {
+    provide { std.sys.Clock.Live } {
+        assert shown("😀 é one\n", "😀 é two\n") == "😀 é [one|two]\n"
+        assert shown("আমি ভাত খাই 🍅\n", "তুমি ভাত খাই 🍅\n") == "[আমি|তুমি] ভাত খাই 🍅\n"
+    }
+}

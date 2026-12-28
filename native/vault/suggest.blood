@@ -1,0 +1,185 @@
+/// Suggestions for variables and links while typing.
+namespace vault.suggest
+
+priv const MAX_ITEMS: u64 = 8
+// Images among notes.
+priv const MAX_IMAGES: u64 = 3
+
+/// What suggestions need to know of an open note.
+pub struct Doc {
+    pub id: u64
+    pub path: Option<str> = .None
+    /// The file name, or what an unsaved note is called.
+    pub name: str
+    pub text: str
+}
+
+/// One line of the box.
+@derive(Eq)
+pub struct Suggestion {
+    pub label: str
+    /// The note or folder it comes from.
+    pub detail: str
+    pub insert: str
+}
+
+/// What fits at a place in a note.
+pub struct Suggestions {
+    /// The note they are for.
+    pub doc: u64
+    /// What gets replaced, in bytes.
+    pub range: vault.util.Span
+    pub items: Vec<Suggestion>
+    pub selected: u64 = 0
+}
+
+/// What accepting a suggestion does.
+pub struct Accepted {
+    pub text: str
+    /// Where the cursor goes, in bytes.
+    pub cursor: u64
+    /// Whether to look for suggestions again at the new cursor.
+    pub again: bool
+}
+
+priv fn link_suggestion(found: vault.links.Found, ending: str) -> Suggestion {
+    Suggestion { insert: "${found.link}$ending", label: found.link.clone(), detail: found.folder.clone() }
+}
+
+priv fn variable_suggestion(name: str, detail: str, link: Option<str>, ending: str) -> Suggestion {
+    let insert: str = match link {
+        .Some(l) => "[[$l]].$name$ending",
+        .None => "$name$ending",
+    }
+    Suggestion { insert, label: name.clone(), detail: detail.clone() }
+}
+
+priv fn text_of(docs: [Doc], path: str) -> str needs { std.sys.Fs } {
+    for doc in docs {
+        if doc.path is .Some(other) && vault.util.same_file(other, path) { return doc.text.clone() }
+    }
+    let text: Option<str> = try vault.util.read_note(path)
+    text ?? ""
+}
+
+priv fn link_items(docs: [Doc], index: u64, typing: vault.calc.Typing, typed: str, was_open: bool, mut finder: vault.links.Finder) -> Vec<Suggestion> needs { std.sys.Fs } {
+    let out: Vec<Suggestion> = []
+    let .Some(path) = docs[index].path else { return out } // Its links don't work yet.
+    // "![[" is for images. A plain link can lead to both.
+    let embeds: bool = docs[index].text[0..typing.range.start].ends_with("![[")
+    let open: Vec<str> = []
+    for doc in docs {
+        if doc.path is .Some(p) {
+            open.push(p.clone())
+        }
+    }
+    let images: Vec<vault.links.Found> = []
+    if !typing.is_formula {
+        images = finder.search(path, typed, true, open, !was_open, if embeds { MAX_ITEMS } else { MAX_IMAGES })
+    }
+    if !(embeds && !typing.is_formula) {
+        for found in finder.search(path, typed, false, open, !was_open, MAX_ITEMS - images.len()) {
+            out.push(link_suggestion(found, typing.ending))
+        }
+    }
+    for found in images {
+        out.push(link_suggestion(found, typing.ending))
+    }
+    out
+}
+
+priv struct Sorted {
+    other: bool
+    later: bool
+    item: Suggestion
+}
+
+priv fn compare_sorted(a: Sorted, b: Sorted) -> Ordering {
+    if a.other != b.other { return if a.other { .Greater } else { .Less } }
+    if a.later != b.later { return if a.later { .Greater } else { .Less } }
+    .Equal
+}
+
+priv fn variable_items(docs: [Doc], index: u64, typing: vault.calc.Typing, link: Option<str>, typed: str, mut finder: vault.links.Finder) -> Vec<Suggestion> needs { std.sys.Fs } {
+    let items: Vec<Suggestion> = []
+    let from: Option<str> = docs[index].path.clone()
+    if link is .Some(name) {
+        let .Ok(path) = finder.find(from, name) else { return items }
+        for found in vault.calc.variable_names(text_of(docs, path)) {
+            items.push(variable_suggestion(found, "", .None, typing.ending))
+        }
+    } else {
+        for name in vault.calc.variable_names(docs[index].text) {
+            if typing.defines is .Some(defined) && defined == name { continue }
+            items.push(variable_suggestion(name, "", .None, typing.ending))
+        }
+        for i in 0..docs.len() {
+            if docs[i].id == docs[index].id { continue }
+            let .Some(here) = from else { continue }
+            let .Some(path) = docs[i].path else { continue }
+            let names: Vec<str> = vault.calc.variable_names(docs[i].text)
+            if names.is_empty() { continue }
+            let .Some(to) = finder.link_to(here, path) else { continue }
+            for name in names {
+                items.push(variable_suggestion(name, docs[i].name, .Some(to.clone()), typing.ending))
+            }
+        }
+    }
+    let wanted: str = std.text.lower(typed)
+    let sorted: Vec<Sorted> = []
+    for item in items {
+        let label: str = std.text.lower(item.label)
+        if label.contains(wanted) {
+            // Those that start with it come first.
+            sorted.push(Sorted { other: label != wanted, later: !label.starts_with(wanted), item: item.clone() })
+        }
+    }
+    sorted.sort_by { a, b => compare_sorted(a, b) }
+    let out: Vec<Suggestion> = []
+    for entry in sorted {
+        out.push(entry.item.clone())
+    }
+    out
+}
+
+/// What fits the text before the cursor, which is a place in bytes. `was_open` is whether the box
+/// was open already, as the vault is only listed again when it opens.
+pub fn suggest(docs: [Doc], index: u64, at: u64, was_open: bool, mut finder: vault.links.Finder) -> Option<Suggestions> needs { std.sys.Fs } {
+    let .Some(typing) = vault.calc.typing_at(docs[index].text, at) else { return .None }
+    let typed: str = docs[index].text[typing.range.start..at].clone()
+    let items: Vec<Suggestion> = []
+    match typing.wanted {
+        .Note => items = link_items(docs, index, typing, typed, was_open, mut finder),
+        .Variable { link } => items = variable_items(docs, index, typing, link, typed, mut finder),
+    }
+    if items.is_empty() { return .None }
+    while items.len() > MAX_ITEMS {
+        let _ = items.pop() catch { NotFound { .. } => break }
+    }
+    let done: bool = items.len() == 1 && items[0].insert == docs[index].text[typing.range.start..typing.range.end]
+    if done { return .None }
+    .Some(Suggestions { doc: docs[index].id, range: typing.range, items })
+}
+
+/// Whether the selected suggestion would change anything. If not, Enter is a new line.
+pub fn is_new(docs: [Doc], s: Suggestions) -> bool {
+    for doc in docs {
+        if doc.id != s.doc { continue }
+        if !fits(doc.text, s.range) { return true }
+        return doc.text[s.range.start..s.range.end] != s.items[s.selected].insert
+    }
+    true
+}
+
+priv fn fits(text: str, range: vault.util.Span) -> bool {
+    range.start <= range.end && range.end <= text.len() && text.is_char_boundary(range.start) && text.is_char_boundary(range.end)
+}
+
+/// The text of the note with the selected suggestion written into it, if it still fits.
+pub fn accept(text: str, s: Suggestions) -> Option<Accepted> {
+    if !fits(text, s.range) { return .None }
+    let insert: str = s.items[s.selected].insert.clone()
+    let out: str = "${text[0..s.range.start]}$insert${text[s.range.end..text.len()]}"
+    // After "]]." comes a variable in that note.
+    .Some(Accepted { text: out, cursor: s.range.start + insert.len(), again: insert.ends_with("]].") })
+}

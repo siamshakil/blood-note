@@ -1,0 +1,74 @@
+namespace win
+
+// The service the app asks for. `win.Live` is Windows, `win.Memory` is for tests.
+//
+// In `main`: provide { std.Unsafe } { provide { win.Windows } { .. } }
+
+pub service Desktop {
+    /// The toolkit's window with this title, in this process.
+    fn find_window(title: str) -> Option<win.Hwnd>;
+    /// Several files at once. Empty if cancelled.
+    fn open_files(owner: Option<win.Hwnd>, folder: Option<str>) -> Vec<str> fails { win.Error };
+    /// `.None` if cancelled.
+    fn save_file(owner: Option<win.Hwnd>, suggested: str, folder: Option<str>) -> Option<str> fails { win.Error };
+    fn clipboard_image(owner: Option<win.Hwnd>) -> Option<win.ClipImage> fails { win.Error };
+    fn clipboard_has_text() -> bool;
+    fn font_families() -> Vec<str>;
+    fn font_file(family: str) -> Option<str>;
+    fn chime();
+    fn flash(window: win.Hwnd);
+    fn reveal(path: str) fails { win.Error };
+    fn open_picture(path: str) fails { win.Error };
+    fn replace_file(temp: str, target: str) fails { win.Error };
+    fn rename_file(from: str, to: str) fails { win.Error };
+    fn placement(window: win.Hwnd) -> win.Placement fails { win.Error };
+    fn restore_placement(window: win.Hwnd, stored: win.Placement) fails { win.Error };
+    fn set_title_bar(window: win.Hwnd, visible: bool) fails { win.Error };
+    fn set_title_bar_colors(window: win.Hwnd, dark: bool, background: u32, text: u32) -> bool;
+    fn pointer(window: win.Hwnd) -> Option<win.Pointer>;
+    fn now() -> win.LocalTime fails { win.Error };
+    fn process_id() -> u32;
+}
+
+fn local_now() -> win.LocalTime needs { std.sys.Clock } fails { win.Error } {
+    let at = std.sys.Clock.wall()
+    let offset = try { std.sys.Clock.zone_offset(at)? } catch {
+        std.sys.IoError { .. } => { fail win.Error.Failed { op: "time zone", code: 0u64 } }
+    }
+    let local = std.time.at_offset(at, offset)
+    win.LocalTime {
+        year: local.date.year,
+        month: local.date.month,
+        day: local.date.day,
+        hour: local.time.hour,
+        minute: local.time.minute,
+        second: local.time.second,
+        utc_offset: offset,
+    }
+}
+
+pub layer Live: win.Desktop needs { win.Api, win.Com, std.sys.Clock } {
+    fn find_window(title: str) -> Option<win.Hwnd> { win.find_own_window(title) }
+    fn open_files(owner: Option<win.Hwnd>, folder: Option<str>) -> Vec<str> fails { win.Error } { win.ask_open(owner, folder)? }
+    fn save_file(owner: Option<win.Hwnd>, suggested: str, folder: Option<str>) -> Option<str> fails { win.Error } { win.ask_save(owner, suggested, folder)? }
+    fn clipboard_image(owner: Option<win.Hwnd>) -> Option<win.ClipImage> fails { win.Error } { win.read_clipboard_image(owner)? }
+    fn clipboard_has_text() -> bool { win.has_clipboard_text() }
+    fn font_families() -> Vec<str> { win.installed_families() }
+    fn font_file(family: str) -> Option<str> { win.family_file(family) }
+    fn chime() { win.play_chime() }
+    fn flash(window: win.Hwnd) { win.flash_until_seen(window) }
+    fn reveal(path: str) fails { win.Error } { win.reveal_file(path)? }
+    fn open_picture(path: str) fails { win.Error } { win.open_picture_file(path)? }
+    fn replace_file(temp: str, target: str) fails { win.Error } { win.swap_in_file(temp, target)? }
+    fn rename_file(from: str, to: str) fails { win.Error } { win.move_new_file(from, to)? }
+    fn placement(window: win.Hwnd) -> win.Placement fails { win.Error } { win.window_placement(window)? }
+    fn restore_placement(window: win.Hwnd, stored: win.Placement) fails { win.Error } { win.restore_window_placement(window, stored)? }
+    fn set_title_bar(window: win.Hwnd, visible: bool) fails { win.Error } { win.set_window_title_bar(window, visible)? }
+    fn set_title_bar_colors(window: win.Hwnd, dark: bool, background: u32, text: u32) -> bool { win.set_window_colors(window, dark, background, text) }
+    fn pointer(window: win.Hwnd) -> Option<win.Pointer> { win.window_pointer(window) }
+    fn now() -> win.LocalTime fails { win.Error } { local_now()? }
+    fn process_id() -> u32 { win.Api.process_id() }
+}
+
+/// Everything `win.Desktop` needs on Windows.
+pub bundle Windows = { win.Live, win.Api, win.Com }

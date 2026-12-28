@@ -1,0 +1,100 @@
+namespace app
+
+priv fn labels(s: app.App) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.suggestions is .Some(found) {
+        for item in found.items { out.push(item.label.clone()) }
+    }
+    out
+}
+
+// Letter by letter, as from the keyboard.
+priv fn slowly(mut s: app.App, text: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    for c in text.chars() { typed(mut s, std.text.from_scalar(c)) }
+}
+
+test "suggests_variables_of_this_note" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "```table\nthickness = 2\ntemperature = 20\n```\n")
+        slowly(mut s, "Sheet {t")
+        let found = labels(s)
+        assert found.len() == 2 && found[0] == "thickness" && found[1] == "temperature"
+        press_key(mut s, .Down)
+        press_key(mut s, .Enter)
+        assert text_of(s).ends_with("Sheet {temperature}")
+        assert s.suggestions.is_none()
+        press_key(mut s, .Enter)
+        slowly(mut s, "{thi")
+        press_key(mut s, .Tab)
+        assert text_of(s).ends_with("\n{thickness}")
+    }
+}
+
+test "suggestions_close_without_side_effects" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "{set length = 4}\n")
+        slowly(mut s, "{len")
+        assert s.suggestions.is_some()
+        send(mut s, .Escape)
+        assert s.suggestions.is_none()
+        assert text_of(s).ends_with("{len")
+        // Esc closed the box, not the search bar.
+        ctrl_f(mut s)
+        send(mut s, .Escape)
+        assert !s.searching
+        input(mut s, .Text { text: "g", time_ns: s.now_ns })
+        assert s.suggestions.is_some()
+        // Moving the cursor without typing closes it.
+        press_key(mut s, .Left)
+        assert s.suggestions.is_none()
+        input(mut s, .Text { text: "g", time_ns: s.now_ns })
+        input(mut s, .Blur)
+        assert s.suggestions.is_none()
+    }
+}
+
+test "suggests_links_and_values_of_other_notes" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/.obsidian/app.json", "{}")
+        put("/vault/Sheet Metal.md", "```table\nbend = 3\n```\n")
+        put("/vault/plate.md", "")
+        let s = start()
+        s.open_path("/vault/plate.md")
+        s.settle()
+        slowly(mut s, "See [[she")
+        let found = labels(s)
+        assert found.len() == 1 && found[0] == "Sheet Metal"
+        press_key(mut s, .Tab)
+        assert text_of(s) == "See [[Sheet Metal]]"
+        press_key(mut s, .Enter)
+        slowly(mut s, "{[[Sheet Metal]].")
+        let values = labels(s)
+        assert values.len() == 1 && values[0] == "bend"
+        // A click takes it, and the text keeps the keyboard.
+        let detail = ""
+        if s.suggestions is .Some(open) { detail = open.items[0].detail.clone() }
+        click(mut s, "bend $detail")
+        assert text_of(s).ends_with("{[[Sheet Metal]].bend}")
+        assert s.focus == .Some(.Editor)
+    }
+}
+
+test "variables_set_in_the_text_are_suggested_and_calculated" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "Use {set thk = 8} mm, {set area = ")
+        slowly(mut s, "th")
+        let first = labels(s)
+        assert first.len() == 1 && first[0] == "thk"
+        press_key(mut s, .Enter)
+        slowly(mut s, " * 20} and {ar")
+        let second = labels(s)
+        assert second.len() == 1 && second[0] == "area"
+        press_key(mut s, .Tab)
+        press_key(mut s, .F { n: 9u8 })
+        assert text_of(s) == "Use {set thk = 8} mm, {set area = thk * 20 ==> 160} and {area = 160}"
+        assert s.notice == "Calc: 2 values updated"
+    }
+}

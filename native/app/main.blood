@@ -1,0 +1,406 @@
+namespace app
+
+// The window and the loop. Everything the app does is in the other files.
+
+struct Host {
+    s: app.App
+    inbox: Vec<app.Msg> = []
+    title: str
+    start: Option<app.Spot> = .None
+}
+
+priv fn window_title(s: app.App) -> str { "${s.tabs[s.active].label()} - Blood Note" }
+
+priv fn turn(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host) -> bool needs { ui.WindowHost } {
+    r.next(
+        mut h,
+        { h, mut sh =>
+            // A remembered place is restored once the window exists.
+            let size = ui.app.Size.new(980.0, 740.0)
+            sh.window_with(ui.app.MAIN, h.title, ui.app.WindowSpec { kind: ui.app.WindowKind.Standard { initial_size: size, min: .Some(ui.app.Size.new(480.0, 420.0)) } })
+            sh.on_change({ info => app.Msg.Size { w: info.w, h: info.h } })
+            sh.on_close(app.Msg.CloseRequested)
+        },
+        { _id, h, mut v => draw(h.s, mut v) },
+        { mut h, move m, mut _c => receive(mut h.s, mut h.inbox, move m) },
+    )
+}
+
+priv fn focus(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, id: ui.Id) needs { ui.WindowHost } {
+    let _ = r.send(mut h, ui.app.MAIN, app.Msg.Focus, { mut _h, move _m, mut c => c.focus(id) })
+}
+
+// What the messages asked of the window. False once the app should end.
+priv fn effects(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host) -> bool needs { ui.WindowHost, std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    let go = true
+    for effect in std.mem.take(mut h.s.effects) {
+        match effect {
+            .Copy { text } => {
+                let _ = r.with_window(ui.app.MAIN, { mut w => let _ = w.clipboard_write(text) })
+            }
+            .Paste => {
+                let got: Option<str> = .None
+                let _ = r.with_window(ui.app.MAIN, { mut w => got = w.clipboard_read() })
+                let text: str = got ?? ""
+                // Text wins if the clipboard holds both.
+                if !text.is_empty() {
+                    h.s.handle(.Pasted { text: text.clone() })
+                } else {
+                    h.s.paste_picture()
+                    h.s.settle()
+                    r.invalidate(ui.app.MAIN)
+                }
+            }
+            .FullScreen => {
+                let _ = r.send(mut h, ui.app.MAIN, app.Msg.Ignore, { mut _h, move _m, mut c => c.fullscreen() })
+            }
+            .Quit => go = false
+        }
+    }
+    go
+}
+
+struct Window {
+    colors: Option<(app.Theme, u32)> = .None
+    bar_hidden: bool = false
+    face_font: str = ""
+    settings: str = ""
+    recovery_at: u64 = 0
+    stamp: u64 = 0
+    minute: u8 = 255u8
+    drawn_second: str = ""
+    blink_at: u64 = 0
+}
+
+priv fn sync_window(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, mut w: app.Window) needs { ui.WindowHost, win.Desktop } {
+    h.title = window_title(h.s)
+    if h.s.window.is_none() {
+        h.s.window = win.Desktop.find_window(h.title)
+        if h.s.window is .Some(hwnd) {
+            if h.start is .Some(spot) {
+                try {
+                    win.Desktop.restore_placement(hwnd, win.Placement { x: spot.x, y: spot.y, width: spot.width, height: spot.height, maximized: spot.maximized })?
+                } catch {
+                    // The window stays where the system put it, as TempoWriter's would.
+                    _ => {}
+                }
+            }
+        }
+    }
+    if h.s.window is .Some(hwnd) {
+        if w.colors != .Some((h.s.theme, h.s.frame_color())) {
+            let p = h.s.theme.palette()
+            if win.Desktop.set_title_bar_colors(hwnd, p.dark, h.s.frame_color(), p.text.rgb) { w.colors = .Some((h.s.theme, h.s.frame_color())) }
+        }
+        // Zen mode hides the system's title bar; the window is refused this in full screen.
+        if w.bar_hidden != h.s.zen {
+            try {
+                win.Desktop.set_title_bar(hwnd, !h.s.zen)?
+                w.bar_hidden = h.s.zen
+            } catch {
+                // Refused in full screen; tried again on the next turn.
+                _ => {}
+            }
+        }
+    }
+    let wanted = if h.s.settings.font.is_empty() {
+        ""
+    } else if h.s.settings.font_file.is_empty() {
+        h.s.settings.font.clone()
+    } else {
+        h.s.settings.font_file.clone()
+    }
+    if wanted != w.face_font {
+        w.face_font = wanted.clone()
+        if wanted.is_empty() {
+            h.s.face = 0u8
+        } else {
+            // Two slots in turn, so that a change of font is a change of face, which makes the
+            // editors measure again. The family name picks the right face of a collection.
+            h.s.font_slot = if h.s.font_slot == 16u8 { 18u8 } else { 16u8 }
+            let by_name = win.Desktop.font_file(h.s.settings.font).is_some()
+            let spec = if by_name { h.s.settings.font.clone() } else { wanted }
+            // Tried in a spare slot first: the runner does not say whether a font loaded.
+            let loaded = false
+            let _ = r.with_window(ui.app.MAIN, { mut window => loaded = window.font(PROBE_FACE, spec, 0u8) })
+            if loaded {
+                r.font(h.s.font_slot, spec)
+                h.s.face = h.s.font_slot
+            } else {
+                h.s.font_failed()
+                w.face_font = ""
+            }
+        }
+        h.s.look_stale = true
+    }
+}
+
+priv fn save_settings(mut h: app.Host, mut w: app.Window) needs { std.sys.Fs } {
+    let now = std.json.encode(h.s.settings)
+    if now == w.settings { return }
+    w.settings = now
+    store_settings(h.s.data, h.s.settings)
+}
+
+struct Read {
+    path: str
+    result: Result<app.Decoded, str>
+}
+
+// Reads pictures, so that a large photo doesn't interrupt typing.
+priv fn reader(jobs: std.sync.Channel<str>, out: std.sync.Channel<app.Read>) needs { std.sys.Fs } {
+    let running = true
+    while running {
+        try {
+            let path = jobs.recv()?
+            let result = read_picture(path)
+            // Nobody may be waiting for it any more.
+            match move out.try_send(app.Read { path: path.clone(), result: move result }) {
+                .Ok(_) => {}
+                .Err(_) => {}
+            }
+        } catch {
+            std.sync.ChannelClosed { .. } => { running = false }
+        }
+    }
+}
+
+// Gives the window the pictures that were read, and takes back the ones no longer shown.
+priv fn textures(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host) needs { ui.WindowHost } {
+    for id in std.mem.take(mut h.s.unused) {
+        let _ = r.with_window(ui.app.MAIN, { mut w => w.release_image(id) })
+    }
+    for i in 0..h.s.pictures.len() {
+        if h.s.pictures[i].large.is_some() { continue }
+        let state = std.mem.replace(mut h.s.pictures[i].state, app.Loading.Waiting)
+        match move state {
+            .Ready { w, h: height, full, small } => {
+                let large: Option<ui.ImageId> = .None
+                let little: Option<ui.ImageId> = .None
+                let _ = r.with_window(ui.app.MAIN, { mut window =>
+                    large = .Some(window.upload_image(full.rgba.view_of(), full.w.to_u64(), full.h.to_u64()))
+                    if small.w != full.w { little = .Some(window.upload_image(small.rgba.view_of(), small.w.to_u64(), small.h.to_u64())) }
+                })
+                h.s.pictures[i].large = large
+                h.s.pictures[i].little = little
+                // The window has the pixels now; only the sizes are still needed.
+                h.s.pictures[i].state = .Ready { w, h: height, full: app.Pixels { w: full.w, h: full.h, rgba: [] }, small: app.Pixels { w: small.w, h: small.h, rgba: [] } }
+                r.invalidate(ui.app.MAIN)
+            }
+            other => h.s.pictures[i].state = move other
+        }
+    }
+}
+
+priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |mut app.App| -> ()) needs { ui.WindowHost, std.sys.Fs, win.Desktop, std.sys.Clock, std.tasks.Tasks } {
+    let w = app.Window { settings: std.json.encode(h.s.settings) }
+    // The window exists after a turn or two.
+    let host: u64 = 0
+    for _ in 0..20 {
+        if !turn(mut r, mut h) { return }
+        host = r.window_handle(ui.app.MAIN)
+        if host != 0 { break }
+    }
+    if host == 0 { return }
+    let icons = if win.Desktop.font_file("Segoe Fluent Icons").is_some() { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" }
+    r.font(ICON_FACE, icons)
+    h.s.focus = .Some(.Editor)
+    provide { editor.Measure.Live(host) } {
+        let jobs: std.sync.Channel<str> = std.sync.Channel.new(0)
+        let out: std.sync.Channel<app.Read> = std.sync.Channel.new(0)
+        scope {
+        let worker = fork { reader(jobs, out) }
+        let pending: u64 = 0
+        let busy = true
+        let running = true
+        while running {
+            h.s.now_ns = r.now_ns()
+            sync_window(mut r, mut h, mut w)
+            let next_minute = h.s.now_ns + 20000000000u64
+            try {
+                let local = win.Desktop.now()?
+                if local.minute != w.minute {
+                    w.minute = local.minute
+                    h.s.clock = win.clock_text(local.hour, local.minute)
+                    h.s.year = local.year
+                    r.invalidate(ui.app.MAIN)
+                }
+                next_minute = h.s.now_ns + (60u64 - std.num.min(local.second.to_u64(), 59)) * 1000000000
+            } catch {
+                // TempoWriter's clock can't fail. The shown time stays.
+                _ => {}
+            }
+            let dirty = false
+            for msg in std.mem.take(mut h.inbox) {
+                h.s.now_ns = r.now_ns()
+                h.s.handle(msg.clone())
+                dirty = true
+            }
+            if h.s.watch_pointer() { dirty = true }
+            while true {
+                match move out.try_recv() {
+                    .Ok(done) => {
+                        h.s.picture_read(done.path, done.result.clone())
+                        if pending > 0 { pending -= 1 }
+                        dirty = true
+                    }
+                    .Err(_) => break,
+                }
+            }
+            if h.s.tick() { dirty = true }
+            // Layout of long texts goes on in small steps.
+            busy = false
+            let moving = false
+            let due: u64 = 0
+            for pane in h.s.panes() {
+                let worked = h.s.tabs[pane.tab].ed.work(4000000)
+                if worked { busy = true }
+                let animating = h.s.tabs[pane.tab].ed.is_animating()
+                if animating { moving = true }
+                if dirty || worked || animating || (w.blink_at > 0 && h.s.now_ns >= w.blink_at) {
+                    h.s.tabs[pane.tab].ed.tick(h.s.now_ns)
+                    dirty = true
+                }
+                if pane.active {
+                    due = if h.s.tabs[pane.tab].ed.next_blink_ns() is .Some(n) { h.s.now_ns + n } else { 0 }
+                }
+            }
+            if dirty { w.blink_at = due }
+            if h.s.timer.is_running() {
+                let shown = h.s.timer.display(h.s.now_ns)
+                if shown != w.drawn_second {
+                    w.drawn_second = shown
+                    dirty = true
+                }
+            }
+            if dirty { r.invalidate(ui.app.MAIN) }
+            // Unchanged cursors cost nothing: the window remembers the last one.
+            if h.s.over {
+                let cursor = h.s.cursor()
+                let _ = r.with_window(ui.app.MAIN, { mut window => let _ = window.set_cursor(cursor) })
+            }
+            if !effects(mut r, mut h) { break }
+            for path in std.mem.take(mut h.s.wanted) {
+                match move jobs.try_send(path.clone()) {
+                    .Ok(_) => pending += 1,
+                    .Err(_) => h.s.picture_read(path, .Err("the reader is gone")),
+                }
+            }
+            textures(mut r, mut h)
+            if h.s.focus is .Some(what) {
+                h.s.focus = .None
+                let id = match what {
+                    .Editor => editor_id(h.s.active_id()),
+                    .Find => field_id(.Find),
+                    .Rename => field_id(.Rename),
+                    .Tree => ui.key("tree").child("back"),
+                    .VersionTree => ui.key("versiontree").child("back"),
+                    .VersionName => field_id(.Version),
+                    .PictureName => field_id(.Picture),
+                }
+                focus(mut r, mut h, id)
+                continue
+            }
+            save_settings(mut h, mut w)
+
+            let stamp = h.s.recovery_stamp()
+            let recovery_due = stamp != w.stamp
+            if recovery_due && h.s.now_ns >= w.recovery_at {
+                h.s.sync_all()
+                let unprotected = h.s.unprotected
+                save(mut h.s)
+                // The message about it has to be drawn.
+                if h.s.unprotected != unprotected { r.invalidate(ui.app.MAIN) }
+                w.stamp = h.s.recovery_stamp()
+                w.recovery_at = h.s.now_ns + RECOVERY_NS
+                recovery_due = false
+            }
+
+            // Sleep until something is due.
+            let until = next_minute
+            if w.blink_at > h.s.now_ns { until = std.num.min(until, w.blink_at) }
+            if h.s.timer.is_running() { until = std.num.min(until, h.s.now_ns + 200000000) }
+            if !h.s.notice.is_empty() { until = std.num.min(until, h.s.notice_until) }
+            if h.s.copied_until > 0 { until = std.num.min(until, h.s.copied_until) }
+            if recovery_due { until = std.num.min(until, w.recovery_at) }
+            for i in 0..h.s.tabs.len() {
+                if h.s.tabs[i].behind { until = std.num.min(until, h.s.tabs[i].due) }
+            }
+            if h.s.preview is .Some(preview) && preview.found.is_none() {
+                until = std.num.min(until, preview.since + PREVIEW_DELAY_NS)
+            }
+            let wait = if h.s.sliding() { 15u64 } else if busy || moving { 1u64 } else if until > h.s.now_ns { (until - h.s.now_ns) / 1000000 + 1 } else { 1u64 }
+            // The worker can't wake the window, so look for its answer often.
+            r.set_idle_wait_ms(if pending > 0 { std.num.min(wait, 15) } else { wait })
+            running = turn(mut r, mut h)
+        }
+        h.s.sync_all()
+        if h.s.window is .Some(hwnd) {
+            try {
+                let p = win.Desktop.placement(hwnd)?
+                h.s.settings.spot = .Some(app.Spot { x: p.x, y: p.y, width: p.width, height: p.height, maximized: p.maximized })
+            } catch {
+                // The place from last time stays.
+                _ => {}
+            }
+        }
+        store_settings(h.s.data, h.s.settings)
+        std.sync.Channel.close(jobs)
+        let _ = worker.join_ok()
+        }
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move out)
+    }
+}
+
+// A saved font that has gone leaves the usual one. A remembered file is enough.
+pub fn check_font(mut s: app.Settings) needs { std.sys.Fs, win.Desktop } {
+    if s.font.is_empty() { return }
+    let there = false
+    try {
+        there = !s.font_file.is_empty() && std.sys.Fs.exists(s.font_file)?
+    } catch {
+        // Looked up again below, and given up without a word, as in TempoWriter.
+        std.sys.IoError { .. } => {}
+    }
+    if there { return }
+    s.font_file = win.Desktop.font_file(s.font) ?? ""
+    if s.font_file.is_empty() { s.font = "" }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let args = std.os.args()
+    carry_over(std.sys.Env.var("APPDATA"))
+    let data = data_dir(std.sys.Env.var("BLOOD_NOTE_DATA"), std.sys.Env.var("APPDATA"))
+    provide { std.Unsafe } {
+        provide { win.Windows, std.tasks.PoolTasks } {
+            provide { ui.WindowHost } {
+                let settings = load_settings(data)
+                check_font(mut settings)
+                let start = settings.spot
+                let h = app.Host { s: App.new(data.clone(), settings), title: "", start }
+                h.s.open_files(args.view_of())
+                let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
+                defer r.close()
+                let pid = win.Desktop.process_id()
+                let now = std.perf.now_ns()
+                match move (try core.recovery.Recovery.start(std.path.join(data, "recovery"), pid.to_u64(), now)) {
+                    .Ok(started) => {
+                        let (recovery, left_behind) = started.parts()
+                        let rec = adopt(mut h.s, move recovery, move left_behind)
+                        h.title = window_title(h.s)
+                        run(mut r, mut h, { mut s => s.keep_unsaved(rec) })
+                        // After a failure the older copy stays, to be found at the next start.
+                        if h.s.unprotected { rec.abandon() } else { rec.finish() }
+                    },
+                    .Err(e) => {
+                        h.s.recovery_failed("${e.kind}")
+                        h.title = window_title(h.s)
+                        run(mut r, mut h, { mut _s => })
+                    },
+                }
+            }
+        }
+    }
+    0
+}

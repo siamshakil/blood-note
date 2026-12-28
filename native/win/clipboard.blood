@@ -1,0 +1,86 @@
+namespace win
+
+// Reading the clipboard. It is only ever open while bytes are copied out of it.
+
+/// CF_BITMAP, CF_UNICODETEXT, CF_DIB and CF_DIBV5
+const BITMAP: u32 = 2u32
+const TEXT: u32 = 13u32
+const DIB: u32 = 8u32
+const DIB_V5: u32 = 17u32
+/// Refuse to copy blocks larger than this.
+const MAX_BLOCK: u64 = 536870912u64
+
+/// Another program may have the clipboard open for a moment.
+fn open_retrying(owner: u64) -> () needs { win.Api } fails { win.Error } {
+    for i in 0..20 {
+        if win.Api.open_clipboard(owner) != 0i32 { return }
+        if i < 19 { win.Api.sleep(15u32) }
+    }
+    fail win.Error.Busy
+}
+
+fn close() needs { win.Api } {
+    let _ = win.Api.close_clipboard()
+}
+
+/// A copy of one format's bytes. Empty if it can't be read. The handle stays Windows's.
+fn block(format: u32) -> Vec<u8> needs { win.Api } {
+    let none: Vec<u8> = []
+    if format == 0u32 { return none }
+    let handle = win.Api.clipboard_data(format)
+    if handle == 0u64 { return none }
+    let size = win.Api.global_size(handle)
+    if size == 0u64 || size > MAX_BLOCK { return none }
+    let memory = win.Api.global_lock(handle)
+    if memory == 0u64 { return none }
+    let out = Vec.filled<u8>(size, 0u8)
+    win.Api.peek_bytes(mut out.items.slice_mut(0u64, size), memory, size)
+    let _ = win.Api.global_unlock(handle)
+    out
+}
+
+/// Windows makes up the bitmap formats a program did not put there, and lists them after the
+/// ones it did. A `CF_DIB` is taken only if it came first of the three: the one made from a
+/// `CF_BITMAP` can be upside down when another process reads it, `CF_DIBV5` is right.
+fn best_dib() -> u32 needs { win.Api } {
+    let format = 0u32
+    loop {
+        format = win.Api.next_format(format)
+        if format == 0u32 || format == BITMAP || format == DIB || format == DIB_V5 { break }
+    }
+    if format == DIB || win.Api.has_format(DIB_V5) == 0i32 { DIB } else { DIB_V5 }
+}
+
+pub fn has_clipboard_text() -> bool needs { win.Api } {
+    win.Api.has_format(TEXT) != 0i32
+}
+
+/// The PNG and bitmap blocks, either of which may be empty.
+fn copy_picture(owner: u64, png: u32) -> (Vec<u8>, Vec<u8>) needs { win.Api } fails { win.Error } {
+    open_retrying(owner)?
+    defer close()
+    let whole = block(png)
+    let bitmap = block(best_dib())
+    (whole, bitmap)
+}
+
+/// The picture on the clipboard: the PNG file if a program put one there, or else the bitmap.
+pub fn read_clipboard_image(owner: Option<win.Hwnd>) -> Option<win.ClipImage> needs { win.Api } fails { win.Error } {
+    let name = win.wide("PNG")
+    let png = win.Api.register_format(name.view_of())
+    let has_png = png != 0u32 && win.Api.has_format(png) != 0i32
+    let has_dib = win.Api.has_format(DIB) != 0i32 || win.Api.has_format(DIB_V5) != 0i32
+    if !has_png && !has_dib { return .None }
+    let (whole, bitmap) = copy_picture(win.owner_raw(owner), if has_png { png } else { 0u32 })?
+    if !whole.is_empty() {
+        try {
+            return .Some(win.ClipImage.Png { bytes: win.trim_png(whole.view_of())? })
+        } catch {
+            e => {
+                if bitmap.is_empty() { fail e }
+            }
+        }
+    }
+    if bitmap.is_empty() { fail win.Error.BadImage { why: "unreadable" } }
+    .Some(win.decode_dib(bitmap.view_of())?)
+}

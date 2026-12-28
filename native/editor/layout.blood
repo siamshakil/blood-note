@@ -1,0 +1,577 @@
+namespace editor
+
+// Where rows are: geometry, scrolling and the visible frame. Offsets are in the whole text.
+
+/// Space left and right of the text.
+pub const PAD: f32 = 12.0
+/// Width of the scrollbars.
+pub const BAR: f32 = 12.0
+const GUTTER_GAP: f32 = 12.0
+const SAMPLE: str = "The quick brown fox jumps over the lazy dog, and then sleeps."
+const RUN_CACHE: u64 = 2048
+
+/// One visual row: paragraph `p` starting at `at`, from `start` to `end` within it.
+@derive(Copy, Eq)
+pub struct Row {
+    pub p: u64
+    pub at: u64
+    pub start: u64
+    pub end: u64
+}
+
+/// Where the carets of a row are: stops within the paragraph and their x in the text column.
+pub struct Geom {
+    pub stops: Vec<u64>
+    pub xs: Vec<f32>
+}
+
+/// A visible row, ready to draw.
+pub struct FrameRow {
+    pub row: editor.Row
+    pub y: f32
+    pub stops: Vec<u64>
+    pub xs: Vec<f32>
+    /// The text from the first stop to the last, with any composition put in.
+    pub text: str
+    /// The line number, on the first row of a paragraph.
+    pub number: Option<u64>
+    /// Where the composition starts and how long it is, within the paragraph.
+    pub comp: Option<(u64, u64)>
+}
+
+/// What is on screen.
+pub struct Frame {
+    pub rows: Vec<editor.FrameRow>
+    /// Rows in the whole document and above the first visible one, partly guessed.
+    pub total: u64
+    pub above: u64
+    /// The widest line, for the sideways bar.
+    pub max_x: f32
+}
+
+/// Nothing on screen.
+pub fn Frame.new() -> editor.Frame { Frame { rows: [], total: 1, above: 0, max_x: 0.0 } }
+
+priv fn cfg_of(ed: editor.Editor) -> editor.Cfg {
+    Cfg { face: ed.look.face, size: ed.look.size, tab_w: ed.tab_w, width: ed.wrap_w, font_gen: ed.font_gen, wrap_gen: ed.wrap_gen }
+}
+
+/// Sets the size of the widget.
+pub fn Editor.resize(mut ed: editor.Editor, width: f32, height: f32) {
+    if width == ed.width && height == ed.height { return }
+    ed.width = width
+    ed.height = height
+    ed.stale = true
+}
+
+/// Sets font, line height and colours.
+pub fn Editor.set_look(mut ed: editor.Editor, look: editor.Look) {
+    if look.face != ed.look.face || look.size != ed.look.size {
+        ed.font_gen += 1
+        ed.work_p = 0
+    }
+    ed.look = look
+    ed.stale = true
+}
+
+/// Line wrapping, the column width in characters (0 for the full width) and line numbers.
+pub fn Editor.set_options(mut ed: editor.Editor, wrap: bool, columns: u64, numbers: bool) {
+    if wrap == ed.wrap && columns == ed.columns && numbers == ed.numbers { return }
+    ed.wrap = wrap
+    ed.columns = columns
+    ed.numbers = numbers
+    if wrap { ed.scroll_x = 0.0 }
+    ed.stale = true
+}
+
+/// How scrolling and the caret move.
+pub fn Editor.set_motion(mut ed: editor.Editor, motion: core.motion.Motion) { ed.motion = motion }
+
+// Brings the metrics and the column up to date.
+priv fn prepare(mut ed: editor.Editor) needs { editor.Measure } {
+    if ed.measured_font != ed.font_gen {
+        let run = measure_run(SAMPLE, ed.look.face, ed.look.size, 0.0)
+        ed.char_w = run.xs[run.xs.len() - 1] / SAMPLE.len().to_f64().to_f32()
+        ed.tab_w = tab_width(ed.look.face, ed.look.size)
+        ed.runs.clear()
+        ed.measured_font = ed.font_gen
+        ed.wrap_w = -1.0
+    }
+    let gutter: f32 = 0.0
+    if ed.numbers {
+        let digits: u64 = 3
+        let n: u64 = 1000
+        while ed.paras.len() >= n {
+            digits += 1
+            n *= 10
+        }
+        gutter = digits.to_f64().to_f32() * ed.look.size * 0.75 * 0.6 + GUTTER_GAP
+    }
+    let avail = std.f32.max(ed.width - 2.0 * PAD - gutter - BAR, 40.0)
+    let col = avail
+    if ed.wrap && ed.columns > 0 { col = std.f32.max(std.f32.min(ed.char_w * ed.columns.to_f64().to_f32(), avail), 40.0) }
+    let wrap_w = if ed.wrap { col } else { 0.0 }
+    if wrap_w != ed.wrap_w {
+        ed.wrap_w = wrap_w
+        ed.wrap_gen += 1
+        ed.work_p = 0
+    }
+    ed.col_w = col
+    ed.gutter = gutter
+    ed.left = PAD + gutter + (avail - col) / 2.0
+}
+
+/// The visual row holding `off`; `upstream` picks the one that ends there at a soft wrap.
+pub fn Editor.row_of(mut ed: editor.Editor, off: u64, upstream: bool) -> editor.Row needs { editor.Measure } {
+    let p = ed.para_at(off)
+    let at = ed.starts[p]
+    let cfg = cfg_of(ed)
+    let rel = std.num.min(off - at, ed.paras[p].text.len())
+    let span = ed.paras[p].row_at(rel, upstream, cfg)
+    Row { p, at, start: span.start, end: span.end }
+}
+
+priv fn next_row(mut ed: editor.Editor, r: editor.Row) -> Option<editor.Row> needs { editor.Measure } {
+    if r.end < ed.paras[r.p].text.len() { return .Some(ed.row_of(r.at + r.end, false)) }
+    if r.p + 1 >= ed.paras.len() { return .None }
+    .Some(ed.row_of(r.at + ed.paras[r.p].text.len() + 1, false))
+}
+
+priv fn prev_row(mut ed: editor.Editor, r: editor.Row) -> Option<editor.Row> needs { editor.Measure } {
+    if r.start > 0 { return .Some(ed.row_of(r.at + r.start, true)) }
+    if r.p == 0 { return .None }
+    .Some(ed.row_of(r.at - 1, false))
+}
+
+priv fn run_of(mut ed: editor.Editor, text: str) -> editor.Run needs { editor.Measure } {
+    if ed.runs.get_view(text) is .Some(run) { return Run { stops: run.stops.clone(), xs: run.xs.clone() } }
+    let run = measure_run(text, ed.look.face, ed.look.size, ed.tab_w)
+    if ed.runs.len() >= RUN_CACHE { ed.runs.clear() }
+    ed.runs.insert(text.clone(), Run { stops: run.stops.clone(), xs: run.xs.clone() })
+    run
+}
+
+// Moves the result on this row to the right edge, if it is there and fits.
+priv fn push_results(ed: editor.Editor, p: u64, at: u64, row_end: u64, stops: Vec<u64>, mut xs: Vec<f32>) {
+    let len = ed.paras[p].text.len()
+    if row_end != len || xs.len() == 0 { return }
+    let found: Vec<editor.Colored> = []
+    ed.protected.within(at + len, at + len, mut found)
+    for m in found {
+        if m.range.end != at + len || m.range.start < at { continue }
+        let from = m.range.start - at
+        let arrow = std.text.find_sub_in(ed.paras[p].text, from, len, "==>") ?? len
+        let wide: f32 = 0.0
+        for x in xs { wide = std.f32.max(wide, x) }
+        let gap = ed.col_w - wide - 4.0
+        if arrow >= len || gap <= 0.0 { continue }
+        for i in 0..xs.len() {
+            if stops[i] >= arrow { xs[i] += gap }
+        }
+    }
+}
+
+/// The carets of a row. Without wrapping only the part from `x0` to `x1` and the chunk holding `near`.
+pub fn Editor.geom(mut ed: editor.Editor, r: editor.Row, x0: f32, x1: f32, near: u64) -> editor.Geom needs { editor.Measure } {
+    let stops: Vec<u64> = []
+    let xs: Vec<f32> = []
+    let cfg = cfg_of(ed)
+    if ed.wrap {
+        let run = run_of(mut ed, ed.paras[r.p].text[r.start..r.end].clone())
+        for i in 0..run.stops.len() {
+            stops.push(r.start + run.stops[i].to_u64())
+            xs.push(run.xs[i])
+        }
+    } else {
+        ed.paras[r.p].sync(cfg)
+        let base: f64 = 0.0
+        for i in 0..ed.paras[r.p].chunks.len() {
+            let a = ed.paras[r.p].chunks[i].start
+            let b = a + ed.paras[r.p].chunks[i].len
+            let w = ed.paras[r.p].chunk_width(i, cfg.size)
+            let seen = base + w >= x0.to_f64() && base <= x1.to_f64()
+            if seen || (near >= a && near <= b) {
+                ed.paras[r.p].measure_chunk(i, cfg)
+                let c = ed.paras[r.p].chunks[i]
+                for k in 0..c.stops.len() {
+                    let s = a + c.stops[k].to_u64()
+                    if stops.len() > 0 && stops[stops.len() - 1] >= s { continue }
+                    stops.push(s)
+                    xs.push((base + c.xs[k].to_f64()).to_f32())
+                }
+            }
+            base += ed.paras[r.p].chunk_width(i, cfg.size)
+        }
+        if stops.len() == 0 {
+            stops.push(0)
+            xs.push(0.0)
+        }
+    }
+    push_results(ed, r.p, r.at, r.end, stops, mut xs)
+    Geom { stops, xs }
+}
+
+priv fn geom_at(mut ed: editor.Editor, r: editor.Row, rel: u64) -> editor.Geom needs { editor.Measure } {
+    ed.geom(r, 1.0, 0.0, rel)
+}
+
+/// x of `off` in the text column.
+pub fn Editor.x_of(mut ed: editor.Editor, off: u64, upstream: bool) -> f32 needs { editor.Measure } {
+    let r = ed.row_of(off, upstream)
+    let rel = off - r.at
+    let g = geom_at(mut ed, r, rel)
+    g.xs[last_le(g.stops.view_of(), rel)]
+}
+
+// Index of the stop nearest to `x`.
+priv fn nearest(xs: Vec<f32>, x: f32) -> u64 {
+    let best: u64 = 0
+    let dist = std.f32.abs(xs[0] - x)
+    for i in 1..xs.len() {
+        let d = std.f32.abs(xs[i] - x)
+        if d < dist {
+            best = i
+            dist = d
+        }
+    }
+    best
+}
+
+// The place on a row nearest to `x`, and whether that is the end of a wrapped row.
+priv fn offset_in(mut ed: editor.Editor, r: editor.Row, x: f32) -> (u64, bool) needs { editor.Measure } {
+    let g = ed.geom(r, x - 50.0, x + 50.0, r.start)
+    if !ed.wrap {
+        let wide = ed.geom(r, x - 50.0, x + 50.0, std.u64.MAX)
+        if wide.stops.len() > 1 { g = move wide }
+    }
+    let rel = g.stops[nearest(g.xs, x)]
+    (r.at + rel, rel == r.end && r.end < ed.paras[r.p].text.len())
+}
+
+/// Rows before the row that starts `r`, partly guessed.
+pub fn Editor.row_number(ed: editor.Editor, r: editor.Row) -> u64 {
+    let cfg = cfg_of(ed)
+    let n: u64 = 0
+    for i in 0..r.p { n += ed.paras[i].row_count(cfg) }
+    n + ed.paras[r.p].row_index(r.start, cfg)
+}
+
+/// Rows in the whole document, partly guessed.
+pub fn Editor.total_rows(ed: editor.Editor) -> u64 {
+    let cfg = cfg_of(ed)
+    let n: u64 = 0
+    for i in 0..ed.paras.len() { n += ed.paras[i].row_count(cfg) }
+    n
+}
+
+priv fn set_top(mut ed: editor.Editor, r: editor.Row, sub: f32) {
+    ed.top = r.at + r.start
+    ed.sub = sub
+    ed.stale = true
+}
+
+// Pulls the view back if it shows space below the last row. Returns how far.
+priv fn clamp_end(mut ed: editor.Editor) -> f32 needs { editor.Measure } {
+    let lh = ed.look.line_h
+    let r = ed.row_of(ed.top, false)
+    let top = r
+    let below = lh - ed.sub
+    while below < ed.height {
+        if next_row(mut ed, r) is .Some(n) {
+            r = n
+            below += lh
+        } else {
+            break
+        }
+    }
+    if below >= ed.height { return 0.0 }
+    let missing = ed.height - below
+    let s = ed.sub - missing
+    let pulled = missing
+    while s < 0.0 {
+        if prev_row(mut ed, top) is .Some(q) {
+            top = q
+            s += lh
+        } else {
+            pulled += s
+            s = 0.0
+        }
+    }
+    set_top(mut ed, top, s)
+    std.f32.max(pulled, 0.0)
+}
+
+/// Scrolls down by `dy` points (up if negative).
+pub fn Editor.scroll_by(mut ed: editor.Editor, dy: f32) needs { editor.Measure } {
+    if dy == 0.0 { return }
+    prepare(mut ed)
+    let lh = ed.look.line_h
+    let r = ed.row_of(ed.top, false)
+    let sub = ed.sub + dy
+    let applied = dy
+    while sub >= lh {
+        if next_row(mut ed, r) is .Some(n) {
+            r = n
+            sub -= lh
+        } else {
+            applied -= sub
+            sub = 0.0
+        }
+    }
+    while sub < 0.0 {
+        if prev_row(mut ed, r) is .Some(q) {
+            r = q
+            sub += lh
+        } else {
+            applied -= sub
+            sub = 0.0
+        }
+    }
+    set_top(mut ed, r, sub)
+    applied -= clamp_end(mut ed)
+    ed.vscroll += applied.to_f64()
+}
+
+// Puts the view so that `r` is `px` below its top.
+priv fn place(mut ed: editor.Editor, r: editor.Row, px: f32) needs { editor.Measure } {
+    let lh = ed.look.line_h
+    let rest = px
+    let top = r
+    let sub: f32 = 0.0
+    while rest >= lh {
+        if prev_row(mut ed, top) is .Some(q) {
+            top = q
+            rest -= lh
+        } else {
+            rest = 0.0
+        }
+    }
+    if rest > 0.0 {
+        if prev_row(mut ed, top) is .Some(q) {
+            top = q
+            sub = lh - rest
+        }
+    }
+    set_top(mut ed, top, sub)
+    let _ = clamp_end(mut ed)
+}
+
+/// Scrolls so that `off` is visible, or in the middle with `centre`. Also sideways without wrapping.
+pub fn Editor.scroll_to(mut ed: editor.Editor, off: u64, centre: bool) needs { editor.Measure } {
+    reveal(mut ed, ed.floor(off), false, centre)
+}
+
+priv fn reveal(mut ed: editor.Editor, off: u64, upstream: bool, centre: bool) needs { editor.Measure } {
+    prepare(mut ed)
+    let lh = ed.look.line_h
+    let r = ed.row_of(off, upstream)
+    if !ed.wrap {
+        let x = ed.x_of(off, upstream)
+        if x < ed.scroll_x { ed.scroll_x = std.f32.max(x - 40.0, 0.0) }
+        if x > ed.scroll_x + ed.col_w - 4.0 { ed.scroll_x = x - ed.col_w + 40.0 }
+        ed.stale = true
+    }
+    if centre {
+        place(mut ed, r, std.f32.max((ed.height - lh) / 2.0, 0.0))
+        return
+    }
+    let at = ed.row_of(ed.top, false)
+    if r.at + r.start < at.at + at.start {
+        set_top(mut ed, r, 0.0)
+        return
+    }
+    let y = 0.0 - ed.sub
+    while y < ed.height {
+        if at.p == r.p && at.start == r.start {
+            if y < 0.0 {
+                ed.scroll_by(y)
+            } else if y + lh > ed.height {
+                ed.scroll_by(y + lh - ed.height)
+            }
+            return
+        }
+        if next_row(mut ed, at) is .Some(n) {
+            at = n
+            y += lh
+        } else {
+            break
+        }
+    }
+    place(mut ed, r, std.f32.max(ed.height - lh, 0.0))
+}
+
+/// Start of the first visible row, for scrolling two views together.
+pub fn Editor.top_offset(ed: editor.Editor) -> u64 { ed.top }
+
+/// Scrolls so that the row holding `off` is the first one.
+pub fn Editor.scroll_to_top_offset(mut ed: editor.Editor, off: u64) needs { editor.Measure } {
+    prepare(mut ed)
+    let r = ed.row_of(ed.floor(off), false)
+    set_top(mut ed, r, 0.0)
+    let _ = clamp_end(mut ed)
+}
+
+/// Lays out what is visible, if anything changed. The view draws the result.
+pub fn Editor.refresh(mut ed: editor.Editor) needs { editor.Measure } {
+    if !ed.stale { return }
+    prepare(mut ed)
+    let lh = ed.look.line_h
+    let r = ed.row_of(ed.top, false)
+    ed.top = r.at + r.start
+    let _ = clamp_end(mut ed)
+    r = ed.row_of(ed.top, false)
+    let rows: Vec<editor.FrameRow> = []
+    let y = 0.0 - ed.sub
+    let max_x: f32 = 0.0
+    let composing = ed.composing.len() > 0
+    let caret_row = ed.row_of(ed.caret, ed.upstream)
+    while y < ed.height {
+        let g = ed.geom(r, ed.scroll_x - 100.0, ed.scroll_x + ed.col_w + 100.0, std.u64.MAX)
+        let a = g.stops[0]
+        let b = g.stops[g.stops.len() - 1]
+        let caret = if ed.caret >= r.at { ed.caret - r.at } else { std.u64.MAX }
+        if composing && r.p == caret_row.p && r.start == caret_row.start && caret >= a && caret <= b {
+            rows.push(composed_row(mut ed, r, y, a, b, g.xs[0]))
+        } else {
+            let text = ed.paras[r.p].text[a..b].clone()
+            let number = if r.start == 0 { Option<u64>.Some(r.p + 1) } else { Option<u64>.None }
+            rows.push(FrameRow { row: r, y, stops: g.stops.clone(), xs: g.xs.clone(), text, number, comp: .None })
+        }
+        if !ed.wrap {
+            let cfg = cfg_of(ed)
+            let w: f64 = 0.0
+            for i in 0..ed.paras[r.p].chunks.len() { w += ed.paras[r.p].chunk_width(i, cfg.size) }
+            max_x = std.f32.max(max_x, w.to_f32())
+        }
+        y += lh
+        if next_row(mut ed, r) is .Some(n) { r = n } else { break }
+    }
+    let first = ed.row_of(ed.top, false)
+    ed.frame = Frame { rows, total: ed.total_rows(), above: ed.row_number(first), max_x }
+    ed.stale = false
+    retarget(mut ed, 0.0)
+}
+
+// Bytes `a..b` of the caret's row, which start at `x0`, with the composition put in at the caret.
+priv fn composed_row(mut ed: editor.Editor, r: editor.Row, y: f32, a: u64, b: u64, x0: f32) -> editor.FrameRow needs { editor.Measure } {
+    let at = ed.caret - r.at
+    let text = ed.paras[r.p].text[a..at].clone()
+    text.push(ed.composing)
+    text.push(ed.paras[r.p].text[at..b])
+    let run = run_of(mut ed, text)
+    let stops: Vec<u64> = []
+    let xs: Vec<f32> = []
+    for i in 0..run.stops.len() {
+        stops.push(a + run.stops[i].to_u64())
+        xs.push(x0 + run.xs[i])
+    }
+    let number = if r.start == 0 { Option<u64>.Some(r.p + 1) } else { Option<u64>.None }
+    Frame.row(r, y, move stops, move xs, move text, number, .Some((at, ed.composing.len())))
+}
+
+priv fn Frame.row(row: editor.Row, y: f32, move stops: Vec<u64>, move xs: Vec<f32>, move text: str, number: Option<u64>, comp: Option<(u64, u64)>) -> editor.FrameRow {
+    FrameRow { row, y, stops, xs, text, number, comp }
+}
+
+/// Lays out more of the document for about `budget_ns`. True while there is more to do.
+pub fn Editor.work(mut ed: editor.Editor, budget_ns: u64) -> bool needs { editor.Measure } {
+    prepare(mut ed)
+    let began = std.perf.now_ns()
+    let longest: u64 = 0
+    let did = false
+    while ed.work_p < ed.paras.len() {
+        let t = std.perf.now_ns()
+        if t - began + longest >= budget_ns && did { break }
+        let cfg = cfg_of(ed)
+        let more = false
+        if ed.wrap {
+            more = ed.paras[ed.work_p].wrap_next(cfg)
+        } else {
+            ed.paras[ed.work_p].sync(cfg)
+            for i in 0..ed.paras[ed.work_p].chunks.len() {
+                if ed.paras[ed.work_p].chunks[i].stops.len() == 0 {
+                    ed.paras[ed.work_p].measure_chunk(i, cfg)
+                    more = true
+                    break
+                }
+            }
+        }
+        if more {
+            did = true
+            longest = std.num.max(longest, std.perf.now_ns() - t)
+        } else {
+            ed.work_p += 1
+        }
+    }
+    let left = ed.work_p < ed.paras.len()
+    if did {
+        // Only the scrollbar changes unless a guessed row on screen got exact.
+        ed.stale = true
+    }
+    ed.refresh()
+    left
+}
+
+/// The place nearest to `x`, `y` in the widget, and whether that is the end of a wrapped row.
+/// Only rows on screen are considered.
+pub fn Editor.place_at(ed: editor.Editor, x: f32, y: f32) -> (u64, bool) {
+    let n = ed.frame.rows.len()
+    if n == 0 { return (0, false) }
+    let i: u64 = 0
+    while i + 1 < n && y >= ed.frame.rows[i].y + ed.look.line_h { i += 1 }
+    let cx = x - ed.left + ed.scroll_x
+    let k = nearest(ed.frame.rows[i].xs, cx)
+    let rel = ed.frame.rows[i].stops[k]
+    if ed.frame.rows[i].comp is .Some(c) {
+        if rel > c.0 { rel = if rel >= c.0 + c.1 { rel - c.1 } else { c.0 } }
+    }
+    let r = ed.frame.rows[i].row
+    (r.at + rel, rel == r.end && r.end < ed.paras[r.p].text.len())
+}
+
+/// The offset under or nearest to a point of the widget.
+pub fn Editor.offset_at(ed: editor.Editor, x: f32, y: f32) -> u64 { ed.place_at(x, y).0 }
+
+// The character under a point, if there is one.
+priv fn char_under(ed: editor.Editor, x: f32, y: f32) -> Option<u64> {
+    let cx = x - ed.left + ed.scroll_x
+    for f in ed.frame.rows {
+        if y < f.y || y >= f.y + ed.look.line_h { continue }
+        for i in 0..f.stops.len() - 1 {
+            if cx >= f.xs[i] && cx < f.xs[i + 1] { return .Some(f.row.at + f.stops[i]) }
+        }
+    }
+    .None
+}
+
+/// Where the caret for `off` is in the widget; it can be outside the visible part.
+pub fn Editor.rect_of(mut ed: editor.Editor, off: u64) -> ui.Rect needs { editor.Measure } {
+    ed.refresh()
+    let at = ed.floor(off)
+    rect_for(mut ed, at, false)
+}
+
+priv fn rect_for(mut ed: editor.Editor, off: u64, upstream: bool) -> ui.Rect needs { editor.Measure } {
+    let r = ed.row_of(off, upstream)
+    let top = ed.row_of(ed.top, false)
+    let rows = ed.row_number(r).to_i64() - ed.row_number(top).to_i64()
+    let y = rows.to_f64().to_f32() * ed.look.line_h - ed.sub
+    let x = ed.x_of(off, upstream)
+    ui.Rect.new(ed.left + x - ed.scroll_x, y, 2.0, ed.look.line_h)
+}
+
+/// The caret in widget coordinates, for placing the input method's box. While composing, the
+/// end of the composition.
+pub fn Editor.ime_rect(mut ed: editor.Editor) -> Option<ui.Rect> needs { editor.Measure } {
+    if !ed.focused { return .None }
+    ed.refresh()
+    for f in ed.frame.rows {
+        if f.comp is .Some(c) {
+            let end = c.0 + c.1
+            let x = f.xs[last_le(f.stops.view_of(), end)]
+            return .Some(ui.Rect.new(ed.left + x - ed.scroll_x, f.y, 2.0, ed.look.line_h))
+        }
+    }
+    let at = ed.caret
+    .Some(rect_for(mut ed, at, ed.upstream))
+}

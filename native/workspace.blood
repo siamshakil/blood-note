@@ -1,0 +1,1 @@
+Workspace { members: ["core", "vault", "editor", "win", "app"] }

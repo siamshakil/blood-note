@@ -1,0 +1,198 @@
+/// The folders and notes in the file tree. Drawing it is the app's part.
+namespace vault.tree
+
+/// A visible line of the tree.
+@derive(Eq)
+pub struct Row {
+    pub path: str
+    pub name: str
+    pub depth: u64
+    /// Whether its contents are shown, or none for a file.
+    pub open: Option<bool>
+}
+
+@derive(Eq)
+priv struct Entry {
+    name: str
+    lower: str
+    folder: bool
+}
+
+/// The file tree.
+pub struct Tree {
+    priv root: Option<str> = .None
+    // The note the tree last went to.
+    priv shown: Option<str> = .None
+    priv open: Set<str> = []
+    // What is in the folders that were opened.
+    priv folders: Map<str, Vec<Entry>> = []
+    /// Everything that is visible, from top to bottom, as of the last `update`.
+    pub rows: Vec<Row> = []
+    // Whether `rows` has to be made again.
+    priv stale: bool = false
+    pub selected: Option<str> = .None
+}
+
+/// A tree that has not gone to a note yet.
+pub fn Tree.new() -> Tree { Tree {} }
+
+/// The name of the top folder.
+pub fn Tree.root_name(t: Tree) -> Option<str> {
+    let .Some(root) = t.root else { return .None }
+    .Some(vault.util.file_name(root) ?? root.clone())
+}
+
+/// Goes to a note, if it isn't the one from the last time. Returns whether it moved. The top
+/// folder is the note's vault, or else its folder.
+pub fn Tree.go_to(mut t: Tree, note: Option<str>) -> bool needs { std.sys.Fs } {
+    // A note without a file leaves the tree as it is.
+    let .Some(path) = note else { return false }
+    if t.shown is .Some(last) && vault.util.same_path(last, path) { return false }
+    let .Some(folder) = vault.util.parent(path) else { return false }
+    t.shown = .Some(path.clone())
+    t.selected = .Some(path.clone())
+    let inside: bool = false
+    if t.root is .Some(r) {
+        inside = vault.util.is_under(folder, r)
+    }
+    if !inside {
+        t.root = .Some(vault.links.vault_of(folder) ?? folder.clone())
+    }
+    let root: str = t.root.clone() ?? ""
+    let at: str = folder
+    while !vault.util.same_path(at, root) {
+        t.open.insert(vault.util.path_key(at))
+        let .Some(up) = vault.util.parent(at) else { break }
+        at = up
+    }
+    t.stale = true
+    true
+}
+
+/// Goes to the note again, even if it was shown before.
+pub fn Tree.forget(mut t: Tree) {
+    t.shown = .None
+    t.refresh()
+}
+
+/// Reads the folders again when they are next needed.
+pub fn Tree.refresh(mut t: Tree) {
+    t.folders.clear()
+    t.stale = true
+}
+
+/// Opens or closes a folder.
+pub fn Tree.set_open(mut t: Tree, folder: str, open: bool) {
+    let key: str = vault.util.path_key(folder)
+    if open {
+        let _ = t.folders.remove(key)
+        t.open.insert(key)
+    } else {
+        let _ = t.open.remove(key)
+    }
+    t.stale = true
+}
+
+/// Makes `rows` again if something changed.
+pub fn Tree.update(mut t: Tree) needs { std.sys.Fs } {
+    if !t.stale { return }
+    t.stale = false
+    t.rows.clear()
+    if t.root is .Some(root) {
+        add_rows(mut t, root.clone(), 0)
+    }
+}
+
+priv fn add_rows(mut t: Tree, folder: str, depth: u64) needs { std.sys.Fs } {
+    let key: str = vault.util.path_key(folder)
+    if !t.folders.contains(key) {
+        t.folders.insert(key.clone(), read(folder))
+    }
+    let entries: Vec<Entry> = t.folders.get_cloned(key) ?? []
+    for entry in entries {
+        let path: str = vault.util.join(folder, entry.name)
+        let open: Option<bool> = .None
+        if entry.folder {
+            open = .Some(t.open.contains(vault.util.path_key(path)))
+        }
+        t.rows.push(Row { path: path.clone(), name: entry.name.clone(), depth, open })
+        if open == .Some(true) {
+            add_rows(mut t, path, depth + 1)
+        }
+    }
+}
+
+priv fn compare_entries(a: Entry, b: Entry) -> Ordering {
+    if a.folder != b.folder { return if a.folder { .Less } else { .Greater } }
+    std.text.cmp(a.lower, b.lower)
+}
+
+// Folders first, and then notes. Leaves out hidden folders and other files.
+priv fn read(folder: str) -> Vec<Entry> needs { std.sys.Fs } {
+    let out: Vec<Entry> = []
+    let found = try std.sys.Fs.list(folder)
+    let .Ok(entries) = found else { return out }
+    for entry in entries {
+        // Links to folders are left out, as they could lead in circles.
+        let is_folder: bool = entry.kind == .Dir
+        let lower: str = std.text.lower(entry.name)
+        let is_note: bool = !is_folder && (lower.ends_with(".md") || lower.ends_with(".txt"))
+        if !entry.name.starts_with(".") && (is_folder || is_note) {
+            out.push(Entry { name: entry.name.clone(), lower, folder: is_folder })
+        }
+    }
+    out.sort_by { a, b => compare_entries(a, b) }
+    out
+}
+
+priv fn selected_index(t: Tree) -> Option<u64> {
+    let .Some(selected) = t.selected else { return .None }
+    for i in 0..t.rows.len() {
+        if vault.util.same_path(t.rows[i].path, selected) { return .Some(i) }
+    }
+    .None
+}
+
+/// Where the selected row is, if it is visible. It is `rows[..]` at that index.
+pub fn Tree.selected_row(t: Tree) -> Option<u64> { selected_index(t) }
+
+/// Selects the row below or above.
+pub fn Tree.select_next(mut t: Tree, down: bool) {
+    let last: u64 = if t.rows.is_empty() { 0 } else { t.rows.len() - 1 }
+    let index: u64 = 0
+    if selected_index(t) is .Some(i) {
+        if down {
+            index = std.num.min(i + 1, last)
+        } else if i > 0 {
+            index = i - 1
+        }
+    }
+    t.selected = if index < t.rows.len() { .Some(t.rows[index].path.clone()) } else { .None }
+}
+
+/// Opens the selected folder.
+pub fn Tree.expand(mut t: Tree) {
+    let .Some(index) = selected_index(t) else { return }
+    if t.rows[index].open == .Some(false) {
+        let path: str = t.rows[index].path.clone()
+        t.set_open(path, true)
+    }
+}
+
+/// Closes the selected folder, or goes to the one around it.
+pub fn Tree.collapse(mut t: Tree) {
+    let .Some(index) = selected_index(t) else { return }
+    if t.rows[index].open == .Some(true) {
+        let path: str = t.rows[index].path.clone()
+        t.set_open(path, false)
+        return
+    }
+    let depth: u64 = t.rows[index].depth
+    for i in 0..index {
+        let j: u64 = index - 1 - i
+        if t.rows[j].depth < depth {
+            t.selected = .Some(t.rows[j].path.clone())
+            return
+        }
+    }
+}

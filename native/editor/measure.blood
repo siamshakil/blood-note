@@ -1,0 +1,95 @@
+namespace editor
+
+// Text measurement behind a service, so layout runs headless in tests.
+
+/// Caret x of every stop of a tab-free, one-line `text`, from the host or a fake.
+pub service Measure {
+    fn stops_x(text: str, face: u8, size: f32, stops: Vec<u64>, mut out: Vec<f32>) -> bool
+}
+
+/// The toolkit's own measurement for one window (`host` is the runner's window handle).
+pub layer Measure.Live(host: u64): Measure needs { ui.WindowHost } {
+    fn stops_x(text: str, face: u8, size: f32, stops: Vec<u64>, mut out: Vec<f32>) -> bool {
+        out.clear()
+        let bytes = std.bytes.of_str(text)
+        let n = ui.host_field_offsets(host, bytes, size, face.to_u64(), stops, mut out)
+        n == stops.len()
+    }
+}
+
+/// Fixed width: every grapheme is half the text size wide. For tests.
+pub layer Measure.Fixed: Measure {
+    fn stops_x(text: str, face: u8, size: f32, stops: Vec<u64>, mut out: Vec<f32>) -> bool {
+        out.clear()
+        for i in 0..stops.len() { out.push(i.to_f64().to_f32() * size * 0.5) }
+        true
+    }
+}
+
+/// Grapheme boundaries of `text` (with 0 and the length) and the x of each as one line.
+pub struct Run {
+    pub stops: Vec<u32>
+    pub xs: Vec<f32>
+}
+
+/// The width of a tab: four spaces, the same wherever it stands.
+pub fn tab_width(face: u8, size: f32) -> f32 needs { editor.Measure } {
+    let out: Vec<f32> = []
+    let stops: Vec<u64> = [0, 1]
+    let ok = editor.Measure.stops_x(" ", face, size, stops, mut out)
+    if ok && out.len() == 2 && out[1] > 0.0 { out[1] * 4.0 } else { size * 2.0 }
+}
+
+/// Measures `text`; tabs get `tab_w`, and text the host refuses is measured in smaller pieces.
+pub fn measure_run(text: str, face: u8, size: f32, tab_w: f32) -> editor.Run needs { editor.Measure } {
+    let stops: Vec<u32> = [0]
+    let xs: Vec<f32> = [0.0]
+    let at: u64 = 0
+    let seg: u64 = 0
+    let bounds: Vec<u64> = [0]
+    while at <= text.len() {
+        let tab = at < text.len() && text.byte(at) == '\t'
+        if at == text.len() || tab {
+            if at > seg { measure_piece(text[seg..at], seg, bounds.view_of(), face, size, mut stops, mut xs) }
+            if !tab { break }
+            let last = xs[xs.len() - 1]
+            stops.push((at + 1).to_u32())
+            xs.push(last + tab_w)
+            at += 1
+            seg = at
+            bounds.clear()
+            bounds.push(0)
+            continue
+        }
+        let next = std.text.next_grapheme(text, at)
+        bounds.push(next - seg)
+        at = next
+    }
+    Run { stops, xs }
+}
+
+// Appends the stops of one tab-free piece; `bounds` are its boundaries relative to its start.
+priv fn measure_piece(piece: str, base: u64, bounds: [u64], face: u8, size: f32, mut stops: Vec<u32>, mut xs: Vec<f32>) needs { editor.Measure } {
+    let origin = xs[xs.len() - 1]
+    let want: Vec<u64> = []
+    for b in bounds { want.push(b) }
+    let out: Vec<f32> = []
+    if editor.Measure.stops_x(piece, face, size, want, mut out) && out.len() == bounds.len() {
+        for i in 1..bounds.len() {
+            stops.push((base + bounds[i]).to_u32())
+            xs.push(origin + out[i])
+        }
+        return
+    }
+    if bounds.len() > 2 {
+        let mid = bounds.len() / 2
+        let cut = bounds[mid]
+        measure_piece(piece[0..cut].clone(), base, bounds[0..mid + 1], face, size, mut stops, mut xs)
+        let rest: Vec<u64> = []
+        for i in mid..bounds.len() { rest.push(bounds[i] - cut) }
+        measure_piece(piece[cut..piece.len()].clone(), base + cut, rest.view_of(), face, size, mut stops, mut xs)
+        return
+    }
+    stops.push((base + piece.len()).to_u32())
+    xs.push(origin + size * 0.5)
+}

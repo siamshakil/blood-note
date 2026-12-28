@@ -1,0 +1,646 @@
+namespace app
+
+// Images: what has been read, the preview over a link, the pane beside the text, and pasting.
+
+/// One for the pane and one for the preview.
+priv const KEEP: u64 = 2
+/// How long the mouse rests on a link before the preview appears.
+pub const PREVIEW_DELAY_NS: u64 = 300000000
+pub const PREVIEW_W: f32 = 380.0
+pub const PREVIEW_H: f32 = 280.0
+pub const PREVIEW_PAD: f32 = 8.0
+pub const MAX_ZOOM: f32 = 16.0
+/// These have a meaning in links.
+priv const NOT_IN_LINKS: str = "[]#|^"
+
+pub enum Loading {
+    Waiting
+    Ready { w: u32, h: u32, full: app.Pixels, small: app.Pixels }
+    Failed { why: str }
+}
+
+/// A picture that was asked for, and its textures once the window has them.
+pub struct Slot {
+    pub path: str
+    /// To notice when another program changes the file.
+    pub stamp: str
+    pub state: app.Loading
+    pub large: Option<ui.ImageId> = .None
+    pub little: Option<ui.ImageId> = .None
+}
+
+pub struct PicturePane {
+    pub path: str
+    /// Where it is if there is no split view.
+    pub layout: app.Split
+    /// Size on screen compared to the file, or none to fit the pane.
+    pub zoom: Option<f32> = .None
+    /// From the middle of the pane to the middle of the image.
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+/// A link to an image with the mouse on it, and then its preview.
+pub struct Preview {
+    pub doc: u64
+    pub link: str
+    /// The row of text with the start of the link.
+    pub row: ui.Rect
+    pub since: u64
+    /// The file once the preview is shown, or why there is none.
+    pub found: Option<Result<str, str>> = .None
+}
+
+/// A pasted image that is being named.
+pub struct Pasted {
+    pub doc: u64
+    pub picture: app.Pixels
+    pub folder: str
+    /// The note's name.
+    pub stem: str
+    /// The note's name, the date and the time.
+    pub default: str
+    pub error: str = ""
+}
+
+priv fn stamp_of(path: str) -> str needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        return "${st.len} ${std.time.utc(st.modified)}"
+    } catch {
+        // A picture that can't be looked at is reported when it is read.
+        std.sys.IoError { .. } => {}
+    }
+    ""
+}
+
+priv fn App.drop_textures(mut s: app.App, slot: app.Slot) {
+    if slot.large is .Some(id) { s.unused.push(id) }
+    if slot.little is .Some(id) { s.unused.push(id) }
+}
+
+priv fn forget(mut s: app.App, i: u64) {
+    try {
+        let old = s.pictures.remove(i)?
+        s.drop_textures(old)
+    } catch {
+        // Already gone.
+        std.NotFound => {}
+    }
+}
+
+pub fn App.slot_of(s: app.App, path: str) -> Option<u64> {
+    for i in 0..s.pictures.len() { if s.pictures[i].path == path { return .Some(i) } }
+    .None
+}
+
+/// Starts reading a picture, unless it is there already and the file is still the same.
+pub fn App.request_picture(mut s: app.App, path: str) needs { std.sys.Fs } {
+    let stamp = stamp_of(path)
+    if s.slot_of(path) is .Some(i) {
+        if s.pictures[i].stamp == stamp { return }
+        forget(mut s, i)
+    }
+    s.pictures.push(app.Slot { path: path.clone(), stamp, state: .Waiting })
+    s.wanted.push(path.clone())
+    while s.pictures.len() > KEEP { forget(mut s, 0) }
+}
+
+/// A picture that has been read, or could not be.
+pub fn App.picture_read(mut s: app.App, path: str, move result: Result<app.Decoded, str>) {
+    let .Some(i) = s.slot_of(path) else { return }
+    let state: app.Loading = match move result {
+        .Ok(d) => .Ready { w: d.w, h: d.h, full: app.Pixels { w: d.full.w, h: d.full.h, rgba: d.full.rgba.clone() }, small: app.Pixels { w: d.small.w, h: d.small.h, rgba: d.small.rgba.clone() } },
+        .Err(why) => .Failed { why: why.clone() },
+    }
+    s.pictures[i].state = move state
+}
+
+/// Reads one picture file.
+pub fn read_picture(path: str) -> Result<app.Decoded, str> needs { std.sys.Fs } {
+    try {
+        let data: Vec<u8> = std.sys.Fs.read(path)?
+        return decode_picture(data.view_of(), MAX_SIDE)
+    } catch {
+        std.sys.IoError { kind, .. } => return .Err("$kind")
+    }
+}
+
+pub fn App.close_picture(mut s: app.App) {
+    if s.picture_pane.is_some() { s.focus = .Some(.Editor) }
+    s.picture_pane = .None
+}
+
+/// Shows the image in a pane beside the text, in the place of the last one.
+pub fn App.show_picture(mut s: app.App, path: str) needs { std.sys.Fs } {
+    s.focus = .Some(.Editor)
+    s.preview = .None
+    s.preview_waits = true
+    if s.zen {
+        s.notify("Leave zen mode to open images")
+        return
+    }
+    let layout = if s.side_split() is .Some(split) {
+        split
+    } else {
+        app.Split { stacked: false, other: 0, second: false, ratio: 0.5 }
+    }
+    s.versions = .None
+    s.in_versions = false
+    s.marked = 0
+    s.picture_pane = .Some(app.PicturePane { path: path.clone(), layout })
+    s.look_stale = true
+    s.request_picture(path)
+}
+
+/// Shows the image a link of a document leads to.
+pub fn App.open_image(mut s: app.App, i: u64, link: str) needs { std.sys.Fs } {
+    s.finder.begin()
+    let from: Option<str> = .None
+    if s.tabs[i].doc.path is .Some(p) { from = .Some(p.clone()) }
+    match move s.finder.find_image(from, link) {
+        .Ok(path) => s.show_picture(path)
+        .Err(e) => s.notify(capitalized(e.message()))
+    }
+}
+
+/// The file of the preview was clicked.
+pub fn App.open_preview(mut s: app.App) needs { std.sys.Fs } {
+    let .Some(preview) = s.preview else { return }
+    if preview.found is .Some(found) && found is .Ok(path) {
+        let path: str = path.clone()
+        s.show_picture(path)
+    }
+}
+
+pub fn App.open_in_viewer(mut s: app.App) needs { win.Desktop } {
+    let .Some(pane) = s.picture_pane else { return }
+    let path: str = pane.path.clone()
+    try {
+        win.Desktop.open_picture(path)?
+    } catch {
+        e => { s.notify("Windows could not open this image ($e)") }
+    }
+}
+
+// The preview.
+
+pub fn App.dismiss_preview(mut s: app.App) {
+    s.preview = .None
+    s.preview_waits = true
+}
+
+/// The size of the preview's image and caption.
+pub struct PreviewLayout {
+    pub at: ui.Rect
+    /// Where the image goes; empty without one.
+    pub image: ui.Rect
+    pub caption: str
+    pub path: Option<str>
+    pub lines: u64
+}
+
+priv fn caption_width(text: str) -> f32 { text.len().to_f64().to_f32() * 6.6 }
+
+/// Where the preview is, once it is shown.
+pub fn App.preview_layout(s: app.App) -> Option<app.PreviewLayout> {
+    let .Some(preview) = s.preview else { return .None }
+    let .Some(found) = preview.found else { return .None }
+    let size: Option<(f32, f32)> = .None
+    let caption = ""
+    let path: Option<str> = .None
+    match found {
+        .Err(why) => caption = why.clone()
+        .Ok(file) => {
+            caption = "Loading…"
+            if s.slot_of(file) is .Some(i) {
+                match s.pictures[i].state {
+                    .Waiting => {}
+                    .Failed { why } => caption = "Could not show this image: $why"
+                    .Ready { w, h, full: _, small: _ } => {
+                        let x = w.to_f32() / s.scale
+                        let y = h.to_f32() / s.scale
+                        let most_w = std.f32.min(PREVIEW_W, s.width * 0.45)
+                        let most_h = std.f32.min(PREVIEW_H, s.height * 0.45)
+                        let k = std.f32.min(std.f32.min(most_w / x, most_h / y), 1.0)
+                        size = .Some((x * k, y * k))
+                        path = .Some(file.clone())
+                        caption = "${vault.util.file_name(file) ?? file.clone()}  $w × $h"
+                    }
+                }
+            }
+        }
+    }
+    let image_w = if size is .Some(sz) { sz.0 } else { 0.0f32 }
+    let image_h = if size is .Some(sz) { sz.1 } else { 0.0f32 }
+    let text_w = std.f32.min(caption_width(caption), PREVIEW_W)
+    let lines: u64 = if size.is_some() { 1 } else { std.num.min(std.f32.ceil(caption_width(caption) / PREVIEW_W).to_u64(), 5) }
+    let w = std.f32.max(image_w, text_w) + 2.0 * PREVIEW_PAD
+    let below = if size.is_some() { image_h + PREVIEW_PAD } else { 0.0 }
+    let h = below + std.f32.max(24.0, lines.to_f64().to_f32() * 17.0 + 12.0)
+    let row = preview.row
+    let left = std.f32.max(std.f32.min(row.x, s.width - w - 8.0), 8.0)
+    let top = if row.y + row.h + 4.0 + h < s.height { row.y + row.h + 4.0 } else { std.f32.max(row.y - 4.0 - h, 4.0) }
+    let image = rect(left + (w - image_w) / 2.0, top + PREVIEW_PAD, image_w, image_h)
+    .Some(app.PreviewLayout { at: rect(left, top, w, h), image, caption, path, lines })
+}
+
+priv fn near(at: ui.Rect, x: f32, y: f32, gap: f32) -> bool {
+    x >= at.x - gap && x < at.x + at.w + gap && y >= at.y - gap && y < at.y + at.h + gap
+}
+
+// The image link with the mouse on it.
+priv fn hovered_link(mut s: app.App) -> Option<(u64, str, ui.Rect)> needs { editor.Measure } {
+    let .Some(hover) = s.hover else { return .None }
+    if s.dialog.is_some() || s.menu != .None { return .None }
+    let panes = s.panes()
+    for pane in panes {
+        let i = pane.tab
+        if s.tabs[i].doc.id != hover.0 { continue }
+        let text: str = s.tabs[i].ed.text()
+        for span in vault.links.find_all(text) {
+            if hover.1 < span.start || hover.1 >= span.end { continue }
+            let link: str = text[span.start..span.end].clone()
+            if vault.links.image_name(link).is_none() { return .None }
+            let area = s.text_area(pane)
+            let start = s.tabs[i].ed.rect_of(span.start)
+            return .Some((hover.0, link, rect(area.x + start.x, area.y + start.y, start.w, start.h)))
+        }
+    }
+    .None
+}
+
+/// Shows a preview when the mouse rests on a link to an image. It stays while the mouse is on
+/// it, and goes away when something else happens.
+pub fn App.update_preview(mut s: app.App) needs { std.sys.Fs, editor.Measure } {
+    let moved = s.mouse_x != s.last_mouse_x || s.mouse_y != s.last_mouse_y
+    s.last_mouse_x = s.mouse_x
+    s.last_mouse_y = s.mouse_y
+    if moved { s.preview_waits = false }
+    let on_preview = if s.preview_layout() is .Some(l) { near(l.at, s.mouse_x, s.mouse_y, 0.0) } else { false }
+    if !on_preview {
+        let close = if s.preview_layout() is .Some(l) { near(l.at, s.mouse_x, s.mouse_y, 8.0) } else { false }
+        match move hovered_link(mut s) {
+            .Some(hovered) => {
+                let same = if s.preview is .Some(p) { p.doc == hovered.0 && p.link == hovered.1 } else { false }
+                if same {
+                    if std.mem.take(mut s.preview) is .Some(p) {
+                        p.row = hovered.2
+                        s.preview = .Some(move p)
+                    }
+                } else if !s.preview_waits {
+                    s.preview = .Some(app.Preview { doc: hovered.0, link: hovered.1.clone(), row: hovered.2, since: s.now_ns })
+                } else {
+                    s.preview = .None
+                }
+            }
+            .None => { if !close { s.preview = .None } }
+        }
+    }
+    let .Some(preview) = std.mem.take(mut s.preview) else { return }
+    if preview.found.is_none() && s.now_ns >= preview.since + PREVIEW_DELAY_NS {
+        s.finder.begin()
+        let from: Option<str> = .None
+        if s.index_of(preview.doc) is .Some(i) && s.tabs[i].doc.path is .Some(p) { from = .Some(p.clone()) }
+        match move s.finder.find_image(from, preview.link) {
+            .Ok(path) => {
+                s.request_picture(path)
+                preview.found = .Some(.Ok(path.clone()))
+            }
+            .Err(e) => preview.found = .Some(.Err(capitalized(e.message())))
+        }
+    }
+    s.preview = .Some(move preview)
+}
+
+// The pane.
+
+/// The paper of the image pane, without its head.
+pub fn App.picture_body(s: app.App) -> ui.Rect {
+    let at = s.side_rect()
+    rect(at.x + 12.0, at.y + 40.0, std.f32.max(at.w - 24.0, 1.0), std.f32.max(at.h - 52.0, 1.0))
+}
+
+/// The size of the image in the pane, if it has been read.
+priv fn pane_image_size(s: app.App) -> Option<(f32, f32)> {
+    let .Some(pane) = s.picture_pane else { return .None }
+    let .Some(i) = s.slot_of(pane.path) else { return .None }
+    match s.pictures[i].state {
+        .Ready { w, h, full: _, small: _ } => .Some((w.to_f32() / s.scale, h.to_f32() / s.scale)),
+        _ => .None,
+    }
+}
+
+priv fn App.fit_zoom(s: app.App) -> Option<f32> {
+    let size = pane_image_size(s)?
+    let body = s.picture_body()
+    .Some(std.f32.min(std.f32.min(body.w / size.0, body.h / size.1), 1.0))
+}
+
+pub struct Placed {
+    pub at: ui.Rect
+    pub zoom: f32
+}
+
+/// Where the image is drawn, and how large compared to the file.
+pub fn App.picture_place(s: app.App) -> Option<app.Placed> {
+    let .Some(pane) = s.picture_pane else { return .None }
+    let size = pane_image_size(s)?
+    let fit = s.fit_zoom()?
+    let zoom = pane.zoom ?? fit
+    let body = s.picture_body()
+    let w = size.0 * zoom
+    let h = size.1 * zoom
+    // Its edges don't come further in than the pane's.
+    let room_x = std.f32.max((w - body.w) / 2.0, 0.0)
+    let room_y = std.f32.max((h - body.h) / 2.0, 0.0)
+    let dx = std.f32.clamp(pane.x, 0.0 - room_x, room_x)
+    let dy = std.f32.clamp(pane.y, 0.0 - room_y, room_y)
+    let left = body.x + (body.w - w) / 2.0 + dx
+    let top = body.y + (body.h - h) / 2.0 + dy
+    .Some(app.Placed { at: rect(left, top, w, h), zoom })
+}
+
+priv fn App.settle_offset(mut s: app.App) {
+    let place = s.picture_place()
+    // Before the pane is taken out, as the layout depends on it.
+    let body = s.picture_body()
+    if std.mem.take(mut s.picture_pane) is .Some(pane) {
+        if place is .Some(p) {
+            pane.x = p.at.x + p.at.w / 2.0 - (body.x + body.w / 2.0)
+            pane.y = p.at.y + p.at.h / 2.0 - (body.y + body.h / 2.0)
+        }
+        s.picture_pane = .Some(move pane)
+    }
+}
+
+/// The wheel over the image makes it larger or smaller; what is under the mouse stays there.
+pub fn App.zoom_picture(mut s: app.App, x: f32, y: f32, dy: f32) {
+    let .Some(fit) = s.fit_zoom() else { return }
+    let body = s.picture_body()
+    let .Some(pane) = std.mem.take(mut s.picture_pane) else { return }
+    let zoom = pane.zoom ?? fit
+    let next = std.f32.clamp(zoom * std.f32.exp(0.0 - dy / 250.0), fit, MAX_ZOOM)
+    let mx = x - (body.x + body.w / 2.0)
+    let my = y - (body.y + body.h / 2.0)
+    pane.x = (pane.x - mx) * (next / zoom) + mx
+    pane.y = (pane.y - my) * (next / zoom) + my
+    pane.zoom = if next > fit { .Some(next) } else { .None }
+    s.picture_pane = .Some(move pane)
+    s.settle_offset()
+}
+
+pub fn App.fit_picture(mut s: app.App) {
+    let .Some(pane) = std.mem.take(mut s.picture_pane) else { return }
+    pane.zoom = .None
+    pane.x = 0.0
+    pane.y = 0.0
+    s.picture_pane = .Some(move pane)
+}
+
+/// The mouse pressed on the image, moved while down, or let go.
+pub fn App.drag_picture(mut s: app.App, x: f32, y: f32, press: app.Press) {
+    if press == .Down {
+        if s.now_ns < s.picture_clicked + 400000000 {
+            s.fit_picture()
+            s.picture_clicked = 0
+            return
+        }
+        s.picture_clicked = s.now_ns
+        s.grab = .Some(.Picture { x, y })
+        return
+    }
+    let from: Option<(f32, f32)> = .None
+    if s.grab is .Some(grab) {
+        match grab {
+            .Picture { x: from_x, y: from_y } => from = .Some((from_x, from_y))
+            _ => {}
+        }
+    }
+    if from is .Some(start) {
+        let dx = x - start.0
+        let dy = y - start.1
+        if std.mem.take(mut s.picture_pane) is .Some(pane) {
+            pane.x += dx
+            pane.y += dy
+            s.picture_pane = .Some(move pane)
+        }
+        s.settle_offset()
+        s.grab = .Some(.Picture { x, y })
+    }
+    if press == .Up {
+        s.grab = .None
+        // To go on writing.
+        s.focus = .Some(.Editor)
+    }
+}
+
+// Pasting.
+
+// The extension of a picture's name is not part of the name that was typed.
+priv fn without_extension(name: str) -> str {
+    if !is_picture(name) { return name.clone() }
+    let cut: u64 = name.len()
+    for i in 0..name.len() { if name.byte(i) == 46u8 { cut = i } }
+    name[0..cut].clone()
+}
+
+priv fn link_sign(b: u8) -> bool { b == 91u8 || b == 93u8 || b == 35u8 || b == 124u8 || b == 94u8 }
+
+priv fn has_link_sign(name: str) -> bool {
+    for i in 0..name.len() { if link_sign(name.byte(i)) { return true } }
+    false
+}
+
+// Some signs can't be in a link.
+priv fn linkable(name: str) -> str {
+    let out: str = name.replace("[", "_")
+    let out: str = out.replace("]", "_")
+    let out: str = out.replace("#", "_")
+    let out: str = out.replace("|", "_")
+    out.replace("^", "_")
+}
+
+/// Asks for a name for an image on the clipboard. Nothing happens if there is none.
+pub fn App.paste_picture(mut s: app.App) needs { win.Desktop } {
+    let got: Option<win.ClipImage> = .None
+    try {
+        got = win.Desktop.clipboard_image(s.window)?
+    } catch {
+        e => {
+            s.notify("Could not read the copied image: $e")
+            return
+        }
+    }
+    let .Some(clip) = move got else { return }
+    s.focus = .Some(.Editor)
+    if s.dialog.is_some() { return }
+    let .Some(note) = s.tabs[s.active].doc.path else {
+        s.notify("Save this note first to paste images")
+        return
+    }
+    let note: str = note.clone()
+    let picture = match move clip {
+        .Rgba { width, height, pixels } => app.Pixels { w: width, h: height, rgba: pixels.clone() },
+        .Png { bytes } => match move decode_picture(bytes.view_of(), MAX_SIDE) {
+            .Ok(d) => app.Pixels { w: d.full.w, h: d.full.h, rgba: d.full.rgba.clone() },
+            .Err(why) => {
+                s.notify("Could not read the copied image: $why")
+                return
+            }
+        },
+    }
+    let visible = false
+    let i: u64 = 3
+    while i < picture.rgba.len() {
+        if picture.rgba[i] != 0u8 {
+            visible = true
+            break
+        }
+        i += 4
+    }
+    if !visible {
+        s.notify("The copied image is empty")
+        return
+    }
+    let now = win.Desktop.now() catch { e => {
+        s.notify("Could not read the time: $e")
+        return
+    } }
+    let file: str = vault.util.file_name(note) ?? note.clone()
+    let cut: u64 = file.len()
+    for k in 0..file.len() { if file.byte(k) == 46u8 && k > 0 { cut = k } }
+    let bare: str = file[0..cut].clone()
+    let stem = linkable(bare)
+    let folder = vault.util.join(vault.util.parent(note) ?? "", "$stem${vault.links.ASSETS}")
+    s.set_field(.Picture, "$stem-")
+    s.pasted = .Some(app.Pasted { doc: s.active_id(), picture: move picture, folder, default: "$stem-${file_time(now)}", stem })
+    s.dialog = .Some(.NameImage)
+    s.focus = .Some(.PictureName)
+}
+
+priv enum SaveFailed {
+    Taken
+    Other { why: str }
+}
+
+// Never replaces a file.
+priv fn save_picture(pasted: app.Pasted, name: str) -> Result<str, SaveFailed> needs { std.sys.Fs } {
+    let path = vault.util.join(pasted.folder, "$name.jpg")
+    try {
+        // Looks first, as making the JPG takes longer.
+        if std.sys.Fs.exists(path)? { return .Err(.Taken) }
+        std.sys.Fs.make_dir_all(pasted.folder)?
+    } catch {
+        std.sys.IoError { kind, .. } => return .Err(.Other { why: "$kind" })
+    }
+    let bytes = match move encode_jpg(pasted.picture.w, pasted.picture.h, pasted.picture.rgba.view_of()) {
+        .Ok(b) => b,
+        .Err(why) => return .Err(.Other { why: why.clone() }),
+    }
+    // Only a new file: one that appeared in the meantime is never replaced.
+    match try std.sys.Fs.open(path, .CreateNew) {
+        .Err(e) => {
+            if e.kind is .Exists { return .Err(.Taken) }
+            return .Err(.Other { why: "${e.kind}" })
+        }
+        .Ok(fd) => {
+            let written = try std.sys.Fs.write_all(fd, bytes)
+            let closed = try std.sys.Fs.close(move fd)
+            let why: Option<str> = .None
+            if closed is .Err(e) { why = .Some("${e.kind}") }
+            if written is .Err(e) { why = .Some("${e.kind}") }
+            if why is .Some(reason) {
+                // Half a picture is of no use. The write's error is the one to report.
+                let _ = try std.sys.Fs.remove(path)
+                return .Err(.Other { why: reason.clone() })
+            }
+        }
+    }
+    .Ok(path)
+}
+
+// If the default name is taken, it gets a number.
+priv fn save_as_default(pasted: app.Pasted) -> Result<str, str> needs { std.sys.Fs } {
+    let name: str = pasted.default.clone()
+    let number: u64 = 1
+    loop {
+        match move save_picture(pasted, name) {
+            .Ok(path) => return .Ok(path.clone()),
+            .Err(e) => match move e {
+                .Taken => {}
+                .Other { why } => return .Err("Could not save it: $why"),
+            },
+        }
+        number += 1
+        name = "${pasted.default}-$number"
+    }
+}
+
+// Without anything typed after the note's name, this is the default name.
+priv fn save_as_typed(pasted: app.Pasted, typed: str) -> Result<str, str> needs { std.sys.Fs } {
+    let trimmed: str = core.trim(typed).clone()
+    let name = without_extension(trimmed)
+    let bare = name.len()
+    while bare > 0 && name.byte(bare - 1) == 45u8 { bare -= 1 }
+    if name.is_empty() || name[0..bare] == pasted.stem { return save_as_default(pasted) }
+    if has_link_sign(name) { return .Err("The name can't contain any of these: [ ] # ^ |") }
+    let checked = ""
+    try {
+        checked = core.document.checked_name(name, "")?
+    } catch {
+        core.document.Error { message } => return .Err(message.clone())
+    }
+    match move save_picture(pasted, checked) {
+        .Ok(path) => .Ok(path.clone()),
+        .Err(e) => match move e {
+            .Taken => .Err("There is already an image named $checked.jpg."),
+            .Other { why } => .Err("Could not save it: $why"),
+        },
+    }
+}
+
+/// Confirm or Default in the dialog for a pasted image's name.
+pub fn App.name_picture(mut s: app.App, default: bool) needs { std.sys.Fs, editor.Measure } {
+    let .Some(pasted) = std.mem.take(mut s.pasted) else {
+        s.dialog = .None
+        return
+    }
+    let typed: str = s.fields.picture.value.clone()
+    let saved = if default { save_as_default(pasted) } else { save_as_typed(pasted, typed) }
+    match move saved {
+        .Err(why) => {
+            pasted.error = why.clone()
+            s.pasted = .Some(move pasted)
+            s.focus = .Some(.PictureName)
+        }
+        .Ok(path) => {
+            s.dialog = .None
+            s.focus = .Some(.Editor)
+            link_pasted(mut s, pasted.doc, path)
+        }
+    }
+}
+
+// Writes the link to a pasted image at the cursor.
+priv fn link_pasted(mut s: app.App, doc: u64, path: str) needs { std.sys.Fs, editor.Measure } {
+    let i = s.active
+    if s.tabs[i].doc.id != doc { return }
+    let .Some(note) = s.tabs[i].doc.path else { return }
+    let note: str = note.clone()
+    s.finder.added(path)
+    let name: str = vault.util.file_name(path) ?? path.clone()
+    let link: str = s.finder.link_to(note, path) ?? name.clone()
+    let from = s.tabs[i].ed.anchor()
+    let to = s.tabs[i].ed.caret()
+    let start = std.num.min(from, to)
+    let text = "![[$link]]"
+    s.tabs[i].ed.replace(core.TextRange { start, end: std.num.max(from, to) }, text)
+    let at = start + text.len()
+    s.tabs[i].ed.set_selection(at, at)
+    s.typed_in(i)
+    s.sync(i)
+    s.reveal(i, at)
+    s.tree.refresh()
+    s.notify("Image saved as $name")
+}

@@ -1,0 +1,84 @@
+namespace app
+
+priv fn check(theme: app.Theme, what: str, text: u32, back: u32) {
+    let ratio = contrast(text, back)
+    assert ratio >= 4.5
+}
+
+test "text_is_readable_everywhere_in_every_theme" {
+    for theme in themes() {
+        let p = theme.palette()
+        for i in 0..p.count {
+            let back = p.stops[i]
+            check(theme, "text", p.text.rgb, over(p.paper, back))
+            check(theme, "line numbers", p.muted.rgb, over(p.paper, back))
+            let bar = over(p.surface, back)
+            check(theme, "text on bar", p.text.rgb, bar)
+            check(theme, "muted text on bar", p.muted.rgb, bar)
+            check(theme, "alert on bar", p.alert.rgb, bar)
+            check(theme, "text in field", p.text.rgb, over(p.field, bar))
+        }
+        check(theme, "title", p.text.rgb, p.stops[0])
+        check(theme, "text in popup", p.text.rgb, p.popup.rgb)
+        check(theme, "muted text in popup", p.muted.rgb, p.popup.rgb)
+        check(theme, "accent button", p.on_accent.rgb, p.accent.rgb)
+        check(theme, "found text", p.text.rgb, p.found.rgb)
+        check(theme, "current found text", p.text.rgb, p.found_current.rgb)
+    }
+}
+
+test "cycles_through_all_themes" {
+    let theme: app.Theme = .Sky
+    let order: Vec<app.Theme> = [.Sunset, .Jade, .Sanguine, .Dark, .White, .Sky]
+    for expected in order {
+        theme = theme.next()
+        assert theme == expected
+        assert theme_named(theme.name()) == theme
+    }
+}
+
+/// The WCAG contrast of two opaque colours.
+priv fn contrast(a: u32, b: u32) -> f64 {
+    let x = luminance(a)
+    let y = luminance(b)
+    (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05)
+}
+
+test "without a title bar the strip above the text has the text's colour" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        for theme in themes() {
+            let s = App.new("/data", app.Settings.new())
+            s.theme = theme
+            let p = theme.palette()
+            assert s.frame_color() == p.stops[0]
+            s.zen = true
+            assert s.frame_color() == blended(p.paper, p.stops[0])
+            // One step from what the screen shows below it, 0xcedee7.
+            if theme == .Sky { assert s.frame_color() == 0xcedde7 }
+            s.searching = true
+            assert s.frame_color() == p.stops[0]
+        }
+    }
+}
+
+test "the tabs keep the same distance to the sheet and the status bar" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = App.new("/data", app.Settings.new())
+        s.width = 1000.0
+        s.height = 700.0
+        let area = s.sheet_area()
+        // The buttons are 32 high and the status bar's panel starts 4 into its room.
+        let buttons = s.height - BOTTOM_H + GAP
+        assert buttons - (area.y + area.h) == GAP
+        assert s.height - STATUS_H + 4.0 - (buttons + 32.0) == GAP
+    }
+}
+
+/// `top` laid over the opaque colour `under`.
+priv fn over(top: app.Rgba, under: u32) -> u32 {
+    let a = top.a.to_f64()
+    let r = mix8(channel(top.rgb, 16u32), channel(under, 16u32), a)
+    let g = mix8(channel(top.rgb, 8u32), channel(under, 8u32), a)
+    let b = mix8(channel(top.rgb, 0u32), channel(under, 0u32), a)
+    (r << 16u32) | (g << 8u32) | b
+}

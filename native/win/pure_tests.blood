@@ -1,0 +1,159 @@
+namespace win
+
+fn units(s: str) -> Vec<u16> { win.wide(s) }
+
+test "UTF-16 round trip, with characters outside the first plane" {
+    let s = "a বাং € 😀"
+    assert win.from_wide(units(s).view_of()) == s
+    assert units("😀").len() == 3u64
+    assert units("").len() == 1u64
+}
+
+test "UTF-16 stops at NUL and replaces lone surrogates" {
+    assert win.from_wide([97u16, 0u16, 98u16]) == "a"
+    assert win.from_wide([55357u16]) == "\u{fffd}"
+    assert win.from_wide([55357u16, 97u16]) == "\u{fffd}a"
+    assert win.from_wide([56832u16, 97u16]) == "\u{fffd}a"
+    assert win.from_wide([]) == ""
+}
+
+test "long paths get the prefix once, short and odd ones do not" {
+    assert win.long_path("C:/a/b.md") == "C:\\a\\b.md"
+    let deep = "C:\\"
+    for _i in 0..30 { deep.push("0123456789\\") }
+    assert win.long_path(deep) == "\\\\?\\$deep"
+    assert win.long_path("\\\\?\\$deep") == "\\\\?\\$deep"
+    let share = "\\\\server\\share\\"
+    for _i in 0..30 { share.push("0123456789\\") }
+    assert win.long_path(share) == "\\\\?\\UNC\\${share[2u64..share.len()]}"
+    let dotted = "${deep}..\\x"
+    assert win.long_path(dotted) == dotted
+}
+
+test "picture names, as TempoWriter has them" {
+    for name in ["a.png", "b.JPG", "C:/x/c.d.jpeg", "e.webp", "f.BMP", "g.gif"] { assert win.is_picture_name(name) }
+    for name in ["a", "png", ".png", "a.md", "a.svg", "a.png.md", "v1.2", "x.png/readme", "a.", ""] { assert !win.is_picture_name(name) }
+}
+
+fn open_refused(path: str) -> bool {
+    match (try win.check_open_path(path)).err() {
+        .Some(.Refused { .. }) => true,
+        _ => false,
+    }
+}
+
+test "only absolute pictures may be opened" {
+    assert !open_refused("C:\\pictures\\a b.png")
+    assert !open_refused("\\\\server\\share\\a.jpg")
+    for path in ["a.png", "..\\a.png", "C:\\x\\a.exe", "C:\\x\\a.exe:b.png", "C:\\x\\a.png.", "C:\\x\\a.exe ", "C:\\x\\\"a.png", "https://x/a.png", "\\\\?\\C:\\a.png", "\\\\.\\pipe\\a.png", "C:a.png", "C:\\a.png\0.exe"] {
+        assert open_refused(path)
+    }
+}
+
+test "explorer argument quotes the path only" {
+    assert win.select_argument("C:/a b/c,d.md")? == "/select,\"C:\\a b\\c,d.md\""
+    assert (try win.select_argument("C:\\a\" /x")).is_err()
+}
+
+test "12-hour clock" {
+    assert win.clock_text(0u8, 5u8) == "12:05 AM"
+    assert win.clock_text(9u8, 30u8) == "9:30 AM"
+    assert win.clock_text(12u8, 0u8) == "12:00 PM"
+    assert win.clock_text(13u8, 5u8) == "1:05 PM"
+    assert win.clock_text(23u8, 59u8) == "11:59 PM"
+}
+
+test "colours turn into BGR" {
+    assert win.colorref(0x112233u32) == 0x332211u32
+    assert win.colorref(0xffffffu32) == 0xffffffu32
+}
+
+test "registry names list their families" {
+    assert win.registry_families("Arial Black (TrueType)") == ["Arial Black"]
+    assert win.registry_families("Cambria & Cambria Math (TrueType)") == ["Cambria", "Cambria Math"]
+    assert win.registry_families("Courier 10,12,15 (VGA res)") == ["Courier 10,12,15"]
+    assert win.registry_families("Plain (OpenType)") == ["Plain"]
+    assert win.registry_families("").len() == 0u64
+}
+
+fn entry(name: str, file: str) -> win.FontEntry { win.FontEntry { name: name.clone(), file: file.clone() } }
+
+test "a family finds its own file, never another style's" {
+    let fonts = [
+        entry("Segoe UI Light Italic (TrueType)", "seguili.ttf"),
+        entry("Segoe UI Light (TrueType)", "segoeuil.ttf"),
+        entry("Arial Black (TrueType)", "ariblk.ttf"),
+        entry("Cambria & Cambria Math (TrueType)", "cambria.ttc"),
+        entry("Foo Bold (TrueType)", "foob.ttf"),
+        entry("Foo Regular (TrueType)", "foor.ttf"),
+        entry("Old (VGA res)", "old.fon"),
+        entry("Bar Book (OpenType)", "D:\\f\\bar.otf"),
+    ]
+    assert (win.match_font(fonts, "Segoe UI Light") ?? "") == "segoeuil.ttf"
+    assert (win.match_font(fonts, "segoe ui light") ?? "") == "segoeuil.ttf"
+    assert (win.match_font(fonts, "Arial Black") ?? "") == "ariblk.ttf"
+    assert (win.match_font(fonts, "Cambria Math") ?? "") == "cambria.ttc"
+    assert (win.match_font(fonts, "Foo") ?? "") == "foor.ttf"
+    assert (win.match_font(fonts, "Bar") ?? "") == "D:\\f\\bar.otf"
+    assert win.match_font(fonts, "Old").is_none()
+    assert win.match_font(fonts, "Arial").is_none()
+    assert win.match_font(fonts, "").is_none()
+    assert win.match_font(fonts, "Segoe UI").is_none()
+}
+
+test "spacing and shortened style words still match" {
+    let fonts = [
+        entry("Open Sans Semi Bold (TrueType)", "semi.ttf"),
+        entry("AdobeFanHeitiStd-Bold (TrueType)", "fan.otf"),
+        entry("Iosevka NF Oblique (TrueType)", "obl.ttf"),
+        entry("Berlin Sans FB Demi Bold (TrueType)", "demi.ttf"),
+    ]
+    assert (win.match_font(fonts, "Open Sans SemiBold") ?? "") == "semi.ttf"
+    assert (win.match_font(fonts, "Adobe Fan Heiti Std B") ?? "") == "fan.otf"
+    assert (win.match_font(fonts, "Iosevka NF Obl") ?? "") == "obl.ttf"
+    assert (win.match_font(fonts, "Berlin Sans FB Demi") ?? "") == "demi.ttf"
+    assert win.match_font(fonts, "Open Sans").is_none()
+    assert win.match_font(fonts, "Iosevka NF").is_none()
+}
+
+test "family list is sorted, unique and without vertical names" {
+    let got = win.family_list(["b", "@MS Gothic", "Arial", "arial", "", "Arial Black", "ARIAL", "A"])
+    assert got == ["A", "Arial", "Arial Black", "b"]
+}
+
+fn place(x: i32, y: i32, w: i32, h: i32) -> win.Placement {
+    win.Placement { x, y, width: w, height: h, maximized: false }
+}
+
+fn rect(l: i32, t: i32, r: i32, b: i32) -> win.Rect { win.Rect { left: l, top: t, right: r, bottom: b } }
+
+test "a title bar must be grabbable on the monitor" {
+    let screen = rect(0i32, 0i32, 1920i32, 1080i32)
+    assert win.reachable(win.title_strip(place(0i32, 0i32, 800i32, 600i32)), screen)
+    assert win.reachable(win.title_strip(place(-700i32, 0i32, 800i32, 600i32)), screen)
+    assert !win.reachable(win.title_strip(place(-750i32, 0i32, 800i32, 600i32)), screen)
+    assert !win.reachable(win.title_strip(place(0i32, 1075i32, 800i32, 600i32)), screen)
+    assert !win.reachable(win.title_strip(place(0i32, -30i32, 800i32, 600i32)), screen)
+    assert !win.reachable(win.title_strip(place(5000i32, 0i32, 800i32, 600i32)), screen)
+}
+
+test "damaged stored placements are not used" {
+    assert !win.sane_size(place(0i32, 0i32, 0i32, 600i32))
+    assert !win.sane_size(place(0i32, 0i32, -5i32, 600i32))
+    assert !win.sane_size(place(0i32, 0i32, 800i32, std.i32.MAX))
+    assert !win.sane_position(place(std.i32.MAX, 0i32, 800i32, 600i32))
+    assert !win.sane_position(place(0i32, std.i32.MIN, 800i32, 600i32))
+    let now = rect(10i32, 20i32, 810i32, 620i32)
+    assert win.planned(place(std.i32.MAX, std.i32.MAX, -1i32, 0i32), now, true) == now
+    assert win.planned(place(100i32, 200i32, 900i32, 700i32), now, true) == rect(100i32, 200i32, 1000i32, 900i32)
+    // Off screen: keep the position, take the size.
+    assert win.planned(place(9000i32, 200i32, 900i32, 700i32), now, false) == rect(10i32, 20i32, 910i32, 720i32)
+}
+
+test "struct layouts match Windows x64" {
+    assert std.mem.size_of<win.Point>() == 8u64
+    assert std.mem.size_of<win.Rect>() == 16u64
+    assert std.mem.size_of<win.WindowPlacement>() == 44u64
+    assert std.mem.size_of<win.MonitorInfo>() == 40u64
+    assert std.mem.size_of<win.FlashInfo>() == 32u64
+}

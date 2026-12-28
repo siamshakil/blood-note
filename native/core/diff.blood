@@ -1,0 +1,321 @@
+// What is different between two texts, word by word.
+namespace core.diff
+
+// Very different long texts are compared less precisely after this many nanoseconds.
+const MAX_TIME: u64 = 150_000_000
+// If comparing takes longer than this, it waits for a pause in the typing.
+const FAST: u64 = 6_000_000
+const PAUSE: f64 = 0.3
+// If less than this part of two passages is the same, one replaces the other as a whole.
+const LEAST_COMMON: f32 = 0.3
+
+/// A place where the texts differ. One of the ranges is empty if something was only added or only removed.
+@derive(Copy, Eq)
+pub struct Change {
+    pub old: core.TextRange
+    pub new: core.TextRange
+}
+
+/// What changed from one text to another.
+pub struct Diff {
+    /// In their order.
+    pub changes: Vec<Change>
+    pub removed_words: u64
+    pub added_words: u64
+}
+
+/// No differences.
+pub fn Diff.empty() -> Diff { Diff { changes: [], removed_words: 0, added_words: 0 } }
+
+// Parts of a text, and where each starts, with the end of the last one.
+struct Parts {
+    parts: Vec<str>
+    starts: Vec<u64>
+}
+
+priv fn lines(text: str) -> Parts {
+    let out = Parts { parts: [], starts: [0u64] }
+    let at: u64 = 0
+    while at < text.len() {
+        let end = (text.find_from("\n", at) catch { std.NotFound => { text.len() - 1 } }) + 1
+        out.parts.push(text[at..end].clone())
+        out.starts.push(end)
+        at = end
+    }
+    out
+}
+
+priv fn intern(mut ids: Map<str, u64>, parts: Vec<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for part in parts {
+        if ids.lookup(part) is .Some(id) {
+            out.push(id)
+        } else {
+            let id = ids.len()
+            ids.insert(part.clone(), id)
+            out.push(id)
+        }
+    }
+    out
+}
+
+/// Compares two texts.
+pub fn Diff.new(old: str, new: str) -> Diff needs { std.sys.Clock } {
+    let now: u64 = std.sys.Clock.now()
+    compare_until(old, new, now + MAX_TIME)
+}
+
+priv fn compare_until(old: str, new: str, deadline: u64) -> Diff needs { std.sys.Clock } {
+    let a = lines(old)
+    let b = lines(new)
+    let ids: Map<str, u64> = Map.new()
+    let a_ids = intern(mut ids, a.parts)
+    let b_ids = intern(mut ids, b.parts)
+    let ops = captured(a_ids.view_of(), b_ids.view_of(), true, deadline)
+    let changes: Vec<Change> = []
+    for op in ops {
+        if op.tag == .Equal { continue }
+        let block = Change {
+            old: core.TextRange { start: a.starts[op.old], end: a.starts[op.old + op.old_len] },
+            new: core.TextRange { start: b.starts[op.new], end: b.starts[op.new + op.new_len] },
+        }
+        compare_words(old, new, block, deadline, mut changes)
+    }
+    let removed: u64 = 0
+    let added: u64 = 0
+    for change in changes {
+        removed += count_words(old[change.old.start..change.old.end])
+        added += count_words(new[change.new.start..change.new.end])
+    }
+    Diff { changes, removed_words: removed, added_words: added }
+}
+
+priv fn has_word(text: str) -> bool {
+    for c in text.chars() {
+        if std.text.is_alphanumeric(c) { return true }
+    }
+    false
+}
+
+priv fn count_words(text: str) -> u64 {
+    let n: u64 = 0
+    for word in core.split_whitespace(text) {
+        if has_word(word) { n += 1 }
+    }
+    n
+}
+
+@derive(Copy, Eq)
+enum Kind {
+    Word
+    Space
+    Sign
+}
+
+priv fn kind_of(c: std.text.Char) -> Kind {
+    if c == '\n' { return .Sign }
+    if c == '\'' || c == '\u{2019}' || c == '-' || c == '_' { return .Word }
+    if std.text.is_whitespace(c) { return .Space }
+    if c == '\u{0964}' || c == '\u{2026}' || c == '\u{201c}' || c == '\u{201d}' || c == '\u{2018}' || c == '\u{2014}' || c == '\u{2013}' {
+        return .Sign
+    }
+    // ASCII punctuation.
+    if (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126) { return .Sign }
+    .Word
+}
+
+// Splits a text into words, spaces and signs. Line breaks are always on their own.
+priv fn tokens(text: str) -> Parts {
+    let out = Parts { parts: [], starts: [0u64] }
+    let start: u64 = 0
+    let last: Option<Kind> = .None
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let kind = kind_of(d.c)
+        if last is .Some(before) && (before != kind || kind == .Sign) {
+            out.parts.push(text[start..at].clone())
+            out.starts.push(at)
+            start = at
+        }
+        last = .Some(kind)
+        at += d.len
+    }
+    if start < text.len() {
+        out.parts.push(text[start..text.len()].clone())
+        out.starts.push(text.len())
+    }
+    out
+}
+
+priv fn words_in(parts: Vec<str>, from: u64, len: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..from + len {
+        if has_word(parts[i]) { n += 1 }
+    }
+    n
+}
+
+// Finds what is different in two passages.
+priv fn compare_words(old: str, new: str, block: Change, deadline: u64, mut changes: Vec<Change>) needs { std.sys.Clock } {
+    if block.old.is_empty() || block.new.is_empty() {
+        changes.push(block)
+        return
+    }
+    let a = tokens(old[block.old.start..block.old.end])
+    let b = tokens(new[block.new.start..block.new.end])
+    let ids: Map<str, u64> = Map.new()
+    let a_ids = intern(mut ids, a.parts)
+    let b_ids = intern(mut ids, b.parts)
+    let ops = captured(a_ids.view_of(), b_ids.view_of(), false, deadline)
+    let common: u64 = 0
+    for op in ops {
+        if op.tag == .Equal { common += words_in(a.parts, op.old, op.old_len) }
+    }
+    let all = words_in(a.parts, 0, a.parts.len()) + words_in(b.parts, 0, b.parts.len())
+    if all > 0 && (2 * common).to_f32() < LEAST_COMMON * all.to_f32() {
+        changes.push(block)
+        return
+    }
+    let first = changes.len()
+    // Only spaces or signs since the last change, so both are one.
+    let joins = false
+    for op in ops {
+        if op.tag == .Equal {
+            joins = true
+            for i in op.old..op.old + op.old_len {
+                if has_word(a.parts[i]) || a.parts[i] == "\n" { joins = false }
+            }
+            continue
+        }
+        let old_range = core.TextRange {
+            start: block.old.start + a.starts[op.old],
+            end: block.old.start + a.starts[op.old + op.old_len],
+        }
+        let new_range = core.TextRange {
+            start: block.new.start + b.starts[op.new],
+            end: block.new.start + b.starts[op.new + op.new_len],
+        }
+        if joins && changes.len() > first {
+            let at = changes.len() - 1
+            let last = changes[at]
+            last.old.end = old_range.end
+            last.new.end = new_range.end
+            changes[at] = last
+        } else {
+            changes.push(Change { old: old_range, new: new_range })
+        }
+        joins = true
+    }
+}
+
+// Where an edit starts in both texts, and ends in each.
+@derive(Copy)
+struct Edited {
+    start: u64
+    old_end: u64
+    new_end: u64
+}
+
+priv fn edited(before: str, after: str) -> Edited {
+    let start: u64 = 0
+    while start < before.len() && start < after.len() {
+        let a = std.text.decode_char(before, start)
+        let b = std.text.decode_char(after, start)
+        if a.c != b.c { break }
+        start += a.len
+    }
+    let old_end = before.len()
+    let new_end = after.len()
+    while old_end > start && new_end > start {
+        let i = before.floor_char_boundary(old_end - 1)
+        let j = after.floor_char_boundary(new_end - 1)
+        if std.text.decode_char(before, i).c != std.text.decode_char(after, j).c { break }
+        old_end = i
+        new_end = j
+    }
+    Edited { start, old_end, new_end }
+}
+
+priv fn moved(at: u64, e: Edited) -> u64 {
+    if at <= e.start { return at }
+    if at >= e.old_end { return at - e.old_end + e.new_end }
+    e.new_end
+}
+
+// Moves the changes along with an edit of the new text, without comparing again.
+priv fn shift(mut diff: Diff, before: str, after: str) {
+    let e = edited(before, after)
+    for i in 0..diff.changes.len() {
+        let change = diff.changes[i]
+        change.new = core.TextRange { start: moved(change.new.start, e), end: moved(change.new.end, e) }
+        diff.changes[i] = change
+    }
+}
+
+/// The place in the other text for one in this text, in bytes. Inside a change, it moves evenly from its start to its end. It may be in the middle of a character.
+pub fn Diff.map(d: Diff, at: u64, to_old: bool) -> u64 {
+    let after: u64 = 0
+    while after < d.changes.len() {
+        let c = d.changes[after]
+        let start = if to_old { c.new.start } else { c.old.start }
+        if start > at { break }
+        after += 1
+    }
+    if after == 0 { return at }
+    let change = d.changes[after - 1]
+    let source = if to_old { change.new } else { change.old }
+    let target = if to_old { change.old } else { change.new }
+    if at >= source.end { return target.end + (at - source.end) }
+    target.start + (at - source.start) * target.len() / source.len()
+}
+
+/// A text that is compared with one that is being written.
+pub struct Comparison {
+    priv old: str
+    priv new: str
+    pub diff: Diff
+    priv took: u64
+    // When the text last changed, if the comparison is older than that.
+    priv changed: Option<f64>
+}
+
+/// Starts comparing `new` with `old`.
+pub fn Comparison.new(move old: str, new: str) -> Comparison needs { std.sys.Clock } {
+    let comparison = Comparison { old, new: new.clone(), diff: Diff.empty(), took: 0, changed: .None }
+    compare(mut comparison)
+    comparison
+}
+
+/// The text that is compared against.
+pub fn Comparison.old(c: Comparison) -> view str from { c } { c.old }
+
+priv fn compare(mut c: Comparison) needs { std.sys.Clock } {
+    let start: u64 = std.sys.Clock.now()
+    c.diff = Diff.new(c.old, c.new)
+    let end: u64 = std.sys.Clock.now()
+    c.took = end - start
+    c.changed = .None
+}
+
+/// Call with the text before using `diff`, which then always fits it.
+pub fn Comparison.follow(mut c: Comparison, new: str, now: f64) needs { std.sys.Clock } {
+    if c.new == new { return }
+    if c.took < FAST {
+        c.new = new.clone()
+        compare(mut c)
+    } else {
+        shift(mut c.diff, c.new, new)
+        c.new = new.clone()
+        c.changed = .Some(now)
+    }
+}
+
+/// Compares again after a pause. Returns how long to wait for it, in seconds.
+pub fn Comparison.settle(mut c: Comparison, now: f64) -> Option<f64> needs { std.sys.Clock } {
+    let .Some(changed) = c.changed else { return .None }
+    let left = changed + PAUSE - now
+    if left > 0.0 { return .Some(left) }
+    compare(mut c)
+    .None
+}

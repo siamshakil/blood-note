@@ -1,0 +1,75 @@
+namespace app
+
+// Starting up: crash recovery and the files on the command line.
+
+/// Puts the unsaved text of an app that did not close properly into tabs of their own, and
+/// returns how many there were.
+pub fn App.take_back(mut s: app.App, unsaved: [core.recovery.Unsaved]) -> u64 needs { std.sys.Fs } {
+    let count: u64 = 0
+    for one in unsaved {
+        let id = s.take_id()
+        let doc = core.document.Document.recovered(id, s.next_untitled, one.clone())
+        if !doc.is_dirty() { continue }
+        if doc.path.is_none() { s.next_untitled += 1 }
+        s.add(move doc)
+        s.uncalculated.push(id)
+        count += 1
+    }
+    count
+}
+
+/// The text to keep for after a crash.
+pub fn App.unsaved(s: app.App) -> Vec<core.recovery.Unsaved> {
+    let out: Vec<core.recovery.Unsaved> = []
+    for i in 0..s.tabs.len() {
+        if !s.tabs[i].dirty() { continue }
+        out.push(s.tabs[i].doc.to_unsaved())
+    }
+    out
+}
+
+/// A number that changes when the recovery copy is out of date.
+pub fn App.recovery_stamp(s: app.App) -> u64 {
+    let stamp = s.changes * 1000003
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].dirty() {
+            stamp += s.tabs[i].doc.id * 131071 + s.tabs[i].doc.revision() * 17 + s.tabs[i].ed.revision()
+        }
+    }
+    stamp
+}
+
+/// Copies unsaved text to a safe place. After one failure it is said once and not tried again.
+pub fn App.keep_unsaved(mut s: app.App, rec: core.recovery.Recovery) needs { std.sys.Fs } {
+    if s.unprotected { return }
+    try {
+        rec.write(s.unsaved())?
+    } catch {
+        std.sys.IoError { kind, .. } => s.recovery_failed("$kind"),
+    }
+}
+
+/// There is no crash protection from here on.
+pub fn App.recovery_failed(mut s: app.App, why: str) {
+    s.unprotected = true
+    s.dialog = .Some(.Error { message: "Unsaved text can't be protected against a crash this time, so save often.\n$why" })
+}
+
+/// Takes over what was left behind. A left copy is only removed once the new one is written.
+pub fn adopt(mut s: app.App, move rec: core.recovery.Recovery, move left: Vec<core.recovery.LeftBehind>) -> core.recovery.Recovery needs { std.sys.Fs } {
+    let all: Vec<core.recovery.Unsaved> = []
+    for i in 0..left.len() {
+        for one in left[i].unsaved { all.push(one.clone()) }
+    }
+    let count = s.take_back(all.view_of())
+    // A failure's message gives way to the one about recovered text, as in TempoWriter.
+    s.keep_unsaved(rec)
+    let written = !s.unprotected
+    left.drain_with { move one => if written { one.remove() } else { one.keep() } }
+    if count > 0 { s.dialog = .Some(.Recovered { count }) }
+    rec
+}
+
+pub fn App.open_files(mut s: app.App, files: [str]) needs { std.sys.Fs } {
+    for path in files { s.open_path(path) }
+}

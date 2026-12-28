@@ -1,0 +1,6 @@
+Package {
+    name: "core"
+    caps: []
+    test_caps: [.Env, .Fs, .Clock, .Process]
+    deps: [Dep { name: "regex", source: .Blood }]
+}

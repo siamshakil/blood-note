@@ -1,0 +1,573 @@
+/// `[[wikilinks]]` and `![images](a.png)`: where they are in a text, and which files they lead to.
+namespace vault.links
+
+/// Pasted images go into a folder with the note's name and this.
+pub const ASSETS: str = "-assets"
+
+// How old a list may be when suggestions first use it, in milliseconds.
+priv const KEEP_LIST: u64 = 60000
+
+// Longer image paths are not looked at, to stay fast in any text.
+priv const MAX_LENGTH: u64 = 1000
+
+// Where the first of `[`, `]` or a new line is, from `from`.
+priv fn next_stop(text: str, from: u64) -> Option<u64> {
+    for i in from..text.len() {
+        let b: u8 = text.byte(i)
+        if b == '[' || b == ']' || b == '\n' { return .Some(i) }
+    }
+    .None
+}
+
+priv fn find_text(text: str, from: u64, needle: str) -> Option<u64> {
+    std.text.find_sub_in(text, from, text.len(), needle)
+}
+
+/// All wikilinks in a text, with their brackets.
+pub fn find(text: str) -> Vec<vault.util.Span> {
+    let out: Vec<vault.util.Span> = []
+    let at: u64 = 0
+    loop {
+        let .Some(start) = find_text(text, at, "[[") else { break }
+        let inner: u64 = start + 2
+        let .Some(end) = next_stop(text, inner) else { break }
+        if end > inner && text[end..text.len()].starts_with("]]") {
+            at = end + 2
+            out.push(vault.util.Span { start, end: at })
+            continue
+        }
+        // In "[[[a]]", the link starts one further.
+        at = if end == inner { start + 1 } else { end }
+    }
+    out
+}
+
+// Markdown's images from files, such as `![label](a.png)`. Not those from the web.
+priv fn find_images(text: str) -> Vec<vault.util.Span> {
+    let out: Vec<vault.util.Span> = []
+    let at: u64 = 0
+    loop {
+        let .Some(start) = find_text(text, at, "![") else { break }
+        at = start + 2
+        let .Some(end) = end_of_image(text, at) else { continue }
+        if image_name(text[start..end]).is_some() {
+            at = end
+            out.push(vault.util.Span { start, end })
+        }
+    }
+    out
+}
+
+// The end of an image whose label starts at `label`, if it is one.
+priv fn end_of_image(text: str, label: u64) -> Option<u64> {
+    let .Some(stop) = next_stop(text, label) else { return .None }
+    if !text[stop..text.len()].starts_with("](") { return .None }
+    let path: u64 = stop + 2
+    // A path can have brackets itself, such as "photo (1).png".
+    let open: u64 = 1
+    let quoted: bool = false
+    let i: u64 = path
+    let count: u64 = 0
+    while i < text.len() && count < MAX_LENGTH {
+        let c: u8 = text.byte(i)
+        if c == '\n' { return .None }
+        if c == '<' && i == path {
+            quoted = true
+        } else if c == '>' {
+            quoted = false
+        } else if c == '(' && !quoted {
+            open += 1
+        } else if c == ')' && !quoted {
+            open -= 1
+        }
+        if open == 0 { return .Some(i + 1) }
+        i += vault.util.char_len(text, i)
+        count += 1
+    }
+    .None
+}
+
+/// All wikilinks and images in a text, in their order.
+pub fn find_all(text: str) -> Vec<vault.util.Span> {
+    let links = find(text)
+    let images = find_images(text)
+    let out: Vec<vault.util.Span> = []
+    let l: u64 = 0
+    let i: u64 = 0
+    while l < links.len() || i < images.len() {
+        if l >= links.len() || (i < images.len() && images[i].start < links[l].start) {
+            out.push(images[i])
+            i += 1
+        } else {
+            out.push(links[l])
+            l += 1
+        }
+    }
+    out
+}
+
+/// The file in `[[a.png]]`, `[[a.png|300]]` or `![label](a.png)`. None if it is not an image
+/// from a file.
+pub fn image_name(link: str) -> Option<str> {
+    let name: str = ""
+    if is_markdown(link) {
+        let .Some(cut) = find_text(link, 0, "](") else { return .None }
+        let rest: str = link[cut + 2..link.len()].clone()
+        if !rest.ends_with(")") { return .None }
+        let path: str = vault.util.trim(rest[0..rest.len() - 1])
+        if path.starts_with("<") {
+            let end: u64 = find_text(path, 1, ">") ?? path.len()
+            name = percent_decoded(path[1..end].clone())
+        } else {
+            // Without a title, as in `a.png "Title"`.
+            let end: u64 = path.len()
+            if path.ends_with("\"") {
+                end = find_text(path, 0, " \"") ?? path.len()
+            }
+            name = percent_decoded(vault.util.trim_end(path[0..end]))
+        }
+    } else {
+        name = target(link)
+    }
+    // With a ":", it is from the web or another drive.
+    if vault.util.is_picture(name) && !name.contains(":") { .Some(name) } else { .None }
+}
+
+priv fn is_markdown(link: str) -> bool {
+    link.starts_with("![") && !link.starts_with("![[")
+}
+
+priv fn hex_digit(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { return .Some(b - '0') }
+    if b >= 'a' && b <= 'f' { return .Some(b - 'a' + 10) }
+    if b >= 'A' && b <= 'F' { return .Some(b - 'A' + 10) }
+    .None
+}
+
+// `my%20photo.png` is "my photo.png".
+priv fn percent_decoded(text: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < text.len() {
+        let first: u8 = text.byte(i)
+        i += 1
+        if first == '%' && i + 1 < text.len() && hex_digit(text.byte(i)) is .Some(high) && hex_digit(text.byte(i + 1)) is .Some(low) {
+            bytes.push_byte(high * 16 + low)
+            i += 2
+        } else {
+            bytes.push_byte(first)
+        }
+    }
+    match try bytes.to_str() {
+        .Ok(out) => out,
+        .Err(_) => text.clone(),
+    }
+}
+
+// Whether this is the name of one file or folder: no "C:", ".." or "/" at the start.
+priv fn is_plain_name(part: str) -> bool {
+    !part.is_empty() && part != "." && part != ".." && !part.contains(":") && !part.contains("/") && !part.contains("\\")
+}
+
+/// The note's name in `[[name]]`, `[[name|label]]` and `[[name#heading]]`, without the brackets.
+/// Empty for a heading in the same note.
+pub fn target(link: str) -> str {
+    let a: u64 = if link.starts_with("[[") { 2 } else { 0 }
+    let b: u64 = link.len()
+    if b >= a + 2 && link[a..b].ends_with("]]") { b -= 2 }
+    let inner: str = link[a..b].clone()
+    // In Markdown tables, Obsidian writes "\|" instead of "|".
+    if find_text(inner, 0, "|") is .Some(bar) {
+        let end: u64 = if bar > 0 && inner.byte(bar - 1) == '\\' { bar - 1 } else { bar }
+        inner = inner[0..end].clone()
+    }
+    if find_text(inner, 0, "#") is .Some(hash) {
+        inner = inner[0..hash].clone()
+    }
+    vault.util.trim(inner)
+}
+
+/// Why a link leads nowhere.
+@derive(Eq)
+pub enum LinkError {
+    /// The note with the link has no folder yet.
+    Unsaved
+    NotFound { name: str }
+    NoImage { name: str }
+    /// The name, and the notes that have it.
+    Several { name: str, notes: Vec<str> }
+}
+
+/// The message for the user.
+pub fn LinkError.message(e: LinkError) -> str {
+    match e {
+        .Unsaved => "Save this note first",
+        .NotFound { name } => "note \"$name\" not found",
+        .NoImage { name } => "image \"$name\" not found",
+        .Several { name, notes } => {
+            let all: str = std.text.join(notes, ", ")
+            let kind: str = if vault.util.is_picture(name) { "images" } else { "notes" }
+            "several $kind are called \"$name\": $all"
+        },
+    }
+}
+
+/// The nearest folder with an `.obsidian` folder in it: this one, or one around it.
+pub fn vault_of(folder: str) -> Option<str> needs { std.sys.Fs } {
+    let at: str = folder.clone()
+    loop {
+        if vault.util.is_dir(vault.util.join(at, ".obsidian")) { return .Some(at) }
+        let .Some(up) = vault.util.parent(at) else { break }
+        at = up
+    }
+    .None
+}
+
+// The notes and images of a vault by their file name in small letters.
+priv struct Listing {
+    files: Map<str, Vec<str>>
+    at: u64
+}
+
+/// A link that can be written, and the folder of what it leads to.
+@derive(Eq)
+pub struct Found {
+    pub link: str
+    pub folder: str
+}
+
+/// Finds notes and images, and remembers what is in each vault.
+pub struct Finder {
+    /// The time in milliseconds from any fixed start. Set it before a command.
+    pub now_ms: u64 = 0
+    priv vaults: Map<str, Listing> = []
+    // Vaults that were listed since the last `begin`.
+    priv fresh: Set<str> = []
+}
+
+/// A finder that knows no vault yet.
+pub fn Finder.new() -> Finder { Finder {} }
+
+/// Call this before each command. During one, a vault is listed once at most.
+pub fn Finder.begin(mut f: Finder) {
+    f.fresh.clear()
+}
+
+/// The note a link leads to. `from` is the file with the link, if it has been saved.
+pub fn Finder.find(mut f: Finder, from: Option<str>, link: str) -> Result<str, LinkError> needs { std.sys.Fs } {
+    let name: str = target(link)
+    let file: str = if std.text.lower(name).ends_with(".md") { name.clone() } else { "$name.md" }
+    find_file(mut f, from, name, file)
+}
+
+/// The image a link leads to.
+pub fn Finder.find_image(mut f: Finder, from: Option<str>, link: str) -> Result<str, LinkError> needs { std.sys.Fs } {
+    let .Some(folder) = folder_of(from) else { return .Err(.Unsaved) }
+    let .Some(name) = image_name(link) else { return .Err(.NoImage { name: link.clone() }) }
+    if is_markdown(link) {
+        let plain: bool = true
+        for part in vault.util.split_separators(name) {
+            if part != "." && part != ".." && !is_plain_name(part) { plain = false }
+        }
+        if plain {
+            // These are paths from the note's own folder.
+            let path: str = vault.util.join(folder, name)
+            if vault.util.is_file(path) { return .Ok(path) }
+        }
+    }
+    match find_file(mut f, from, name, name) {
+        .Err(.NotFound { name: missing }) => .Err(.NoImage { name: missing.clone() }),
+        .Ok(path) => .Ok(path),
+        .Err(e) => .Err(e),
+    }
+}
+
+priv fn folder_of(from: Option<str>) -> Option<str> {
+    let .Some(path) = from else { return .None }
+    vault.util.parent(path)
+}
+
+// `name` is what the file is called in messages.
+priv fn find_file(mut f: Finder, from: Option<str>, name: str, file: str) -> Result<str, LinkError> needs { std.sys.Fs } {
+    let .Some(folder) = folder_of(from) else { return .Err(.Unsaved) }
+    let not_found: LinkError = .NotFound { name: name.clone() }
+    // Links stay in the vault.
+    let parts: Vec<str> = vault.util.split_separators(file)
+    // "./" is the folder of the note with the link.
+    let is_near: bool = parts.len() > 1 && parts[0] == "."
+    let skip: u64 = if is_near { 1 } else { 0 }
+    if name.is_empty() { return .Err(not_found) }
+    for i in skip..parts.len() {
+        if !is_plain_name(parts[i]) { return .Err(not_found) }
+    }
+    let found_vault: Option<str> = vault_of(folder)
+    if is_near || parts.len() > 1 {
+        let path: str = folder.clone()
+        if !is_near && found_vault is .Some(v) { path = v.clone() }
+        for i in skip..parts.len() {
+            path = vault.util.join(path, parts[i])
+        }
+        return if vault.util.is_file(path) { .Ok(path) } else { .Err(not_found) }
+    }
+    let near: str = vault.util.join(folder, file)
+    if vault.util.is_file(near) { return .Ok(near) }
+    let .Some(root) = found_vault else { return .Err(not_found) }
+    let lower: str = std.text.lower(file)
+    let found: Vec<str> = listed(f, root, lower)
+    let stale: bool = found.is_empty()
+    for path in found {
+        if !vault.util.is_file(path) { stale = true }
+    }
+    if stale {
+        list_once(mut f, root)
+        found = listed(f, root, lower)
+    }
+    if found.len() == 0 { return .Err(not_found) }
+    if found.len() == 1 { return .Ok(found[0].clone()) }
+    let notes: Vec<str> = []
+    for path in found {
+        notes.push(vault.util.relative_to(path, root) ?? path.clone())
+    }
+    .Err(.Several { name: name.clone(), notes })
+}
+
+priv fn listed(f: Finder, root: str, file: str) -> Vec<str> {
+    let .Some(listing) = f.vaults.get_view(vault.util.path_key(root)) else { return [] }
+    listing.files.get_cloned(file) ?? []
+}
+
+priv fn list_once(mut f: Finder, root: str) needs { std.sys.Fs } {
+    if f.fresh.insert(vault.util.path_key(root)) {
+        list_now(mut f, root)
+    }
+}
+
+priv fn list_now(mut f: Finder, root: str) needs { std.sys.Fs } {
+    let files: Map<str, Vec<str>> = list(root)
+    f.vaults.insert(vault.util.path_key(root), Listing { files, at: f.now_ms })
+}
+
+// The entries of a folder, or none if it can't be read.
+priv fn entries(folder: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    match try std.sys.Fs.list(folder) {
+        .Ok(found) => found,
+        .Err(_) => [],
+    }
+}
+
+// All notes and images in a folder and those below it, except in hidden folders such as `.git`.
+priv fn list(root: str) -> Map<str, Vec<str>> needs { std.sys.Fs } {
+    let listing: Map<str, Vec<str>> = []
+    let folders: Vec<str> = [root.clone()]
+    while !folders.is_empty() {
+        let folder: str = folders.pop() catch { NotFound { .. } => break }
+        for entry in entries(folder) {
+            let name: str = std.text.lower(entry.name)
+            let path: str = vault.util.join(folder, entry.name)
+            if entry.kind == .Dir {
+                if !name.starts_with(".") {
+                    folders.push(path)
+                }
+            } else if name.ends_with(".md") || vault.util.is_picture(name) {
+                let paths: Vec<str> = listing.get_cloned(name) ?? []
+                paths.push(path)
+                listing.insert(name, paths)
+            }
+        }
+    }
+    let names: Vec<str> = listing.keys_view().to_vec()
+    for name in names {
+        let paths: Vec<str> = listing.get_cloned(name) ?? []
+        if paths.len() > 1 {
+            paths.sort_by { a, b => vault.util.compare_paths(a, b) }
+            listing.insert(name.clone(), paths)
+        }
+    }
+    listing
+}
+
+/// Call this for a new file, so that it is known without listing its vault again.
+pub fn Finder.added(mut f: Finder, path: str) {
+    let .Some(file) = vault.util.file_name(path) else { return }
+    let name: str = std.text.lower(file)
+    let roots: Vec<str> = f.vaults.keys_view().to_vec()
+    for root in roots {
+        if !vault.util.is_under(path, root) { continue }
+        let .Some(listing) = f.vaults.remove(root) else { continue }
+        let namesakes: Vec<str> = listing.files.get_cloned(name) ?? []
+        let known: bool = false
+        for other in namesakes {
+            if vault.util.same_path(other, path) { known = true }
+        }
+        if !known {
+            namesakes.push(path.clone())
+            listing.files.insert(name.clone(), namesakes)
+        }
+        f.vaults.insert(root.clone(), listing)
+    }
+}
+
+priv fn is_plain_link(name: str) -> bool {
+    !name.contains("[") && !name.contains("]") && !name.contains("#") && !name.contains("|")
+}
+
+/// The text for a link from a note to another note or an image, if it is possible.
+pub fn Finder.link_to(mut f: Finder, from: str, to: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(folder) = vault.util.parent(from) else { return .None }
+    let .Some(file) = vault.util.file_name(to) else { return .None }
+    // Images keep their ending.
+    let lower: str = std.text.lower(file)
+    let ending: u64 = 0
+    if lower.ends_with(".md") {
+        ending = 3
+    } else if !vault.util.is_picture(lower) {
+        return .None
+    }
+    let name: str = file[0..file.len() - ending].clone()
+    if vault.util.parent(to) is .Some(to_folder) && vault.util.same_path(to_folder, folder) {
+        return if is_plain_link(name) { .Some(name) } else { .None }
+    }
+    let .Some(root) = vault_of(folder) else {
+        // Without a vault, links start at the note's own folder.
+        let .Some(rest) = vault.util.relative_to(to, folder) else { return .None }
+        let path: str = rest.replace("\\", "/")
+        let link: str = path[0..path.len() - ending].clone()
+        return if is_plain_link(link) { .Some(link) } else { .None }
+    }
+    if !f.vaults.contains(vault.util.path_key(root)) {
+        list_now(mut f, root)
+    }
+    let is_only: bool = !vault.util.is_file(vault.util.join(folder, file))
+    for path in listed(f, root, lower) {
+        if !vault.util.same_path(path, to) { is_only = false }
+    }
+    let link: str = name
+    if !is_only {
+        // With its folders. At the top of the vault, there are none to tell it apart.
+        let .Some(rest) = vault.util.relative_to(to, root) else { return .None }
+        let path: str = rest.replace("\\", "/")
+        link = path[0..path.len() - ending].clone()
+        if !link.contains("/") { return .None }
+    }
+    if vault.util.is_under(to, root) && is_plain_link(link) { .Some(link) } else { .None }
+}
+
+priv struct Ranked {
+    later: bool
+    len: u64
+    name: str
+    path: str
+}
+
+// The file name in small letters, if it fits. With a "/", folders count too.
+priv fn rank(path: str, root: str, typed: str, images: bool) -> Option<Ranked> {
+    let shown: str = ""
+    if typed.contains("/") {
+        shown = vault.util.relative_to(path, root) ?? path.clone()
+    } else {
+        let .Some(file) = vault.util.file_name(path) else { return .None }
+        shown = file.clone()
+    }
+    let name: str = std.text.lower(shown).replace("\\", "/")
+    if images {
+        if !vault.util.is_picture(name) { return .None }
+    } else {
+        if !name.ends_with(".md") { return .None }
+        name = name[0..name.len() - 3].clone()
+    }
+    if !name.contains(typed) { return .None }
+    .Some(Ranked { later: !name.starts_with(typed), len: name.len(), name, path: path.clone() })
+}
+
+priv fn compare_ranked(a: Ranked, b: Ranked) -> Ordering {
+    if a.later != b.later { return if a.later { .Greater } else { .Less } }
+    if a.len != b.len { return a.len.cmp(b.len) }
+    let order = std.text.cmp(a.name, b.name)
+    if order != .Equal { return order }
+    vault.util.compare_paths(a.path, b.path)
+}
+
+priv fn files_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for entry in entries(folder) {
+        out.push(vault.util.join(folder, entry.name))
+    }
+    out
+}
+
+/// Notes, or `images`, whose name contains a text, with their folder. `open` are the notes that
+/// come first. `renew` allows listing the vault again if the list is old.
+pub fn Finder.search(mut f: Finder, from: str, typed: str, images: bool, open: [str], renew: bool, limit: u64) -> Vec<Found> needs { std.sys.Fs } {
+    let .Some(folder) = vault.util.parent(from) else { return [] }
+    let wanted: str = std.text.lower(vault.util.trim_start(typed))
+    let found_vault: Option<str> = vault_of(folder)
+    let root: str = folder.clone()
+    if found_vault is .Some(v) { root = v.clone() }
+    let found: Vec<str> = []
+    for path in open {
+        if rank(path, root, wanted, images).is_some() {
+            found.push(path.clone())
+        }
+    }
+    let others: Vec<Ranked> = []
+    if found_vault.is_some() {
+        let old: bool = match f.vaults.get_view(vault.util.path_key(root)) {
+            .Some(listing) => renew && f.now_ms - std.num.min(listing.at, f.now_ms) > KEEP_LIST,
+            .None => true,
+        }
+        if old {
+            list_now(mut f, root)
+        }
+        if f.vaults.get_view(vault.util.path_key(root)) is .Some(listing) {
+            for name in listing.files.keys_view() {
+                for path in listing.files.get_cloned(name) ?? [] {
+                    if rank(path, root, wanted, images) is .Some(r) {
+                        others.push(r.clone())
+                    }
+                }
+            }
+        }
+    } else {
+        let paths: Vec<str> = files_in(folder)
+        if images {
+            // Also those that were pasted into notes in this folder.
+            let more: Vec<str> = []
+            for path in paths {
+                if path.ends_with(ASSETS) {
+                    for file in files_in(path) {
+                        more.push(file.clone())
+                    }
+                }
+            }
+            for path in more {
+                paths.push(path.clone())
+            }
+        }
+        for path in paths {
+            if rank(path, root, wanted, images) is .Some(r) {
+                others.push(r.clone())
+            }
+        }
+    }
+    others.sort_by { a, b => compare_ranked(a, b) }
+    // Some may not be possible to link to.
+    for i in 0..std.num.min(others.len(), 4 * limit) {
+        found.push(others[i].path.clone())
+    }
+    let links: Vec<Found> = []
+    for path in found {
+        if vault.util.same_path(path, from) || links.len() >= limit { continue }
+        let .Some(link) = f.link_to(from, path) else { continue }
+        let known: bool = false
+        for other in links {
+            if other.link == link { known = true }
+        }
+        if known { continue }
+        let inside: str = ""
+        if vault.util.parent(path) is .Some(up) {
+            inside = vault.util.relative_to(up, root) ?? ""
+        }
+        links.push(Found { link: link.clone(), folder: inside })
+    }
+    links
+}

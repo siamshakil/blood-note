@@ -1,0 +1,140 @@
+namespace core.search
+
+priv fn search(mode: Mode, query: str, text: str) -> Search {
+    let s = Search.new()
+    s.query = query.clone()
+    s.mode = mode
+    s.refresh(text)
+    s
+}
+
+priv fn found(mode: Mode, query: str, text: str) -> str {
+    let s = search(mode, query, text)
+    let out: str = ""
+    for r in s.matches() {
+        out.push("<")
+        out.push(text[r.start..r.end])
+        out.push(">")
+    }
+    out
+}
+
+test "plain takes symbols literally" {
+    assert found(.Plain, "a.b?", "axb a.b? A.B?") == "<a.b?><A.B?>"
+    assert found(.Plain, "", "text") == ""
+}
+
+test "match case" {
+    let s = search(.Plain, "one", "One one")
+    assert s.matches().len() == 2
+    s.match_case = true
+    s.refresh("One one")
+    assert s.matches().len() == 1
+    assert s.matches()[0] == core.TextRange { start: 4, end: 7 }
+}
+
+test "wildcards" {
+    let text = "write writing (written)\nwrote a note"
+    assert found(.Wildcard, "wri*", text) == "<write><writing><written)>"
+    assert found(.Wildcard, "wr?te", text) == "<write><wrote>"
+    assert found(.Wildcard, "*ing", text) == "<writing>"
+    assert found(.Wildcard, "(*)", text) == "<(written)>"
+    // Never crosses a line end.
+    assert found(.Wildcard, "writing*note", text) == ""
+}
+
+test "regex errors are reported not fatal" {
+    let s = search(.Regex, "(abc", "abc")
+    assert s.error() == .Some("unclosed group")
+    assert s.matches().is_empty()
+    assert s.replace_all("abc").is_none()
+    s.query.push(")")
+    s.refresh("abc")
+    assert s.error().is_none()
+    assert s.matches().len() == 1
+}
+
+test "empty matches are skipped" {
+    assert found(.Regex, "a*", "baab") == "<aa>"
+}
+
+test "regex replacement uses groups but plain does not" {
+    let text = "2026-12 x 2025-01"
+    let s = search(.Regex, r"(\d+)-(\d+)", text)
+    s.replacement = r"$2/$1\n"
+    assert (s.replace_all(text) ?? "") == "12/2026\n x 01/2025\n"
+    let p = search(.Plain, "x", text)
+    p.replacement = r"$1\n"
+    assert (p.replace_all(text) ?? "") == r"2026-12 $1\n 2025-01"
+}
+
+test "named groups and dollar signs" {
+    let s = search(.Regex, r"(?P<y>\d+)-(\d+)", "2026-12")
+    s.replacement = r"${y}x\t$$ $1x[$9]$y $"
+    assert (s.replace_all("2026-12") ?? "") == "2026x\t$$ []2026 $$"
+}
+
+test "stepping wraps and replace moves on" {
+    let text = "a b a"
+    let s = search(.Plain, "a", text)
+    s.step(false)
+    assert s.current() == 1
+    s.step(true)
+    assert s.current() == 0
+    // The replacement contains the query, but must not be found again next.
+    s.replacement = "aa"
+    let .Some(replaced) = s.replace_current(text) else { assert false
+        return }
+    assert replaced.text == "aa b a"
+    assert replaced.end == 2
+    s.refresh(replaced.text)
+    s.set_anchor(replaced.end)
+    assert s.current_match() == .Some(core.TextRange { start: 5, end: 6 })
+}
+
+test "matched text has one match per line" {
+    let text = "call 0171 or 0182 now"
+    let s = search(.Regex, r"\d+", text)
+    assert s.matched_text(text) == "0171\n0182"
+    s.query = "zzz"
+    assert s.matched_text(text) == ""
+}
+
+test "works with bangla" {
+    let text = "আমি বাংলায় লিখছি"
+    assert found(.Plain, "বাংলায়", text) == "<বাংলায়>"
+    assert found(.Wildcard, "লিখ*", text) == "<লিখছি>"
+}
+
+test "non ascii ranges are whole characters" {
+    let text = "é🍅 ১২৩ STRASSE Ärger"
+    assert found(.Wildcard, "é?", text) == "<é🍅>"
+    assert found(.Regex, r"\d+", text) == "<১২৩>"
+    assert found(.Plain, "ärger", text) == "<Ärger>"
+    let s = search(.Plain, "🍅", text)
+    assert s.matches()[0] == core.TextRange { start: 2, end: 6 }
+    s.replacement = "আম"
+    assert (s.replace_all(text) ?? "") == "éআম ১২৩ STRASSE Ärger"
+}
+
+test "flags reach every branch and lines stay apart" {
+    assert found(.Regex, "a|B", "b") == "<b>"
+    assert found(.Regex, ".+", "a\nb") == "<a><b>"
+    assert found(.Regex, r"a\sb", "a\u{a0}b") == "<a\u{a0}b>"
+}
+
+test "long queries are accepted" {
+    let long: str = ""
+    for _ in 0..200u64 { long.push("abcdefghi ") }
+    let s = search(.Plain, long, long)
+    assert s.error().is_none()
+    assert s.matches().len() == 1
+    let bangla: str = ""
+    for _ in 0..200u64 { bangla.push("বাংলায় ") }
+    let b = search(.Plain, bangla, bangla)
+    assert b.error().is_none()
+    assert b.matches().len() == 1
+    let w = search(.Regex, r"\w{1,50}", "আমি লিখি")
+    assert w.error().is_none()
+    assert w.matches().len() == 2
+}

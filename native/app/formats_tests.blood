@@ -1,0 +1,93 @@
+namespace app
+
+// A 60 by 20 picture of one colour (200, 30, 40) in each format, as other programs write them.
+
+priv fn jpeg_fixture() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in [255u8, 216u8, 255u8, 224u8, 0u8, 16u8, 74u8, 70u8, 73u8, 70u8, 0u8, 1u8, 1u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 0u8, 255u8, 219u8, 0u8, 67u8] { out.push(b) }
+    for b in [0u8, 2u8, 1u8, 1u8, 1u8, 1u8, 1u8, 2u8, 1u8, 1u8, 1u8, 2u8, 2u8, 2u8, 2u8, 2u8, 4u8, 3u8, 2u8, 2u8, 2u8, 2u8, 5u8, 4u8] { out.push(b) }
+    for b in [4u8, 3u8, 4u8, 6u8, 5u8, 6u8, 6u8, 6u8, 5u8, 6u8, 6u8, 6u8, 7u8, 9u8, 8u8, 6u8, 7u8, 9u8, 7u8, 6u8, 6u8, 8u8, 11u8, 8u8] { out.push(b) }
+    for b in [9u8, 10u8, 10u8, 10u8, 10u8, 10u8, 6u8, 8u8, 11u8, 12u8, 11u8, 10u8, 12u8, 9u8, 10u8, 10u8, 10u8, 255u8, 219u8, 0u8, 67u8, 1u8, 2u8, 2u8] { out.push(b) }
+    for b in [2u8, 2u8, 2u8, 2u8, 5u8, 3u8, 3u8, 5u8, 10u8, 7u8, 6u8, 7u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8] { out.push(b) }
+    for b in [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8] { out.push(b) }
+    for b in [10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 10u8, 255u8, 192u8, 0u8, 17u8, 8u8, 0u8, 20u8, 0u8, 60u8, 3u8] { out.push(b) }
+    for b in [1u8, 34u8, 0u8, 2u8, 17u8, 1u8, 3u8, 17u8, 1u8, 255u8, 196u8, 0u8, 31u8, 0u8, 0u8, 1u8, 5u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8] { out.push(b) }
+    for b in [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 255u8, 196u8, 0u8, 181u8, 16u8, 0u8] { out.push(b) }
+    for b in [2u8, 1u8, 3u8, 3u8, 2u8, 4u8, 3u8, 5u8, 5u8, 4u8, 4u8, 0u8, 0u8, 1u8, 125u8, 1u8, 2u8, 3u8, 0u8, 4u8, 17u8, 5u8, 18u8, 33u8] { out.push(b) }
+    for b in [49u8, 65u8, 6u8, 19u8, 81u8, 97u8, 7u8, 34u8, 113u8, 20u8, 50u8, 129u8, 145u8, 161u8, 8u8, 35u8, 66u8, 177u8, 193u8, 21u8, 82u8, 209u8, 240u8, 36u8] { out.push(b) }
+    for b in [51u8, 98u8, 114u8, 130u8, 9u8, 10u8, 22u8, 23u8, 24u8, 25u8, 26u8, 37u8, 38u8, 39u8, 40u8, 41u8, 42u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 58u8] { out.push(b) }
+    for b in [67u8, 68u8, 69u8, 70u8, 71u8, 72u8, 73u8, 74u8, 83u8, 84u8, 85u8, 86u8, 87u8, 88u8, 89u8, 90u8, 99u8, 100u8, 101u8, 102u8, 103u8, 104u8, 105u8, 106u8] { out.push(b) }
+    for b in [115u8, 116u8, 117u8, 118u8, 119u8, 120u8, 121u8, 122u8, 131u8, 132u8, 133u8, 134u8, 135u8, 136u8, 137u8, 138u8, 146u8, 147u8, 148u8, 149u8, 150u8, 151u8, 152u8, 153u8] { out.push(b) }
+    for b in [154u8, 162u8, 163u8, 164u8, 165u8, 166u8, 167u8, 168u8, 169u8, 170u8, 178u8, 179u8, 180u8, 181u8, 182u8, 183u8, 184u8, 185u8, 186u8, 194u8, 195u8, 196u8, 197u8, 198u8] { out.push(b) }
+    for b in [199u8, 200u8, 201u8, 202u8, 210u8, 211u8, 212u8, 213u8, 214u8, 215u8, 216u8, 217u8, 218u8, 225u8, 226u8, 227u8, 228u8, 229u8, 230u8, 231u8, 232u8, 233u8, 234u8, 241u8] { out.push(b) }
+    for b in [242u8, 243u8, 244u8, 245u8, 246u8, 247u8, 248u8, 249u8, 250u8, 255u8, 196u8, 0u8, 31u8, 1u8, 0u8, 3u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8] { out.push(b) }
+    for b in [1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 255u8, 196u8, 0u8, 181u8, 17u8, 0u8] { out.push(b) }
+    for b in [2u8, 1u8, 2u8, 4u8, 4u8, 3u8, 4u8, 7u8, 5u8, 4u8, 4u8, 0u8, 1u8, 2u8, 119u8, 0u8, 1u8, 2u8, 3u8, 17u8, 4u8, 5u8, 33u8, 49u8] { out.push(b) }
+    for b in [6u8, 18u8, 65u8, 81u8, 7u8, 97u8, 113u8, 19u8, 34u8, 50u8, 129u8, 8u8, 20u8, 66u8, 145u8, 161u8, 177u8, 193u8, 9u8, 35u8, 51u8, 82u8, 240u8, 21u8] { out.push(b) }
+    for b in [98u8, 114u8, 209u8, 10u8, 22u8, 36u8, 52u8, 225u8, 37u8, 241u8, 23u8, 24u8, 25u8, 26u8, 38u8, 39u8, 40u8, 41u8, 42u8, 53u8, 54u8, 55u8, 56u8, 57u8] { out.push(b) }
+    for b in [58u8, 67u8, 68u8, 69u8, 70u8, 71u8, 72u8, 73u8, 74u8, 83u8, 84u8, 85u8, 86u8, 87u8, 88u8, 89u8, 90u8, 99u8, 100u8, 101u8, 102u8, 103u8, 104u8, 105u8] { out.push(b) }
+    for b in [106u8, 115u8, 116u8, 117u8, 118u8, 119u8, 120u8, 121u8, 122u8, 130u8, 131u8, 132u8, 133u8, 134u8, 135u8, 136u8, 137u8, 138u8, 146u8, 147u8, 148u8, 149u8, 150u8, 151u8] { out.push(b) }
+    for b in [152u8, 153u8, 154u8, 162u8, 163u8, 164u8, 165u8, 166u8, 167u8, 168u8, 169u8, 170u8, 178u8, 179u8, 180u8, 181u8, 182u8, 183u8, 184u8, 185u8, 186u8, 194u8, 195u8, 196u8] { out.push(b) }
+    for b in [197u8, 198u8, 199u8, 200u8, 201u8, 202u8, 210u8, 211u8, 212u8, 213u8, 214u8, 215u8, 216u8, 217u8, 218u8, 226u8, 227u8, 228u8, 229u8, 230u8, 231u8, 232u8, 233u8, 234u8] { out.push(b) }
+    for b in [242u8, 243u8, 244u8, 245u8, 246u8, 247u8, 248u8, 249u8, 250u8, 255u8, 218u8, 0u8, 12u8, 3u8, 1u8, 0u8, 2u8, 17u8, 3u8, 17u8, 0u8, 63u8, 0u8, 249u8] { out.push(b) }
+    for b in [30u8, 138u8, 40u8, 175u8, 199u8, 207u8, 245u8, 64u8, 40u8, 162u8, 138u8, 0u8, 40u8, 162u8, 138u8, 0u8, 40u8, 162u8, 138u8, 0u8, 40u8, 162u8, 138u8, 0u8] { out.push(b) }
+    for b in [40u8, 162u8, 138u8, 0u8, 40u8, 162u8, 138u8, 0u8, 40u8, 162u8, 138u8, 0u8, 255u8, 217u8] { out.push(b) }
+    out
+}
+
+priv fn webp_fixture() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in [82u8, 73u8, 70u8, 70u8, 30u8, 0u8, 0u8, 0u8, 87u8, 69u8, 66u8, 80u8, 86u8, 80u8, 56u8, 76u8, 17u8, 0u8, 0u8, 0u8, 47u8, 59u8, 192u8, 4u8] { out.push(b) }
+    for b in [0u8, 7u8, 80u8, 143u8, 34u8, 23u8, 165u8, 255u8, 129u8, 136u8, 232u8, 127u8, 0u8, 0u8] { out.push(b) }
+    out
+}
+
+priv fn gif_fixture() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in [71u8, 73u8, 70u8, 56u8, 55u8, 97u8, 60u8, 0u8, 20u8, 0u8, 129u8, 0u8, 0u8, 200u8, 30u8, 40u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] { out.push(b) }
+    for b in [0u8, 44u8, 0u8, 0u8, 0u8, 0u8, 60u8, 0u8, 20u8, 0u8, 64u8, 8u8, 58u8, 0u8, 1u8, 8u8, 28u8, 72u8, 176u8, 160u8, 193u8, 131u8, 8u8, 19u8] { out.push(b) }
+    for b in [42u8, 92u8, 200u8, 176u8, 161u8, 195u8, 135u8, 16u8, 35u8, 74u8, 156u8, 72u8, 177u8, 162u8, 197u8, 139u8, 24u8, 51u8, 106u8, 220u8, 200u8, 177u8, 163u8, 199u8] { out.push(b) }
+    for b in [143u8, 32u8, 67u8, 138u8, 28u8, 73u8, 178u8, 164u8, 201u8, 147u8, 40u8, 83u8, 170u8, 92u8, 201u8, 178u8, 165u8, 203u8, 151u8, 48u8, 49u8, 6u8, 4u8, 0u8] { out.push(b) }
+    for b in [59u8] { out.push(b) }
+    out
+}
+
+// Windows' own format: a header, then the rows from the bottom up.
+priv fn bmp_fixture_red() -> Vec<u8> {
+    let out: Vec<u8> = [66u8, 77u8]
+    let size: u32 = 54u32 + 60u32 * 20u32 * 3u32
+    for v in [size, 0u32, 54u32, 40u32, 60u32, 20u32] { little(mut out, v) }
+    out.push(1u8)
+    out.push(0u8)
+    out.push(24u8)
+    out.push(0u8)
+    for _ in 0..6 { little(mut out, 0u32) }
+    for _ in 0..60u64 * 20u64 {
+        out.push(40u8)
+        out.push(30u8)
+        out.push(200u8)
+    }
+    out
+}
+
+priv fn little(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8u32) & 255u32).to_u8())
+    out.push(((v >> 16u32) & 255u32).to_u8())
+    out.push(((v >> 24u32) & 255u32).to_u8())
+}
+
+priv fn close_to(a: u8, b: u8) -> bool { (if a > b { a - b } else { b - a }) < 12u8 }
+
+test "each_format_is_read" {
+    let files: Vec<Vec<u8>> = [jpeg_fixture(), webp_fixture(), gif_fixture(), bmp_fixture_red()]
+    for data in files {
+        let read = decode_picture(data.view_of(), 30u32)
+        assert read is .Ok(_)
+        if read is .Ok(d) {
+            assert d.w == 60u32 && d.h == 20u32
+            assert d.full.w == 30u32 && d.full.h == 10u32
+            assert close_to(d.full.rgba[0], 200u8) && close_to(d.full.rgba[1], 30u8)
+        }
+    }
+}

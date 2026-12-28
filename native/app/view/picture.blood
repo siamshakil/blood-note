@@ -1,0 +1,70 @@
+namespace app
+
+// The image pane, the preview over a link, and the dialog for a pasted image's name.
+
+pub const ICON_VIEWER: str = "\u{e8a7}"
+
+// The small copy is enough, and smoother, unless the image is shown large.
+priv fn texture_for(s: app.App, i: u64, width: f32) -> Option<ui.ImageId> {
+    match s.pictures[i].state {
+        .Ready { w: _, h: _, full: _, small } => {
+            if width * s.scale <= small.w.to_f32() * 1.25 && s.pictures[i].little.is_some() { return s.pictures[i].little }
+            s.pictures[i].large
+        }
+        _ => .None,
+    }
+}
+
+pub fn picture_pane_items(s: app.App, mut out: Vec<app.Item>) {
+    let .Some(pane) = s.picture_pane else { return }
+    let at = s.side_rect()
+    let body = s.picture_body()
+    let name: str = vault.util.file_name(pane.path) ?? pane.path.clone()
+    let name_w = std.f32.max(at.w - 150.0, 20.0)
+    out.push(Item.Words { at: rect(at.x + 14.0, at.y + 11.0, name_w, 18.0), text: name.clone(), size: 12.5, ink: .Muted, align: 0u8, bold: false, face: 0u8 })
+    out.push(Item.Press { button: app.Btn { at: rect(at.x + at.w - 34.0, at.y + 6.0, 28.0, 26.0), label: "Close image", icon: ICON_CLOSE, tip: "Close image", command: .Some(.CloseSide) } })
+    out.push(Item.Press { button: app.Btn { at: rect(at.x + at.w - 66.0, at.y + 6.0, 28.0, 26.0), label: "Open in the image viewer", icon: ICON_VIEWER, tip: "Open in the image viewer", command: .Some(.OpenViewer) } })
+    let message = "Loading…"
+    if s.slot_of(pane.path) is .Some(i) {
+        match s.pictures[i].state {
+            .Waiting => {}
+            .Failed { why } => message = "Could not show this image: $why"
+            .Ready { w: _, h: _, full: _, small: _ } => {
+                if s.picture_place() is .Some(place) {
+                    let percent = std.f32.round(place.zoom * 100.0).to_u64()
+                    out.push(Item.Words { at: rect(at.x + at.w - 130.0, at.y + 11.0, 56.0, 18.0), text: "$percent%", size: 12.5, ink: .Muted, align: 2u8, bold: false, face: 0u8 })
+                    out.push(Item.Picture { clip: body, place: place.at, image: texture_for(s, i, place.at.w) })
+                    out.push(Item.PictureArea { at: body, label: "Image: $name" })
+                    return
+                }
+            }
+        }
+    }
+    out.push(Item.Words { at: rect(body.x + 10.0, body.y + body.h / 2.0 - 10.0, std.f32.max(body.w - 20.0, 10.0), 40.0), text: message, size: 14.0, ink: .Muted, align: 3u8, bold: false, face: 0u8 })
+}
+
+pub fn preview_items(s: app.App, mut out: Vec<app.Item>) {
+    let .Some(box) = s.preview_layout() else { return }
+    let p = s.theme.palette()
+    let at = box.at
+    out.push(Item.Panel { at, fill: p.popup, radius: 10.0, shadow: 20.0, edge: 1.0 })
+    if box.path is .Some(path) && s.slot_of(path) is .Some(i) {
+        out.push(Item.Picture { clip: box.image, place: box.image, image: texture_for(s, i, box.image.w) })
+    }
+    let text_h = box.lines.to_f64().to_f32() * 17.0 + 2.0
+    let below = if box.path.is_some() { box.image.h + PREVIEW_PAD } else { 0.0 }
+    let y = at.y + below + (at.h - below - text_h) / 2.0
+    out.push(Item.Words { at: rect(at.x + PREVIEW_PAD, y, at.w - 2.0 * PREVIEW_PAD, text_h), text: box.caption.clone(), size: 12.5, ink: .Muted, align: if box.path.is_some() { 0u8 } else { 3u8 }, bold: false, face: 0u8 })
+    let command: Option<app.Command> = if box.path.is_some() { .Some(.OpenPreview) } else { .None }
+    out.push(Item.Press { button: app.Btn { at, label: "Preview: ${box.caption}", command, style: .Frame } })
+}
+
+pub fn picture_dialog(s: app.App, mut out: Vec<app.Item>) {
+    let .Some(pasted) = s.pasted else { return }
+    let box = own_dialog(s, mut out, "Name this image", 56.0, "Confirm", .NamePicture, 92.0)
+    out.push(Item.Field { entry: .Picture, at: rect(box.x, box.y, box.w, 32.0), value: s.fields.picture.value.clone(), hint: "Image name", label: "Image name" })
+    let (text, ink): (str, app.Ink) = if pasted.error.is_empty() { ("Default: ${pasted.default}.jpg", .Muted) } else { (pasted.error.clone(), .Alert) }
+    out.push(Item.Words { at: rect(box.x, box.y + 38.0, box.w, 34.0), text: text.clone(), size: 12.5, ink, align: 3u8, bold: false, face: 0u8 })
+    let y = box.y + 56.0 + 112.0 - 52.0 - 46.0
+    out.push(Item.Press { button: app.Btn { at: rect(box.x, y, 92.0, 32.0), label: "Default", text: "Default", style: .Outlined, command: .Some(.PictureDefault) } })
+}

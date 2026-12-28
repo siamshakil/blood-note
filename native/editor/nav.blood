@@ -1,0 +1,107 @@
+namespace editor
+
+// Moving by characters and words.
+
+// 0 is space, 1 part of a word, 2 other marks.
+priv fn class_at(s: str, i: u64) -> u8 {
+    let d = std.text.decode_char(s, i)
+    if std.text.is_whitespace(d.c) { return 0 }
+    if std.text.is_alphanumeric(d.c) || s.byte(i) == '_' { return 1 }
+    // An apostrophe between letters belongs to the word.
+    if (s.byte(i) == '\'' || s[i..i + d.len] == "’") && i > 0 && i + d.len < s.len() {
+        let before = std.text.decode_char(s, std.text.prev_grapheme(s, i))
+        let after = std.text.decode_char(s, i + d.len)
+        if std.text.is_alphabetic(before.c) && std.text.is_alphabetic(after.c) { return 1 }
+    }
+    2
+}
+
+/// The end of the word at or after `i` in one line.
+pub fn word_end(s: str, i: u64) -> u64 {
+    let at = i
+    while at < s.len() && class_at(s, at) == 0 { at = std.text.next_grapheme(s, at) }
+    if at >= s.len() { return at }
+    let kind = class_at(s, at)
+    while at < s.len() && class_at(s, at) == kind { at = std.text.next_grapheme(s, at) }
+    at
+}
+
+/// The start of the word at or before `i` in one line.
+pub fn word_start(s: str, i: u64) -> u64 {
+    let at = i
+    while at > 0 && class_at(s, std.text.prev_grapheme(s, at)) == 0 { at = std.text.prev_grapheme(s, at) }
+    if at == 0 { return at }
+    let kind = class_at(s, std.text.prev_grapheme(s, at))
+    while at > 0 && class_at(s, std.text.prev_grapheme(s, at)) == kind { at = std.text.prev_grapheme(s, at) }
+    at
+}
+
+// One character left, over the line break too.
+priv fn left_of(mut ed: editor.Editor, off: u64) -> u64 {
+    if off == 0 { return 0 }
+    let p = ed.para_at(off)
+    let at = ed.starts[p]
+    if off == at { return off - 1 }
+    at + std.text.prev_grapheme(ed.paras[p].text, off - at)
+}
+
+priv fn right_of(mut ed: editor.Editor, off: u64) -> u64 {
+    if off >= ed.bytes { return ed.bytes }
+    let p = ed.para_at(off)
+    let at = ed.starts[p]
+    if off - at >= ed.paras[p].text.len() { return off + 1 }
+    at + std.text.next_grapheme(ed.paras[p].text, off - at)
+}
+
+priv fn word_left(mut ed: editor.Editor, off: u64) -> u64 {
+    let p = ed.para_at(off)
+    let rel = off - ed.starts[p]
+    while true {
+        let to = word_start(ed.paras[p].text, rel)
+        let found = to < rel && std.text.decode_char(ed.paras[p].text, to).len > 0
+        if (found && class_at(ed.paras[p].text, to) != 0) || p == 0 { return ed.starts[p] + to }
+        p -= 1
+        rel = ed.paras[p].text.len()
+    }
+    0
+}
+
+priv fn word_right(mut ed: editor.Editor, off: u64) -> u64 {
+    let p = ed.para_at(off)
+    let rel = off - ed.starts[p]
+    while true {
+        let s: view str = ed.paras[p].text[rel..ed.paras[p].text.len()]
+        let to = word_end(ed.paras[p].text, rel)
+        let found = !core.trim(s.clone()).is_empty()
+        if found || p + 1 >= ed.paras.len() { return ed.starts[p] + to }
+        p += 1
+        index_to(mut ed, p)
+        rel = 0
+    }
+    ed.bytes
+}
+
+/// The word, run of marks or run of spaces at `off`.
+pub fn Editor.word_at(mut ed: editor.Editor, off: u64) -> core.TextRange {
+    let p = ed.para_at(off)
+    let at = ed.starts[p]
+    let rel = off - at
+    let len = ed.paras[p].text.len()
+    if len == 0 { return core.TextRange { start: off, end: off } }
+    if rel >= len { rel = std.text.prev_grapheme(ed.paras[p].text, len) }
+    let kind = class_at(ed.paras[p].text, rel)
+    let a = rel
+    while a > 0 && class_at(ed.paras[p].text, std.text.prev_grapheme(ed.paras[p].text, a)) == kind {
+        a = std.text.prev_grapheme(ed.paras[p].text, a)
+    }
+    let b = rel
+    while b < len && class_at(ed.paras[p].text, b) == kind { b = std.text.next_grapheme(ed.paras[p].text, b) }
+    core.TextRange { start: at + a, end: at + b }
+}
+
+/// The paragraph at `off`, without its line break.
+pub fn Editor.paragraph_at(mut ed: editor.Editor, off: u64) -> core.TextRange {
+    let p = ed.para_at(off)
+    let at = ed.starts[p]
+    core.TextRange { start: at, end: at + ed.paras[p].text.len() }
+}

@@ -1,0 +1,52 @@
+namespace win
+
+// Pure checks on stored window positions.
+
+/// The smallest piece of the title bar that can still be grabbed.
+const GRAB_WIDTH: i64 = 100i64
+const GRAB_HEIGHT: i64 = 8i64
+const STRIP_HEIGHT: i32 = 32i32
+
+/// Left, top, right, bottom.
+@derive(Copy, Eq, Show)
+@repr(C)
+pub struct Rect {
+    pub left: i32
+    pub top: i32
+    pub right: i32
+    pub bottom: i32
+}
+
+/// A stored size that Windows can use. Damaged settings give other numbers.
+pub fn sane_size(p: win.Placement) -> bool {
+    p.width >= 100i32 && p.height >= 60i32 && p.width <= 32767i32 && p.height <= 32767i32
+}
+
+pub fn sane_position(p: win.Placement) -> bool {
+    p.x > -100000i32 && p.x < 100000i32 && p.y > -100000i32 && p.y < 100000i32
+}
+
+/// The top of the window, where it is dragged.
+pub fn title_strip(p: win.Placement) -> Rect requires sane_size(p) && sane_position(p) {
+    Rect { left: p.x, top: p.y, right: p.x + p.width, bottom: p.y + STRIP_HEIGHT }
+}
+
+/// Whether enough of the strip lies inside a monitor's work area.
+pub fn reachable(strip: Rect, work: Rect) -> bool {
+    let w = std.num.min(strip.right.to_i64(), work.right.to_i64()) - std.num.max(strip.left.to_i64(), work.left.to_i64())
+    let h = std.num.min(strip.bottom.to_i64(), work.bottom.to_i64()) - std.num.max(strip.top.to_i64(), work.top.to_i64())
+    w >= GRAB_WIDTH && h >= GRAB_HEIGHT
+}
+
+/// What to restore. A position on no monitor is replaced by the current one, a broken size too.
+pub fn planned(stored: win.Placement, current: Rect, on_screen: bool) -> Rect {
+    let keep_width = current.right - current.left
+    let keep_height = current.bottom - current.top
+    let sized = sane_size(stored)
+    let width = if sized { stored.width } else { keep_width }
+    let height = if sized { stored.height } else { keep_height }
+    let placed = on_screen && sane_position(stored) && sized
+    let left = if placed { stored.x } else { current.left }
+    let top = if placed { stored.y } else { current.top }
+    Rect { left, top, right: left + width, bottom: top + height }
+}

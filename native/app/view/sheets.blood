@@ -1,0 +1,383 @@
+namespace app
+
+// The menu, popups, settings windows and dialogs.
+
+priv fn add_button(mut out: Vec<app.Item>, b: app.Btn) { out.push(Item.Press { button: b.clone() }) }
+
+priv fn add_words(mut out: Vec<app.Item>, at: ui.Rect, text: str, size: f32, ink: app.Ink, align: u8, bold: bool) {
+    out.push(Item.Words { at, text: text.clone(), size, ink, align, bold, face: 0u8 })
+}
+
+priv fn sheet(s: app.App, mut out: Vec<app.Item>, at: ui.Rect) {
+    out.push(Item.Panel { at, fill: s.theme.palette().popup, radius: 14.0, shadow: 28.0, edge: 1.0 })
+}
+
+priv struct Row {
+    label: str
+    icon: str = ""
+    hint: str = ""
+    command: Option<app.Command> = .None
+    on: bool = false
+}
+
+priv fn menu_rows(s: app.App, mut out: Vec<app.Item>, x: f32, bottom: f32, rows: Vec<Row>) {
+    let lines: u64 = 0
+    let gaps: u64 = 0
+    for r in rows { if r.label.is_empty() { gaps += 1 } else { lines += 1 } }
+    let h = lines.to_f64().to_f32() * 29.0 + gaps.to_f64().to_f32() * 9.0 + 12.0
+    let y = std.f32.max(bottom - h, 4.0)
+    sheet(s, mut out, rect(x, y, 236.0, h))
+    let at = y + 6.0
+    for r in rows {
+        if r.label.is_empty() {
+            out.push(Item.Panel { at: rect(x + 10.0, at + 4.0, 216.0, 1.0), fill: s.theme.palette().border, radius: 0.0, shadow: 0.0, edge: 0.0 })
+            at += 9.0
+            continue
+        }
+        add_button(mut out, app.Btn { at: rect(x + 6.0, at, 224.0, 29.0), label: r.label.clone(), text: r.label.clone(), icon: r.icon.clone(), hint: r.hint.clone(), command: r.command.clone(), style: .MenuRow, on: r.on })
+        at += 29.0
+    }
+}
+
+priv fn menu_row(label: str, icon: str, hint: str, command: app.Command) -> Row {
+    Row { label: label.clone(), icon: icon.clone(), hint: hint.clone(), command: .Some(command.clone()) }
+}
+
+priv fn line() -> Row { Row { label: "" } }
+
+priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
+    let rows: Vec<Row> = []
+    rows.push(menu_row("New", ICON_NEW, "Ctrl+N", .New))
+    rows.push(menu_row("Open…", ICON_OPEN, "Ctrl+O", .Open))
+    rows.push(menu_row("Save", ICON_SAVE, "Ctrl+S", .Save))
+    rows.push(menu_row("Save as…", ICON_SAVE_AS, "Ctrl+Shift+S", .SaveAs))
+    rows.push(menu_row("Rename…", ICON_RENAME, "", .RenameActive))
+    rows.push(menu_row("Zip it…", ICON_ZIP, "", .Zip))
+    rows.push(line())
+    rows.push(menu_row("Find and replace", ICON_SEARCH, "Ctrl+F", .Find))
+    rows.push(menu_row("Versions", ICON_HISTORY, "F6", .ToggleVersions))
+    rows.push(menu_row("Calculate", ICON_CALC, "F9", .Calc))
+    rows.push(menu_row("Clear results", ICON_CLEAR, "", .ClearResults))
+    rows.push(line())
+    rows.push(Row { label: "View", icon: ICON_VIEW, hint: ">", command: .Some(.Show { menu: .View }), on: s.menu == .View })
+    rows.push(Row { label: "Settings", icon: ICON_SETTINGS, hint: ">", command: .Some(.Show { menu: .Settings }), on: s.menu == .Settings })
+    let bottom = s.height - STATUS_H
+    menu_rows(s, mut out, 8.0, bottom, rows)
+    let x = std.f32.min(248.0, s.width - 240.0)
+    if s.menu == .View {
+        let sub: Vec<Row> = []
+        let side = s.split is .Some(split) && !split.stacked
+        let stacked = s.split is .Some(split) && split.stacked
+        sub.push(menu_row(if side { "Close split view" } else { "Side by side" }, ICON_SIDE, "Alt+V", .SideBySide))
+        sub.push(menu_row(if stacked { "Close split view" } else { "Stacked" }, ICON_STACKED, "Alt+H", .Stacked))
+        sub.push(line())
+        sub.push(menu_row("File tree", ICON_FOLDER, "Ctrl+E", .ToggleTree))
+        sub.push(menu_row("Full screen", ICON_FULL, "F11", .FullScreen))
+        sub.push(menu_row("Zen mode", ICON_ZEN, "F12", .Zen))
+        menu_rows(s, mut out, x, bottom - 30.0, sub)
+    }
+    if s.menu == .Settings {
+        let sub: Vec<Row> = []
+        sub.push(menu_row("Appearance…", ICON_APPEARANCE, "", .Show { menu: .Appearance }))
+        sub.push(menu_row("Motion…", ICON_MOTION, "", .Show { menu: .Motion }))
+        menu_rows(s, mut out, x, bottom, sub)
+    }
+}
+
+// Where the status bar has its mode button.
+priv fn mode_popup(s: app.App, mut out: Vec<app.Item>) {
+    let w: f32 = 260.0
+    let busy = s.timer.is_running() || s.timer.is_paused()
+    let h: f32 = if busy { 52.0 } else { 170.0 }
+    let x = s.width - w - 80.0
+    let x2 = std.f32.max(x, 8.0)
+    let y = s.height - STATUS_H - h
+    sheet(s, mut out, rect(x2, y, w, h))
+    if busy {
+        add_words(mut out, rect(x2 + 14.0, y + 17.0, w - 28.0, 18.0), "Reset the timer to change it.", 13.0, .Muted, 0u8, false)
+        return
+    }
+    let down = s.timer.mode() == .CountDown
+    add_button(mut out, app.Btn { at: rect(x2 + 10.0, y + 10.0, 116.0, 28.0), label: "Count up", text: "Count up", style: .Segment, on: !down, command: .Some(.CountUp) })
+    add_button(mut out, app.Btn { at: rect(x2 + 130.0, y + 10.0, 120.0, 28.0), label: "Count down", text: "Count down", style: .Segment, on: down, command: .Some(.CountDown) })
+    out.push(Item.Field { entry: .Length, at: rect(x2 + 10.0, y + 46.0, w - 20.0, 28.0), value: s.fields.length.value.clone(), hint: if s.length_text.is_empty() { "No end" } else { s.length_text.clone() }, label: if down { "Countdown length" } else { "Counting time" } })
+    let presets: Vec<u64> = [20, 40, 60]
+    let px = x2 + 10.0
+    let now = if down { s.timer.target_seconds() } else { s.timer.limit_seconds() }
+    for m in presets {
+        add_button(mut out, app.Btn { at: rect(px, y + 82.0, 52.0, 26.0), label: "$m", text: "$m", style: .Segment, on: now == m * 60, command: .Some(.Preset { seconds: m * 60 }) })
+        px += 56.0
+    }
+    add_button(mut out, app.Btn { at: rect(px, y + 82.0, 72.0, 26.0), label: "No end", text: "No end", style: .Segment, on: now == 0, command: .Some(.Preset { seconds: 0 }) })
+    add_words(mut out, rect(x2 + 14.0, y + 114.0, w - 28.0, 16.0), "Minutes, or 1:30 and 1h 20m", 12.0, .Muted, 0u8, false)
+    add_button(mut out, app.Btn { at: rect(x2 + 10.0, y + 134.0, w - 20.0, 28.0), label: "Play a sound at the end", text: "Play a sound at the end", style: .Check, on: s.settings.sound, command: .Some(.Sound) })
+}
+
+priv fn words_popup(s: app.App, mut out: Vec<app.Item>) {
+    let w: f32 = 250.0
+    let h: f32 = 208.0
+    let x: f32 = 52.0
+    let y = s.height - STATUS_H - h
+    sheet(s, mut out, rect(x, y, w, h))
+    add_words(mut out, rect(x + 14.0, y + 10.0, 120.0, 18.0), "Word goal", 14.0, .Text, 0u8, true)
+    add_words(mut out, rect(x + 130.0, y + 10.0, w - 144.0, 18.0), if s.settings.goal == 0 { "Off" } else { "${s.settings.goal}" }, 14.0, .Muted, 2u8, false)
+    out.push(Item.Field { entry: .Goal, at: rect(x + 10.0, y + 32.0, w - 20.0, 28.0), value: s.fields.goal.value.clone(), hint: if s.goal_text.is_empty() { "Off" } else { s.goal_text.clone() }, label: "Word goal" })
+    let goals: Vec<u64> = [0, 150, 250, 500]
+    let px = x + 10.0
+    for g in goals {
+        let text = if g == 0 { "Off" } else { "$g" }
+        add_button(mut out, app.Btn { at: rect(px, y + 66.0, 55.0, 26.0), label: text.clone(), text: text.clone(), style: .Segment, on: s.settings.goal == g, command: .Some(.Goal { words: g }) })
+        px += 58.0
+    }
+    let t = s.tabs[s.active]
+    let speed = if s.speed() is .Some(n) { "$n words/min" } else if s.timer.is_running() || s.timer.is_paused() { "Measuring…" } else { "Start the timer" }
+    let names: Vec<str> = ["Words", "Selected words", "Characters", "Speed"]
+    let chars: u64 = 0
+    for c in t.doc.text.chars() { chars += 1 }
+    let values: Vec<str> = ["${t.doc.words()}", "${s.selected_words}", "$chars", speed]
+    for i in 0..4u64 {
+        let at = y + 102.0 + i.to_f64().to_f32() * 24.0
+        add_words(mut out, rect(x + 14.0, at, 130.0, 18.0), names[i], 13.0, .Muted, 0u8, false)
+        add_words(mut out, rect(x + 100.0, at, w - 114.0, 18.0), values[i], 13.0, .Text, 2u8, false)
+    }
+}
+
+priv fn window_frame(s: app.App, mut out: Vec<app.Item>, title: str, w: f32, h: f32) -> ui.Rect {
+    let wide = std.f32.min(w, s.width - 16.0)
+    let tall = std.f32.min(h, s.height - 16.0)
+    let at = rect(std.f32.round((s.width - wide) / 2.0), std.f32.round((s.height - tall) / 2.0), wide, tall)
+    sheet(s, mut out, at)
+    add_words(mut out, rect(at.x + 20.0, at.y + 14.0, wide - 80.0, 22.0), title, 17.0, .Text, 0u8, true)
+    add_button(mut out, app.Btn { at: rect(at.x + wide - 40.0, at.y + 10.0, 30.0, 30.0), label: "Close window", icon: ICON_CLOSE, tip: "Close (Esc)", command: .Some(.Show { menu: .None }) })
+    at
+}
+
+priv fn dial_row(s: app.App, mut out: Vec<app.Item>, at: ui.Rect, dial: app.Dial, label: str, value: str, enabled: bool) {
+    add_words(mut out, rect(at.x, at.y + 2.0, 110.0, 18.0), label, 13.0, .Text, 0u8, false)
+    let (lo, hi, _) = dial_range(dial)
+    let part = (s.dial_value(dial) - lo) / (hi - lo)
+    out.push(Item.Slider { dial, at: rect(at.x + 112.0, at.y, at.w - 204.0, 22.0), label: label.clone(), part, enabled })
+    add_words(mut out, rect(at.x + at.w - 88.0, at.y + 2.0, 88.0, 18.0), value, 13.0, .Muted, 2u8, false)
+}
+
+/// The fonts that match the search.
+pub fn App.found_fonts(s: app.App) -> Vec<str> {
+    let out: Vec<str> = []
+    let query = std.text.lower(s.font_query)
+    for name in s.families {
+        if query.is_empty() || std.text.lower(name).contains(query) { out.push(name.clone()) }
+    }
+    out
+}
+
+priv fn appearance(s: app.App, mut out: Vec<app.Item>) {
+    let at = window_frame(s, mut out, "Appearance", 520.0, 600.0)
+    let x = at.x + 20.0
+    let w = at.w - 40.0
+    let sw = (w - 40.0) / 6.0
+    let y = at.y + 46.0
+    let i: u64 = 0
+    for theme in themes() {
+        let name = theme.name()
+        add_button(mut out, app.Btn { at: rect(x + i.to_f64().to_f32() * (sw + 8.0), y, sw, 52.0), label: "$name theme", text: name.clone(), style: .Swatch, on: s.theme == theme, command: .Some(.SetTheme { theme }) })
+        i += 1
+    }
+    dial_row(s, mut out, rect(x, y + 64.0, w, 22.0), .FontSize, "Text size", "${s.settings.font_size.to_u64()} pt", true)
+    let measured = s.settings.wrap && !s.settings.full_width
+    dial_row(s, mut out, rect(x, y + 94.0, w, 22.0), .LineLength, "Line length", "${s.settings.text_width} letters", measured)
+    let half = w / 2.0
+    add_button(mut out, app.Btn { at: rect(x - 6.0, y + 124.0, half, 28.0), label: "Use the full window width", text: "Use the full window width", style: .Check, on: s.settings.full_width, command: if s.settings.wrap { .Some(.FullWidth) } else { .None } })
+    add_button(mut out, app.Btn { at: rect(x + half, y + 124.0, half, 28.0), label: "Wrap lines", text: "Wrap lines", hint: "Alt+Z", style: .Check, on: s.settings.wrap, command: .Some(.Wrap) })
+    add_button(mut out, app.Btn { at: rect(x - 6.0, y + 152.0, half, 28.0), label: "Line numbers", text: "Line numbers", hint: "Ctrl+L", style: .Check, on: s.settings.line_numbers, command: .Some(.LineNumbers) })
+    out.push(Item.Field { entry: .Font, at: rect(x, y + 188.0, w - 126.0, 28.0), value: s.font_query.clone(), hint: "Search fonts", label: "Search fonts" })
+    add_button(mut out, app.Btn { at: rect(x + w - 118.0, y + 188.0, 118.0, 28.0), label: "Default font", text: "Default font", style: .Outlined, on: s.settings.font.is_empty(), command: .Some(.DefaultFont) })
+    let top = y + 224.0
+    let room = at.y + at.h - top - 10.0
+    let rows = std.num.max((std.f32.max(room, 0.0) / 26.0).to_u64(), 1)
+    let found = s.found_fonts()
+    out.push(Item.Wheel { at: rect(x, top, w, rows.to_f64().to_f32() * 26.0) })
+    if found.len() == 0 {
+        add_words(mut out, rect(x + 6.0, top + 4.0, w, 18.0), "No matching fonts", 13.0, .Muted, 0u8, false)
+    }
+    let first = std.num.min(s.font_first, if found.len() > rows { found.len() - rows } else { 0 })
+    for k in 0..std.num.min(rows, found.len()) {
+        let name = found[first + k]
+        add_button(mut out, app.Btn { at: rect(x, top + k.to_f64().to_f32() * 26.0, w, 26.0), label: name.clone(), text: name.clone(), style: .MenuRow, on: s.settings.font == name, command: .Some(.PickFont { name: name.clone() }) })
+    }
+}
+
+priv fn motion(s: app.App, mut out: Vec<app.Item>) {
+    let at = window_frame(s, mut out, "Motion", 460.0, 500.0)
+    let x = at.x + 20.0
+    let w = at.w - 40.0
+    let short = at.h < 480.0
+    add_words(mut out, rect(x, at.y + 44.0, w, 18.0), "Scrolling", 13.0, .Muted, 0u8, true)
+    let curve: f32 = if short { 50.0 } else { 90.0 }
+    out.push(Item.Curve { at: rect(x, at.y + 66.0, w, curve) })
+    let dials: Vec<app.Dial> = [.Lines, .Duration, .SoftStart, .SoftStop, .Glide]
+    let names: Vec<str> = ["Distance", "Duration", "Soft start", "Soft stop", "Cursor glide"]
+    let units: Vec<str> = ["lines", "ms", "%", "%", "ms"]
+    let helps: Vec<str> = [
+        "How far one step of the mouse wheel moves the text",
+        "Shorter is quicker, longer is calmer",
+        "Part of the time spent speeding up",
+        "Part of the time spent slowing down",
+        "How long the cursor takes to a new place. 0 turns it off",
+    ]
+    let y = at.y + 74.0 + curve
+    let step: f32 = if short { 30.0 } else { 56.0 }
+    for i in 0..5u64 {
+        let top = y + i.to_f64().to_f32() * step
+        dial_row(s, mut out, rect(x, top, w, 22.0), dials[i], names[i], "${s.dial_value(dials[i]).to_u64()} ${units[i]}", true)
+        if !short { add_words(mut out, rect(x, top + 24.0, w, 16.0), helps[i], 12.0, .Muted, 0u8, false) }
+    }
+    add_button(mut out, app.Btn { at: rect(x, at.y + at.h - 42.0, 140.0, 30.0), label: "Default motion", text: "Default motion", style: .Outlined, command: .Some(.DefaultMotion) })
+}
+
+priv struct Ask {
+    title: str
+    message: str
+    buttons: Vec<str>
+    answers: Vec<app.Answer>
+}
+
+priv fn tab_name(s: app.App, id: u64) -> str {
+    if s.index_of(id) is .Some(i) { return s.tabs[i].doc.name() }
+    ""
+}
+
+priv fn question(s: app.App, dialog: app.Dialog) -> Ask {
+    match dialog {
+        .Error { message } => Ask { title: "Something went wrong", message: message.clone(), buttons: ["OK"], answers: [.Ok] },
+        .Recovered { count } => {
+            let what = if count == 1 { "One document was" } else { "$count documents were" }
+            Ask { title: "Your text is back", message: "Blood Note did not close properly last time. $what restored, but not saved yet.", buttons: ["OK"], answers: [.Ok] }
+        }
+        .CloseTab { id } => Ask { title: "Save your changes?", message: "${tab_name(s, id)} has changes that are not saved.", buttons: ["Save", "Don't save", "Cancel"], answers: [.Save, .Discard, .Cancel] },
+        .Quit => Ask { title: "Save before closing?", message: "Not saved yet:\n${s.quit_names()}", buttons: ["Save", "Don't save", "Cancel"], answers: [.Save, .Discard, .Cancel] },
+        .DeleteVersion { id } => Ask { title: "Delete this version?", message: "${s.version_name(id)} is deleted for good. The note and other versions stay as they are.", buttons: ["Delete", "Cancel"], answers: [.Discard, .Cancel] },
+        .ContinueFrom { id } => Ask { title: "Keep the text you have now?", message: "${s.version_name(id)} replaces the text of the note, which is not saved as a version yet.", buttons: ["Save version first", "Replace", "Cancel"], answers: [.Save, .Discard, .Cancel] },
+        // These three have dialogs of their own.
+        .Zip | .NameVersion | .NameImage => Ask { title: "", message: "", buttons: [], answers: [] },
+        .Changed { id, after: _ } => Ask { title: "The file has changed", message: "Another program changed ${tab_name(s, id)} after you opened it. Overwriting it loses those changes.", buttons: ["Save as…", "Overwrite", "Cancel"], answers: [.SaveAs, .Save, .Cancel] },
+    }
+}
+
+priv fn line_count(text: str, per_line: u64) -> u64 {
+    let lines: u64 = 0
+    for part in text.split("\n") {
+        let chars: u64 = 0
+        for c in part.chars() { chars += 1 }
+        lines += 1 + chars / per_line
+    }
+    lines
+}
+
+priv fn dialog_box(s: app.App, mut out: Vec<app.Item>, dialog: app.Dialog) {
+    let box = question(s, dialog)
+    let w = std.f32.min(440.0, s.width - 24.0)
+    let text_h = std.f32.min(line_count(box.message, ((w - 40.0) / 7.2).to_u64()).to_f64().to_f32() * 21.0, s.height - 150.0)
+    let h = text_h + 116.0
+    let at = rect(std.f32.round((s.width - w) / 2.0), std.f32.max(std.f32.round((s.height - h) / 2.0), 8.0), w, h)
+    sheet(s, mut out, at)
+    add_words(mut out, rect(at.x + 20.0, at.y + 16.0, w - 40.0, 24.0), box.title, 18.0, .Text, 0u8, true)
+    out.push(Item.Words { at: rect(at.x + 20.0, at.y + 52.0, w - 40.0, text_h), text: box.message.clone(), size: 14.0, ink: .Text, align: 3u8, bold: false, face: 0u8 })
+    // The first answer is on the right.
+    let x = at.x + w - 14.0
+    for i in 0..box.buttons.len() {
+        let bw: f32 = if box.buttons[i] == "Save version first" { 150.0 } else { 104.0 }
+        x -= bw + 6.0
+        let style: app.Style = if i == 0 { .Accent } else { .Outlined }
+        add_button(mut out, app.Btn { at: rect(x, at.y + h - 46.0, bw, 32.0), label: box.buttons[i].clone(), text: box.buttons[i].clone(), style, command: .Some(.Answer { answer: box.answers[i] }) })
+    }
+}
+
+// A dialog's sheet in the middle, with its title and two buttons at the bottom.
+pub fn own_dialog(s: app.App, mut out: Vec<app.Item>, title: str, inner: f32, ok: str, command: app.Command, ok_w: f32) -> ui.Rect {
+    let w = std.f32.min(420.0, s.width - 24.0)
+    let h = inner + 112.0
+    let at = rect(std.f32.round((s.width - w) / 2.0), std.f32.max(std.f32.round((s.height - h) / 2.0), 8.0), w, h)
+    sheet(s, mut out, at)
+    add_words(mut out, rect(at.x + 20.0, at.y + 16.0, w - 40.0, 24.0), title, 18.0, .Text, 0u8, true)
+    add_button(mut out, app.Btn { at: rect(at.x + w - 20.0 - ok_w, at.y + h - 46.0, ok_w, 32.0), label: ok.clone(), text: ok.clone(), style: .Accent, command: .Some(command.clone()) })
+    add_button(mut out, app.Btn { at: rect(at.x + w - 28.0 - ok_w - 92.0, at.y + h - 46.0, 92.0, 32.0), label: "Cancel", text: "Cancel", style: .Outlined, command: .Some(.CancelDialog) })
+    rect(at.x + 20.0, at.y + 52.0, w - 40.0, inner)
+}
+
+priv fn zip_dialog(s: app.App, mut out: Vec<app.Item>) {
+    let .Some(z) = s.zipping else { return }
+    let .Some(i) = s.index_of(z.doc) else { return }
+    let parts = z.parts()
+    let images = z.bundle.images(parts)
+    let missing = z.bundle.missing.len()
+    let shown = std.num.min(missing, 5)
+    let extra: u64 = if missing > shown { 1 } else { 0 }
+    let notes: f32 = if missing > 0 { (shown + extra + 1).to_f64().to_f32() * 18.0 + 6.0 } else { 0.0 }
+    let warn: f32 = if z.notes && !z.unsaved.is_empty() { 38.0 } else { 0.0 }
+    let failed: f32 = if z.error.is_empty() { 0.0 } else { 38.0 }
+    let ok = if s.tabs[i].dirty() { "Save and zip" } else { "Zip it" }
+    let box = own_dialog(s, mut out, "Zip ${s.tabs[i].doc.name()}", 96.0 + notes + warn + failed, ok, .ZipNow, if s.tabs[i].dirty() { 120.0 } else { 92.0 })
+    let y = box.y
+    let names: Vec<str> = ["Images", "Linked notes", "Versions"]
+    let chosen: Vec<bool> = [z.images, z.notes, z.versions]
+    let counts: Vec<u64> = [images.paths.len(), z.bundle.notes.paths.len(), z.bundle.versions.paths.len()]
+    let sizes: Vec<u64> = [images.bytes, z.bundle.notes.bytes, z.bundle.versions.bytes]
+    for k in 0..3u64 {
+        let at = y + k.to_f64().to_f32() * 30.0
+        let count = counts[k]
+        let command: Option<app.Command> = if count > 0 { .Some(.ZipPart { part: k.to_u8() }) } else { .None }
+        add_button(mut out, app.Btn { at: rect(box.x, at, 200.0, 28.0), label: names[k].clone(), text: names[k].clone(), style: .Check, on: count > 0 && chosen[k], command })
+        let about = if count == 0 { "none" } else { "${if count == 1 { "1 file" } else { "$count files" }}, ${vault.bundle.format_size(sizes[k])}" }
+        add_words(mut out, rect(box.x + box.w - 190.0, at + 5.0, 190.0, 18.0), about, 13.0, .Muted, 2u8, false)
+    }
+    let at = y + 96.0
+    if missing > 0 {
+        add_words(mut out, rect(box.x, at, box.w, 18.0), "These can't be put in:", 12.5, .Alert, 0u8, false)
+        for k in 0..shown {
+            add_words(mut out, rect(box.x, at + 18.0 * (k + 1).to_f64().to_f32(), box.w, 18.0), "•  ${capitalized(z.bundle.missing[k])}", 12.5, .Muted, 0u8, false)
+        }
+        if extra > 0 {
+            add_words(mut out, rect(box.x, at + 18.0 * (shown + 1).to_f64().to_f32(), box.w, 18.0), "•  and ${missing - shown} more", 12.5, .Muted, 0u8, false)
+        }
+        at += notes
+    }
+    if warn > 0.0 {
+        out.push(Item.Words { at: rect(box.x, at, box.w, 36.0), text: "Not saved, so their last changes are not in it: ${z.unsaved}", size: 12.5, ink: .Alert, align: 3u8, bold: false, face: 0u8 })
+        at += warn
+    }
+    if failed > 0.0 {
+        out.push(Item.Words { at: rect(box.x, at, box.w, 36.0), text: z.error.clone(), size: 12.5, ink: .Alert, align: 3u8, bold: false, face: 0u8 })
+    }
+}
+
+priv fn name_dialog(s: app.App, mut out: Vec<app.Item>) {
+    let renaming = s.naming.is_some()
+    let title = if renaming { "Rename this version" } else { "Save a version" }
+    let box = own_dialog(s, mut out, title, 56.0, "Save", .NameVersion, 92.0)
+    out.push(Item.Field { entry: .Version, at: rect(box.x, box.y, box.w, 32.0), value: s.fields.version.value.clone(), hint: "Version name", label: "Version name" })
+    if !s.name_error.is_empty() {
+        add_words(mut out, rect(box.x, box.y + 36.0, box.w, 18.0), s.name_error, 12.5, .Alert, 0u8, false)
+    }
+}
+
+pub fn overlay_items(s: app.App, mut screen: app.Screen) {
+    if s.dialog is .Some(dialog) {
+        match dialog {
+            .Zip => zip_dialog(s, mut screen.over)
+            .NameVersion => name_dialog(s, mut screen.over)
+            .NameImage => picture_dialog(s, mut screen.over)
+            _ => dialog_box(s, mut screen.over, dialog)
+        }
+        screen.modal = true
+        return
+    }
+    match s.menu {
+        .None => return
+        .Main | .View | .Settings => main_menu(s, mut screen.over)
+        .Mode => mode_popup(s, mut screen.over)
+        .Words => words_popup(s, mut screen.over)
+        .Appearance => appearance(s, mut screen.over)
+        .Motion => motion(s, mut screen.over)
+    }
+    screen.dismiss = true
+}

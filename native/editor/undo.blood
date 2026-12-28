@@ -1,0 +1,97 @@
+namespace editor
+
+// Undo as an edit log, grouped like egui's undoer as TempoWriter sets it.
+
+// A pause this long ends a step.
+const STABLE_NS: u64 = 500000000
+// Steady typing is cut into steps of this length.
+const AUTO_NS: u64 = 2000000000
+const MAX_STEPS: u64 = 300
+const MAX_BYTES: u64 = 8388608
+
+/// One replaced range: `old` stood at `at` (in the text before the batch) and became `new`.
+pub struct Change {
+    pub at: u64
+    pub old: str
+    pub new: str
+}
+
+/// Selection as anchor and caret.
+@derive(Copy, Eq)
+pub struct Sel {
+    pub anchor: u64
+    pub caret: u64
+}
+
+/// Edits that are undone together. Each batch is sorted and applied at once.
+pub struct Step {
+    pub batches: Vec<Vec<editor.Change>>
+    pub before: editor.Sel
+    pub after: editor.Sel
+    pub start_ns: u64
+    pub last_ns: u64
+    pub bytes: u64
+}
+
+/// The undo and redo stacks.
+pub struct History {
+    pub undo: Vec<editor.Step>
+    pub redo: Vec<editor.Step>
+    /// Whether the newest step may still grow.
+    pub open: bool
+    pub bytes: u64
+}
+
+/// An empty history.
+pub fn History.new() -> editor.History { History { undo: [], redo: [], open: false, bytes: 0 } }
+
+/// Ends the current step, so the next edit starts another.
+pub fn History.close(mut h: editor.History) { h.open = false }
+
+priv fn batch_bytes(batch: Vec<editor.Change>) -> u64 {
+    let n: u64 = 0
+    for c in batch { n += c.old.len() + c.new.len() + 16 }
+    n
+}
+
+// Adds typing to the change before it, so a long step stays small.
+priv fn merge(mut step: editor.Step, batch: Vec<editor.Change>) -> bool {
+    if batch.len() != 1 || step.batches.len() == 0 { return false }
+    let k = step.batches.len() - 1
+    if step.batches[k].len() != 1 { return false }
+    let at = step.batches[k][0].at
+    let end = at + step.batches[k][0].new.len()
+    if batch[0].old.len() == 0 && batch[0].at == end {
+        step.batches[k][0].new.push(batch[0].new)
+        return true
+    }
+    false
+}
+
+/// Records a batch made at `now_ns`. `grouped` edits join the typing step they continue.
+pub fn History.record(mut h: editor.History, move batch: Vec<editor.Change>, before: editor.Sel, after: editor.Sel, now_ns: u64, grouped: bool) {
+    for s in h.redo { h.bytes -= s.bytes }
+    h.redo.clear()
+    let added = batch_bytes(batch)
+    h.bytes += added
+    let n = h.undo.len()
+    if grouped && h.open && n > 0 && now_ns < h.undo[n - 1].last_ns + STABLE_NS {
+        let k = n - 1
+        let done = now_ns >= h.undo[k].start_ns + AUTO_NS
+        h.undo[k].after = after
+        h.undo[k].last_ns = now_ns
+        h.undo[k].bytes += added
+        if !merge(mut h.undo[k], batch) { h.undo[k].batches.push(move batch) }
+        // The edit that reaches the interval is still part of this step.
+        h.open = !done
+    } else {
+        let batches: Vec<Vec<editor.Change>> = []
+        batches.push(move batch)
+        h.undo.push(Step { batches, before, after, start_ns: now_ns, last_ns: now_ns, bytes: added })
+        h.open = grouped
+    }
+    while h.undo.len() > 1 && (h.undo.len() > MAX_STEPS || h.bytes > MAX_BYTES) {
+        let .Some(old) = (try h.undo.remove(0)).ok() else { break }
+        h.bytes -= old.bytes
+    }
+}

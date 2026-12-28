@@ -1,0 +1,699 @@
+namespace app
+
+// Draws the screen list. Nothing here changes the state.
+
+/// The face the icon font is registered as.
+pub const ICON_FACE: u8 = 17u8
+/// The face slot a font is tried in before it is used.
+pub const PROBE_FACE: u8 = 19u8
+
+priv fn font(size: f32, face: u8, align: ui.TextAlign) -> ui.Font {
+    ui.Font { size_pt: size, face, explicit_face: true, align }
+}
+
+priv fn pad_to(x: f32, y: f32) -> ui.Insets {
+    ui.Insets { left: std.f32.max(x, 0.0), top: std.f32.max(y, 0.0), right: 0.0, bottom: 0.0, specified: true }
+}
+
+priv fn fixed(w: f32, h: f32, style: ui.StyleId) -> ui.Box {
+    ui.Box { w: ui.Sizing.Fixed { pt: w }, h: ui.Sizing.Fixed { pt: h }, style }
+}
+
+priv fn layer(at: ui.Rect) -> ui.Box {
+    ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, pad: pad_to(at.x, at.y) }
+}
+
+priv fn ink_color(p: app.Palette, ink: app.Ink) -> ui.Color {
+    match ink {
+        .Text => p.text.color(),
+        .Muted => p.muted.color(),
+        .Accent => p.accent.color(),
+        .Alert => p.alert.color(),
+        .OnAccent => p.on_accent.color(),
+    }
+}
+
+priv fn put_text(mut v: ui.View<app.Msg>, key: str, text: str, w: f32, h: f32, f: ui.Font, color: ui.Color) {
+    let st = v.style(ui.Style { font: f, color: .Some(color), text_align: .Some(f.align) })
+    v.text_box(key, text, ui.Sizing.Fixed { pt: w }, ui.Sizing.Fixed { pt: h }, st)
+    v.decorative()
+}
+
+// The colours of the background, from the top to the bottom of the window.
+priv fn background(s: app.App, mut v: ui.View<app.Msg>) {
+    let p = s.theme.palette()
+    let bands = p.count - 1
+    let each = s.height / bands.to_f64().to_f32()
+    for i in 0..bands {
+        let from = p.stops[i]
+        let to = p.stops[i + 1]
+        let st = v.style(ui.Style {
+            bg: .Some(ui.Color.from_rgb(from, 1.0))
+            gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(from, 1.0), to: ui.Color.from_rgb(to, 1.0), vertical: true })
+        })
+        let top = std.f32.floor(i.to_f64().to_f32() * each)
+        v.col_at("band", i, layer(rect(0.0, top, s.width, each)), { mut v => v.rect("fill", fixed(s.width, std.f32.ceil(each) + 1.0, st)) })
+    }
+}
+
+priv fn panel(s: app.App, mut v: ui.View<app.Msg>, at: ui.Rect, fill: app.Rgba, radius: f32, shadow: f32, edge: f32) {
+    let p = s.theme.palette()
+    let st = v.style(ui.Style {
+        bg: .Some(fill.color())
+        radius: radius
+        border_w: edge
+        border: .Some(p.border.color())
+        shadow_blur: shadow
+        shadow_dy: shadow / 4.0
+        shadow_alpha: if shadow > 0.0 { if p.dark { 0.45 } else { 0.16 } } else { 0.0 }
+    })
+    v.rect("panel", fixed(at.w, at.h, st))
+}
+
+priv fn press_style(s: app.App, mut v: ui.View<app.Msg>, b: app.Btn) -> ui.StyleId {
+    let p = s.theme.palette()
+    let enabled = b.command.is_some()
+    let bg = ui.Color.clear()
+    let hover = if enabled { p.hover.color() } else { ui.Color.clear() }
+    let border = ui.Color.clear()
+    let edge: f32 = 0.0
+    let radius: f32 = 8.0
+    let shadow: f32 = 0.0
+    match b.style {
+        .Accent => {
+            bg = p.accent.color()
+            hover = p.accent.color().with_alpha(0.86)
+            shadow = 8.0
+        }
+        .Outlined => {
+            border = p.border.color()
+            edge = 1.0
+            bg = if b.on { p.hover.color() } else { p.field.color() }
+        }
+        .Segment => {
+            if b.on {
+                bg = p.accent.color().with_alpha(0.22)
+                border = p.accent.color()
+                edge = 1.0
+            }
+            radius = 6.0
+        }
+        .Swatch => {
+            border = if b.on { p.accent.color() } else { p.border.color() }
+            edge = if b.on { 2.5 } else { 1.0 }
+            radius = 10.0
+        }
+        .Quiet | .MenuRow => { if b.on { bg = p.hover.color() } }
+        .TreeRow => {
+            if b.on {
+                bg = p.hover.color()
+                border = p.accent.color()
+                edge = 1.0
+            }
+            radius = 6.0
+        }
+        .Check => {}
+        .Frame => {
+            hover = ui.Color.clear()
+            radius = 10.0
+        }
+    }
+    v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(hover)
+        pressed_bg: .Some(hover)
+        border_w: edge
+        border: .Some(border)
+        radius: radius
+        shadow_blur: shadow
+        shadow_dy: shadow / 4.0
+        shadow_alpha: if shadow > 0.0 { 0.25 } else { 0.0 }
+        color: .Some(ui.Color.clear())
+    })
+}
+
+priv fn swatch_face(s: app.App, mut v: ui.View<app.Msg>, b: app.Btn) {
+    let .Some(command) = b.command else { return }
+    if command is .SetTheme { theme } {
+        let p = theme.palette()
+        let st = v.style(ui.Style {
+            radius: 7.0
+            bg: .Some(ui.Color.from_rgb(p.stops[0], 1.0))
+            gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(p.stops[1], 1.0), to: ui.Color.from_rgb(p.stops[p.count - 2], 1.0), vertical: true })
+        })
+        v.col_at("face", 0, layer(rect(4.0, 4.0, 0.0, 0.0)), { mut v => v.rect("fill", fixed(b.at.w - 8.0, 26.0, st)) })
+        let ink = s.theme.palette().text.color()
+        v.col_at("name", 0, layer(rect(0.0, 33.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.text, b.at.w, 15.0, font(11.5, ui.FACE_MEDIUM, .Center), ink) })
+    }
+}
+
+// An icon and words that stay together in the middle of a button.
+priv fn pair(mut v: ui.View<app.Msg>, b: app.Btn, ink: ui.Color) {
+    let box = ui.Box.row(6.0).with_size(ui.Sizing.Fixed { pt: b.at.w }, ui.Sizing.Fixed { pt: b.at.h }).with_justify(.Center).with_align(.Center)
+    let icon = v.style(ui.Style { font: font(if b.after { 10.0 } else { 13.0 }, ICON_FACE, .Center), color: .Some(ink) })
+    let words = v.style(ui.Style { font: font(13.5, ui.FACE_REGULAR, .Left), color: .Some(ink) })
+    v.row("pair", box, { mut v =>
+        if !b.after {
+            v.text_box("icon", b.icon, ui.Sizing.Fixed { pt: 16.0 }, ui.Sizing.Fixed { pt: 16.0 }, icon)
+            v.decorative()
+        }
+        v.text_box("words", b.text, ui.Sizing.hug(), ui.Sizing.Fixed { pt: 18.0 }, words)
+        v.decorative()
+        if b.after {
+            v.text_box("icon", b.icon, ui.Sizing.Fixed { pt: 12.0 }, ui.Sizing.Fixed { pt: 14.0 }, icon)
+            v.decorative()
+        }
+    })
+}
+
+// The pieces on top of a button: icon, words, hint and check mark.
+priv fn face(s: app.App, mut v: ui.View<app.Msg>, b: app.Btn) {
+    let p = s.theme.palette()
+    if b.style == .Swatch {
+        swatch_face(s, mut v, b)
+        return
+    }
+    let ink = if b.command.is_none() {
+        p.muted.color().with_alpha(0.55)
+    } else if b.style == .Accent {
+        p.on_accent.color()
+    } else if b.accent {
+        p.accent.color()
+    } else {
+        p.text.color()
+    }
+    let w = b.at.w
+    let h = b.at.h
+    let top = std.f32.round((h - 18.0) / 2.0)
+    if b.style == .TreeRow {
+        if !b.hint.is_empty() {
+            v.col_at("hint", 0, layer(rect(w - 130.0, top + 1.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.hint, 122.0, 17.0, font(12.0, ui.FACE_REGULAR, .Right), p.muted.color()) })
+        }
+        if !b.icon.is_empty() {
+            v.col_at("icon", 0, layer(rect(4.0, top + 4.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.icon, 14.0, 12.0, font(9.0, ICON_FACE, .Center), p.muted.color()) })
+        }
+        v.col_at("text", 0, layer(rect(22.0, top, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.text, std.f32.max(w - 26.0 - if b.hint.is_empty() { 0.0 } else { 100.0 }, 4.0), 18.0, font(13.5, ui.FACE_REGULAR, .Left), ink) })
+        return
+    }
+    let row = b.style == .MenuRow
+    let text_x: f32 = 0.0
+    let text_w = w
+    let align: ui.TextAlign = .Center
+    if b.style == .Check {
+        let box_st = v.style(ui.Style {
+            radius: 4.0, border_w: 1.5,
+            border: .Some(if b.on { p.accent.color() } else { p.muted.color() }),
+            bg: .Some(if b.on { p.accent.color() } else { ui.Color.clear() }),
+        })
+        v.col_at("tick", 0, layer(rect(6.0, top + 1.0, 0.0, 0.0)), { mut v => v.rect("box", fixed(16.0, 16.0, box_st)) })
+        if b.on {
+            v.col_at("mark", 0, layer(rect(6.0, top + 2.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", "\u{e73e}", 16.0, 14.0, font(11.0, ICON_FACE, .Center), p.on_accent.color()) })
+        }
+        text_x = 28.0
+        text_w = w - 30.0
+        align = .Left
+    } else if !b.icon.is_empty() && !b.text.is_empty() && !row {
+        pair(mut v, b, ink)
+        return
+    } else if !b.icon.is_empty() {
+        let alone = b.text.is_empty()
+        let icon_x: f32 = if alone { 0.0 } else { 8.0 }
+        let icon_w: f32 = if alone { w } else { 20.0 }
+        let icon_size: f32 = if alone { 14.0 } else { 13.0 }
+        v.col_at("icon", 0, layer(rect(icon_x, top + 2.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.icon, icon_w, 16.0, font(icon_size, ICON_FACE, .Center), ink) })
+        if !alone {
+            text_x = icon_x + 26.0
+            text_w = w - text_x - 4.0
+            align = .Left
+        }
+    } else if row {
+        text_x = 34.0
+        text_w = w - 38.0
+        align = .Left
+    }
+    if !b.text.is_empty() {
+        v.col_at("text", 0, layer(rect(text_x, top, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.text, text_w, 18.0, font(13.5, ui.FACE_REGULAR, align), ink) })
+    }
+    if !b.hint.is_empty() {
+        let hint = if b.hint == ">" { ICON_RIGHT } else { b.hint.clone() }
+        let face = if b.hint == ">" { ICON_FACE } else { ui.FACE_REGULAR }
+        v.col_at("hint", 0, layer(rect(w - 110.0, top + 1.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", hint, 100.0, 17.0, font(12.0, face, .Right), p.muted.color()) })
+    }
+}
+
+priv fn button(s: app.App, mut v: ui.View<app.Msg>, b: app.Btn) {
+    let st = press_style(s, mut v, b)
+    let msg: app.Msg = if b.command is .Some(command) { .Click { command: command.clone() } } else { .Ignore }
+    v.stack("hit", fixed(b.at.w, b.at.h, ui.StyleId.none()), { mut v =>
+        v.button_box("press", b.label, ui.Sizing.Fixed { pt: b.at.w }, ui.Sizing.Fixed { pt: b.at.h }, st, msg)
+        face(s, mut v, b)
+    })
+}
+
+// A tooltip for the button just drawn, if the pointer is on it.
+priv fn hovered_tip(mut v: ui.View<app.Msg>, b: app.Btn, mut tips: Vec<app.Btn>) {
+    if b.tip.is_empty() { return }
+    let id = v.scope_id()
+    if v.hover_within(id) { tips.push(b.clone()) }
+}
+
+priv fn tooltip(s: app.App, mut v: ui.View<app.Msg>, b: app.Btn) {
+    let p = s.theme.palette()
+    let chars: u64 = 0
+    for c in b.tip.chars() { chars += 1 }
+    let w = std.f32.min(chars.to_f64().to_f32() * 6.6 + 18.0, s.width - 8.0)
+    let x = std.f32.clamp(b.at.x + (b.at.w - w) / 2.0, 4.0, std.f32.max(s.width - w - 4.0, 4.0))
+    let above = b.at.y > s.height / 2.0
+    let y = if above { b.at.y - 30.0 } else { b.at.y + b.at.h + 6.0 }
+    let st = v.style(ui.Style { bg: .Some(p.popup.color()), radius: 6.0, border_w: 1.0, border: .Some(p.border.color()), shadow_blur: 10.0, shadow_dy: 2.0, shadow_alpha: 0.3, fade_enter: true })
+    let tip_layer = v.style(ui.Style { overlay: true, blocks_input: false })
+    let box = ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, pad: pad_to(x, y), style: tip_layer }
+    v.col("tip", box, { mut v =>
+        v.stack("chip", fixed(w, 24.0, st), { mut v =>
+            v.col_at("t", 0, layer(rect(0.0, 4.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.tip, w, 17.0, font(12.0, ui.FACE_REGULAR, .Center), p.text.color()) })
+        })
+    })
+}
+
+priv fn tab_face(s: app.App, mut v: ui.View<app.Msg>, at: ui.Rect, id: u64, label: str, active: bool, dirty: bool) {
+    let p = s.theme.palette()
+    let st = v.style(ui.Style {
+        bg: .Some(if active { p.popup.color() } else { p.surface.color() })
+        hover_bg: .Some(if active { p.popup.color() } else { p.field.color() })
+        radius: 9.0
+        border_w: 1.0
+        border: .Some(if active { p.accent.color().with_alpha(0.7) } else { p.border.color() })
+        color: .Some(ui.Color.clear())
+        shadow_blur: if active { 8.0 } else { 0.0 }
+        shadow_alpha: if active { 0.2 } else { 0.0 }
+    })
+    v.stack("tab", fixed(at.w, at.h, ui.StyleId.none()), { mut v =>
+        v.button_box("press", label, ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, st, .Do { command: .Select { id } })
+        v.on_input({ move e =>
+            match move e.kind {
+                .Down { button, clicks } => {
+                    if button == .Middle { return .Send(.Do { command: .CloseTab { id } }) }
+                    if button == .Left && clicks == 2u32 { return .Send(.Do { command: .RenameStart { id } }) }
+                    .Pass
+                }
+                _ => .Pass
+            }
+        })
+        let ink = if active { p.text.color() } else { p.muted.color() }
+        let text_w = std.f32.max(at.w - 36.0, 10.0)
+        v.col_at("text", 0, layer(rect(12.0, 6.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", label, text_w, 18.0, font(13.0, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Left), ink) })
+        if dirty {
+            let dot = v.style(ui.Style { bg: .Some(p.accent.color()), radius: 2.5 })
+            v.col_at("dot", 0, layer(rect(4.0, 12.0, 0.0, 0.0)), { mut v => v.rect("d", fixed(5.0, 5.0, dot)) })
+        }
+    })
+}
+
+priv fn entry_key(entry: app.Entry) -> str {
+    match entry {
+        .Find => "find",
+        .Replace => "replace",
+        .Rename => "rename",
+        .Font => "font",
+        .Goal => "goal",
+        .Length => "length",
+        .Version => "version",
+        .Picture => "picture",
+    }
+}
+
+/// The toolkit's id of a text field, to give it the focus. `over` says it is in a popup.
+pub fn field_id(entry: app.Entry) -> ui.Id {
+    let own = ui.key(entry_key(entry))
+    // The fields of dialogs are drawn inside the layer over everything.
+    let outer = if entry == .Version || entry == .Picture { ui.key("over").child(entry_key(entry)) } else { own }
+    outer.child("box").child("field")
+}
+
+/// The toolkit's id of the editor of a document.
+pub fn editor_id(id: u64) -> ui.Id { ui.key("ed$id").child("text") }
+
+priv fn field_of(s: app.App, entry: app.Entry) -> ui.TextField {
+    match entry {
+        .Find => s.fields.find.clone(),
+        .Replace => s.fields.replace.clone(),
+        .Rename => s.fields.rename.clone(),
+        .Font => s.fields.font.clone(),
+        .Goal => s.fields.goal.clone(),
+        .Length => s.fields.length.clone(),
+        .Version => s.fields.version.clone(),
+        .Picture => s.fields.picture.clone(),
+    }
+}
+
+priv fn field(s: app.App, mut v: ui.View<app.Msg>, entry: app.Entry, at: ui.Rect, value: str, hint: str) {
+    let p = s.theme.palette()
+    // The hint is painted in the field's ink, so an empty field gets the dim one.
+    let st = v.style(ui.Style {
+        bg: .Some(p.field.color())
+        color: .Some(if value.is_empty() { p.muted.color().with_alpha(0.75) } else { p.text.color() })
+        caret_ink: .Some(p.text.color())
+        radius: 8.0
+        border_w: 1.0
+        border: .Some(p.border.color())
+        pad: ui.Insets.xy(8.0, 4.0)
+    })
+    v.stack("box", fixed(at.w, at.h, ui.StyleId.none()), { mut v =>
+        v.text_field("field", hint, field_of(s, entry), ui.FieldSpec { w: ui.Sizing.Fixed { pt: at.w }, h: ui.Sizing.Fixed { pt: at.h }, font: .Some(font(13.5, ui.FACE_REGULAR, .Left)), style: st }, { move change => app.Msg.Field { entry, change: move change } })
+        let enter: app.Command = match entry {
+            .Find => .FindNext,
+            .Replace => .Replace,
+            .Rename => .RenameCommit,
+            .Version => .NameVersion,
+            .Picture => .NamePicture,
+            _ => .Escape,
+        }
+        if entry == .Find || entry == .Replace || entry == .Rename || entry == .Version || entry == .Picture {
+            v.on_key(.Enter, ui.Mods {}, .Do { command: enter })
+        }
+        if entry == .Find { v.on_key(.Enter, ui.Mods { shift: true }, .Do { command: .FindPrevious }) }
+        v.on_key(.Escape, ui.Mods {}, .Do { command: .Escape })
+    })
+}
+
+priv fn slider(s: app.App, mut v: ui.View<app.Msg>, dial: app.Dial, at: ui.Rect, label: str, part: f32, enabled: bool) {
+    let p = s.theme.palette()
+    let w = at.w - 16.0
+    let filled = if enabled { p.accent.color() } else { p.muted.color().with_alpha(0.4) }
+    let track = v.style(ui.Style { bg: .Some(p.border.color()), radius: 2.0 })
+    let done = v.style(ui.Style { bg: .Some(filled), radius: 2.0 })
+    let knob = v.style(ui.Style { bg: .Some(filled), radius: 8.0, border_w: 2.0, border: .Some(p.popup.color()), shadow_blur: 4.0, shadow_alpha: 0.3 })
+    let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) })
+    let width = at.w
+    let x = std.f32.clamp(part, 0.0, 1.0) * w
+    v.stack("slider", fixed(at.w, at.h, ui.StyleId.none()), { mut v =>
+        v.col_at("track", 0, layer(rect(8.0, 9.0, 0.0, 0.0)), { mut v => v.rect("r", fixed(w, 4.0, track)) })
+        v.col_at("done", 0, layer(rect(8.0, 9.0, 0.0, 0.0)), { mut v => v.rect("r", fixed(x, 4.0, done)) })
+        v.col_at("knob", 0, layer(rect(x, 3.0, 0.0, 0.0)), { mut v => v.rect("r", fixed(16.0, 16.0, knob)) })
+        v.button_box("grab", label, ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, hit, .Ignore)
+        if enabled {
+            v.on_input({ move e =>
+                let share = (e.x - 8.0) / std.f32.max(width - 16.0, 1.0)
+                match move e.kind {
+                    .Down { button: _, clicks: _ } => .Send(.Slide { dial, at: share, press: .Down })
+                    .Move => .Send(.Slide { dial, at: share, press: .Move })
+                    .Up => .Send(.Slide { dial, at: share, press: .Up })
+                    _ => .Pass
+                }
+            })
+        }
+    })
+}
+
+// Speeding up and slowing down, as the Motion window shows it.
+priv fn curve(s: app.App, mut v: ui.View<app.Msg>, at: ui.Rect) {
+    let p = s.theme.palette()
+    let motion = s.settings.motion
+    let peak: f64 = 0.0001
+    let speeds: Vec<f64> = []
+    for i in 0..81u64 {
+        let y = motion.speed(i.to_f64() / 80.0)
+        peak = std.f64.max(peak, y)
+        speeds.push(y)
+    }
+    let st = v.style(ui.Style { bg: .Some(p.field.color()), radius: 8.0, border_w: 1.0, border: .Some(p.border.color()) })
+    let ink = p.accent.color()
+    v.stack("curve", fixed(at.w, at.h, st), { mut v =>
+        for i in 0..80u64 {
+            let x0 = 8.0 + i.to_f64().to_f32() / 80.0 * (at.w - 16.0)
+            let y0 = at.h - 6.0 - (speeds[i] / peak).to_f32() * (at.h - 14.0)
+            let y1 = at.h - 6.0 - (speeds[i + 1] / peak).to_f32() * (at.h - 14.0)
+            let top = std.f32.min(y0, y1)
+            let dot = v.style(ui.Style { bg: .Some(ink), radius: 1.0 })
+            v.col_at("p", i, layer(rect(x0, top, 0.0, 0.0)), { mut v => v.rect("r", fixed((at.w - 16.0) / 80.0 + 0.5, std.f32.abs(y1 - y0) + 2.0, dot)) })
+        }
+    })
+}
+
+priv fn tomato(mut v: ui.View<app.Msg>, at: ui.Rect) {
+    let body = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xe0402f, 1.0)), radius: at.w / 2.0, gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0xf2664f, 1.0), to: ui.Color.from_rgb(0xc42c22, 1.0), vertical: true }) })
+    let leaf = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x3f9b46, 1.0)), radius: 2.0 })
+    v.stack("tomato", fixed(at.w, at.h, ui.StyleId.none()), { mut v =>
+        v.col_at("body", 0, layer(rect(1.0, 3.0, 0.0, 0.0)), { mut v => v.rect("r", fixed(at.w - 2.0, at.h - 3.0, body)) })
+        v.col_at("leaf", 0, layer(rect(at.w / 2.0 - 5.0, 2.0, 0.0, 0.0)), { mut v => v.rect("r", fixed(10.0, 3.5, leaf)) })
+        v.col_at("stem", 0, layer(rect(at.w / 2.0 - 1.0, 0.0, 0.0, 0.0)), { mut v => v.rect("r", fixed(2.5, 4.0, leaf)) })
+    })
+}
+
+priv fn divider(s: app.App, mut v: ui.View<app.Msg>, at: ui.Rect, stacked: bool) {
+    let p = s.theme.palette()
+    let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.accent.color().with_alpha(0.45)), color: .Some(ui.Color.clear()), radius: 4.0 })
+    let x = at.x
+    let y = at.y
+    v.button_box("divider", "Resize panes", ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, hit, .Ignore)
+    v.on_input({ move e =>
+        match move e.kind {
+            .Down { button: _, clicks } => if clicks == 2u32 { .Send(.Do { command: .EqualPanes }) } else { .Send(.Divide { x: x + e.x, y: y + e.y, press: .Down }) }
+            .Move => .Send(.Divide { x: x + e.x, y: y + e.y, press: .Move })
+            .Up => .Send(.Divide { x: x + e.x, y: y + e.y, press: .Up })
+            _ => .Pass
+        }
+    })
+}
+
+// The draggable edge of the file tree.
+priv fn edge_handle(s: app.App, mut v: ui.View<app.Msg>, at: ui.Rect) {
+    let p = s.theme.palette()
+    let hit = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(p.accent.color().with_alpha(0.45)), color: .Some(ui.Color.clear()), radius: 4.0 })
+    let x = at.x
+    v.button_box("edge", "Resize the file tree", ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, hit, .Ignore)
+    v.on_input({ move e =>
+        match move e.kind {
+            .Down { button: _, clicks: _ } => .Send(.TreeEdge { x: x + e.x, press: .Down })
+            .Move => .Send(.TreeEdge { x: x + e.x, press: .Move })
+            .Up => .Send(.TreeEdge { x: x + e.x, press: .Up })
+            _ => .Pass
+        }
+    })
+}
+
+// An image inside a box that cuts off what reaches out of it. The toolkit has no negative
+// padding, so an image larger than the box is laid out small enough to fit, scaled up about the
+// point that leaves the wanted part inside.
+priv fn picture(mut v: ui.View<app.Msg>, key: u64, clip: ui.Rect, place: ui.Rect, id: ui.ImageId) {
+    let grow = std.f32.max(std.f32.max(place.w / clip.w, place.h / clip.h), 1.0)
+    let w = place.w / grow
+    let h = place.h / grow
+    let across = place.x - clip.x
+    let down = place.y - clip.y
+    let ax = if across < 0.0 && place.w > w { std.f32.min((0.0 - across) / (place.w - w), 1.0) } else { 0.0 }
+    let ay = if down < 0.0 && place.h > h { std.f32.min((0.0 - down) / (place.h - h), 1.0) } else { 0.0 }
+    let cut = v.style(ui.Style { clip_children: true, radius: 4.0 })
+    let zoomed = v.style(ui.Style { scale: grow, anchor_x: ax, anchor_y: ay })
+    v.col_at("picture", key, layer(clip), { mut v =>
+        v.col("clip", fixed(clip.w, clip.h, cut), { mut v =>
+            let pad = ui.Insets { left: std.f32.max(across, 0.0), top: std.f32.max(down, 0.0), right: 0.0, bottom: 0.0, specified: true }
+            v.col("at", ui.Box { w: ui.Sizing.Fixed { pt: clip.w }, h: ui.Sizing.Fixed { pt: clip.h }, pad }, { mut v =>
+                v.col("zoom", fixed(w, h, zoomed), { mut v => v.image("image", ui.Size { w, h }, id) })
+            })
+        })
+    })
+}
+
+// The wheel zooms an image and dragging moves it.
+priv fn picture_back(mut v: ui.View<app.Msg>, at: ui.Rect, label: str) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) })
+    let x = at.x
+    let y = at.y
+    v.button_box("back", label, ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, clear, .Ignore)
+    v.on_input({ move e =>
+        match move e.kind {
+            .Down { button: _, clicks: _ } => .Send(.PictureDrag { x: x + e.x, y: y + e.y, press: .Down })
+            .Move => .Send(.PictureDrag { x: x + e.x, y: y + e.y, press: .Move })
+            .Up => .Send(.PictureDrag { x: x + e.x, y: y + e.y, press: .Up })
+            .Wheel { dx: _, dy, precise: _ } => .Send(.PictureWheel { x: x + e.x, y: y + e.y, dy })
+            _ => .Pass
+        }
+    })
+}
+
+// The tree of versions takes the arrow keys and the wheel.
+priv fn version_back(mut v: ui.View<app.Msg>, at: ui.Rect) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) })
+    v.col("versiontree", layer(at), { mut v =>
+        v.button_box("back", "Version tree", ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, clear, .Ignore)
+        v.on_key(.Up, ui.Mods {}, .Do { command: .VersionStep { down: false } })
+        v.on_key(.Down, ui.Mods {}, .Do { command: .VersionStep { down: true } })
+        v.on_key(.Escape, ui.Mods {}, .Do { command: .Escape })
+        v.on_input({ move e =>
+            match move e.kind {
+                .Wheel { dx: _, dy, precise: _ } => .Send(.ScrollVersions { rows: if dy > 0.0 { 3i64 } else { -3i64 } })
+                _ => .Pass
+            }
+        })
+    })
+}
+
+// The tree takes the keys and the wheel; its rows lie on top.
+priv fn tree_back(mut v: ui.View<app.Msg>, at: ui.Rect) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) })
+    v.col("tree", layer(at), { mut v =>
+        v.button_box("back", "File tree", ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, clear, .Ignore)
+        v.on_key(.Up, ui.Mods {}, .Do { command: .TreeKey { key: .Up } })
+        v.on_key(.Down, ui.Mods {}, .Do { command: .TreeKey { key: .Down } })
+        v.on_key(.Left, ui.Mods {}, .Do { command: .TreeKey { key: .Left } })
+        v.on_key(.Right, ui.Mods {}, .Do { command: .TreeKey { key: .Right } })
+        v.on_key(.Enter, ui.Mods {}, .Do { command: .TreeKey { key: .Open } })
+        v.on_key(.Escape, ui.Mods {}, .Do { command: .Escape })
+        v.on_input({ move e =>
+            match move e.kind {
+                .Wheel { dx: _, dy, precise: _ } => .Send(.ScrollTree { rows: if dy > 0.0 { 3i64 } else { -3i64 } })
+                _ => .Pass
+            }
+        })
+    })
+}
+
+priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips: Vec<app.Btn>) {
+    let p = s.theme.palette()
+    match it {
+        .Panel { at, fill, radius, shadow, edge } => v.col_at("panel", i, layer(at), { mut v => panel(s, mut v, at, fill, radius, shadow, edge) })
+        .Words { at, text, size, ink, align, bold, face: _ } => {
+            let weight = if bold { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+            let how: ui.TextAlign = if align == 2u8 { .Right } else if align == 1u8 { .Center } else { .Left }
+            let color = ink_color(p, ink)
+            if align == 3u8 {
+                // Wrapped text.
+                let st = v.style(ui.Style { font: font(size, weight, .Left), color: .Some(color) })
+                v.col_at("words", i, layer(at), { mut v => v.text_box("t", text, ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, st) })
+            } else {
+                v.col_at("words", i, layer(at), { mut v => put_text(mut v, "t", text, at.w, at.h, font(size, weight, how), color) })
+            }
+        }
+        .Press { button: b } => v.col_at("btn", i, layer(b.at), { mut v =>
+            button(s, mut v, b)
+            // The rows lie over the list, so they pass the wheel on.
+            if b.command is .Some(command) && command is .TreeClick { path: _ } {
+                v.on_input({ move e =>
+                    match move e.kind {
+                        .Wheel { dx: _, dy, precise: _ } => .Send(.ScrollTree { rows: if dy > 0.0 { 3i64 } else { -3i64 } })
+                        _ => .Pass
+                    }
+                })
+            }
+            if b.command is .Some(command) && command is .SelectVersion { id: _ } {
+                v.on_input({ move e =>
+                    match move e.kind {
+                        .Wheel { dx: _, dy, precise: _ } => .Send(.ScrollVersions { rows: if dy > 0.0 { 3i64 } else { -3i64 } })
+                        _ => .Pass
+                    }
+                })
+            }
+            if b.command is .Some(command) && command is .PickFont { name: _ } {
+                v.on_input({ move e =>
+                    match move e.kind {
+                        .Wheel { dx: _, dy, precise: _ } => .Send(.ScrollFonts { rows: if dy > 0.0 { 3i64 } else { -3i64 } })
+                        _ => .Pass
+                    }
+                })
+            }
+            hovered_tip(mut v, b, mut tips)
+        })
+        .TabFace { at, id, label, tip, active, dirty } => v.col_at("tabs", id, layer(at), { mut v =>
+            tab_face(s, mut v, at, id, label, active, dirty)
+            hovered_tip(mut v, app.Btn { at, label: "", tip: tip.clone(), command: .None }, mut tips)
+        })
+        .Field { entry: _, at: _, value: _, hint: _, label: _ } => {}
+        .Slider { dial, at, label, part, enabled } => v.col_at("slide", i, layer(at), { mut v => slider(s, mut v, dial, at, label, part, enabled) })
+        .Text { tab: _, at: _ } => {}
+        .Divider { at, stacked } => v.col_at("div", i, layer(at), { mut v => divider(s, mut v, at, stacked) })
+        .Tree { at: _ } => {}
+        .VersionTree { at: _ } => {}
+        .Picture { clip: _, place: _, image: _ } => {}
+        .PictureArea { at: _, label: _ } => {}
+        .Version { at: _ } => {}
+        .Edge { at } => v.col_at("edge", i, layer(at), { mut v => edge_handle(s, mut v, at) })
+        .Curve { at } => v.col_at("curvew", i, layer(at), { mut v => curve(s, mut v, at) })
+        .Tomato { at } => v.col_at("tom", i, layer(at), { mut v => tomato(mut v, at) })
+        .Wheel { at } => {
+            let st = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+            v.col_at("wheel", i, layer(at), { mut v =>
+                v.rect("r", fixed(at.w, at.h, st))
+                v.on_input({ move e =>
+                    match move e.kind {
+                        .Wheel { dx: _, dy, precise: _ } => .Send(.ScrollFonts { rows: if dy > 0.0 { 3i64 } else { -3i64 } })
+                        _ => .Pass
+                    }
+                })
+            })
+        }
+    }
+}
+
+pub fn draw(s: app.App, mut v: ui.View<app.Msg>) {
+    let screen = s.screen()
+    let tips: Vec<app.Btn> = []
+    background(s, mut v)
+    for i in 0..screen.base.len() {
+        match screen.base[i] {
+            .Text { tab, at } => {
+                let id = s.tabs[tab].doc.id
+                let look = s.editor_look()
+                v.col("ed$id", layer(at), { mut v =>
+                    editor.view(s.tabs[tab].ed, "text", look, mut v, { move input => app.Msg.Edit { id, input } })
+                })
+            }
+            .Field { entry, at, value, hint, label: _ } => {
+                v.col(entry_key(entry), layer(at), { mut v => field(s, mut v, entry, at, value, hint) })
+            }
+            .Picture { clip, place, image } => {
+                if image is .Some(id) { picture(mut v, i, clip, place, id) }
+            }
+            .PictureArea { at, label } => v.col("picturearea", layer(at), { mut v => picture_back(mut v, at, label) })
+            .Tree { at } => tree_back(mut v, at)
+            .VersionTree { at } => version_back(mut v, at)
+            .Version { at } => {
+                if s.versions is .Some(pane) {
+                    let look = s.editor_look()
+                    v.col("version", layer(at), { mut v =>
+                        editor.view(pane.reader, "text", look, mut v, { move input => app.Msg.Version { input } })
+                    })
+                }
+            }
+            _ => item(s, mut v, screen.base[i], i, mut tips)
+        }
+    }
+    if screen.over.len() > 0 {
+        let style = v.style(ui.Style { overlay: true, blocks_input: false, fade_enter: true, fade_exit: true, enter_dy: 8.0 })
+        let shade = if screen.modal { ui.Color.from_rgb(0x000000, 0.35) } else { ui.Color.clear() }
+        let back = v.style(ui.Style { bg: .Some(shade), color: .Some(ui.Color.clear()) })
+        let msg: app.Msg = if screen.dismiss { .Do { command: .Show { menu: .None } } } else { .Ignore }
+        // Tooltips of what is now covered go away.
+        tips = []
+        v.stack("over", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, style }, { mut v =>
+            v.button_box("backdrop", "Close popup", ui.Sizing.Fill, ui.Sizing.Fill, back, msg)
+            for i in 0..screen.over.len() {
+                match screen.over[i] {
+                    .Field { entry, at, value, hint, label: _ } => {
+                        v.col(entry_key(entry), layer(at), { mut v => field(s, mut v, entry, at, value, hint) })
+                    }
+                    _ => item(s, mut v, screen.over[i], i, mut tips)
+                }
+            }
+        })
+    }
+    if !s.notice.is_empty() {
+        let p = s.theme.palette()
+        let chars: u64 = 0
+        for c in s.notice.chars() { chars += 1 }
+        let w = std.f32.min(chars.to_f64().to_f32() * 8.0 + 36.0, s.width - 16.0)
+        let st = v.style(ui.Style { bg: .Some(p.popup.color()), radius: 17.0, border_w: 1.0, border: .Some(p.border.color()), shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.3, fade_enter: true, fade_exit: true, enter_dy: -10.0 })
+        let top = v.style(ui.Style { overlay: true, blocks_input: false })
+        let at_y: f32 = if s.zen { 24.0 } else { 40.0 + s.search_height() }
+        v.col("notice", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, pad: pad_to((s.width - w) / 2.0, at_y), style: top }, { mut v =>
+            v.stack("chip", fixed(w, 34.0, st), { mut v =>
+                v.col_at("t", 0, layer(rect(0.0, 7.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", s.notice, w, 21.0, font(15.0, ui.FACE_MEDIUM, .Center), p.text.color()) })
+            })
+        })
+    }
+    for tip in tips { tooltip(s, mut v, tip) }
+    for shortcut in shortcuts() {
+        if s.dialog.is_some() && !(shortcut.command is .Escape) { continue }
+        v.key(shortcut.key, shortcut.mods, .Do { command: shortcut.command.clone() })
+    }
+}

@@ -1,0 +1,148 @@
+namespace win
+
+// The application's own window. All positions are physical pixels, so they mean the same at
+// every DPI.
+
+const STYLE_INDEX: i32 = -16i32
+/// WS_CAPTION. The resize frame stays.
+const CAPTION: u64 = 12582912u64
+/// WS_THICKFRAME. The toolkit's window loses it only in full screen.
+const FRAME: u64 = 262144u64
+
+pub fn find_own_window(title: str) -> Option<win.Hwnd> needs { win.Api } {
+    if win.has_nul(title) { return .None }
+    let class = win.wide("BloodUiWindowClass")
+    let name = win.wide(title)
+    let own = win.Api.process_id()
+    let after = 0u64
+    loop {
+        after = win.Api.find_window_ex(0u64, after, class.view_of(), name.view_of())
+        if after == 0u64 { break }
+        let pid = 0u32
+        let _ = win.Api.window_process(after, mut pid)
+        if pid == own { return .Some(win.Hwnd.from_raw(after)) }
+    }
+    .None
+}
+
+fn failed(op: str) -> win.Error needs { win.Api } {
+    let code = win.Api.last_error().to_u64()
+    win.Error.Failed { op: op.clone(), code }
+}
+
+fn zero_rect() -> win.Rect { win.Rect { left: 0i32, top: 0i32, right: 0i32, bottom: 0i32 } }
+
+fn zero_point() -> win.Point { win.Point { x: 0i32, y: 0i32 } }
+
+fn empty_placement() -> win.WindowPlacement {
+    win.WindowPlacement { length: 44u32, flags: 0u32, show: 0u32, min: zero_point(), max: zero_point(), normal: zero_rect() }
+}
+
+fn read_window_placement(hwnd: u64) -> win.WindowPlacement needs { win.Api } fails { win.Error } {
+    let wp = empty_placement()
+    if win.Api.get_placement(hwnd, mut wp) == 0i32 { fail failed("GetWindowPlacement") }
+    wp
+}
+
+/// The toolkit saves the window's style and place when it goes full screen and puts them back
+/// afterwards. Changing them meanwhile would be undone, or worse, would be kept.
+fn refuse_full_screen(hwnd: u64) -> () needs { win.Api } fails { win.Error } {
+    if win.Api.is_window(hwnd) == 0i32 { fail win.Error.Missing }
+    if (win.Api.get_long(hwnd, STYLE_INDEX) & FRAME) == 0u64 { fail win.Error.Refused { why: "full screen" } }
+}
+
+/// The size and position when not maximised, and whether it is maximised. A minimised window
+/// reports what it would be restored to. Refused in full screen: keep the last answer.
+pub fn window_placement(window: win.Hwnd) -> win.Placement needs { win.Api } fails { win.Error } {
+    refuse_full_screen(window.raw)?
+    let wp = read_window_placement(window.raw)?
+    // SW_SHOWMAXIMIZED, or SW_SHOWMINIMIZED with WPF_RESTORETOMAXIMIZED.
+    let maximized = wp.show == 3u32 || (wp.show == 2u32 && (wp.flags & 2u32) != 0u32)
+    win.Placement {
+        x: wp.normal.left,
+        y: wp.normal.top,
+        width: wp.normal.right - wp.normal.left,
+        height: wp.normal.bottom - wp.normal.top,
+        maximized,
+    }
+}
+
+fn on_some_monitor(stored: win.Placement) -> bool needs { win.Api } {
+    if !win.sane_size(stored) || !win.sane_position(stored) { return false }
+    let strip = win.title_strip(stored)
+    // MONITOR_DEFAULTTONULL
+    let monitor = win.Api.monitor_from_rect(strip, 0u32)
+    if monitor == 0u64 { return false }
+    let info = win.MonitorInfo { size: 40u32, monitor: zero_rect(), work: zero_rect(), flags: 0u32 }
+    if win.Api.monitor_info(monitor, mut info) == 0i32 { return false }
+    // The stored numbers are workspace coordinates, so compare with the whole monitor: a
+    // taskbar at the top must not make a valid position look lost.
+    win.reachable(strip, info.monitor)
+}
+
+pub fn restore_window_placement(window: win.Hwnd, stored: win.Placement) -> () needs { win.Api } fails { win.Error } {
+    refuse_full_screen(window.raw)?
+    let wp = read_window_placement(window.raw)?
+    wp.normal = win.planned(stored, wp.normal, on_some_monitor(stored))
+    wp.show = if stored.maximized { 3u32 } else { 1u32 }
+    wp.flags = 0u32
+    let before = win.Api.window_dpi(window.raw)
+    if win.Api.set_placement(window.raw, wp) == 0i32 { fail failed("SetWindowPlacement") }
+    // Moving to a monitor with another DPI makes Windows rescale the window, so set it again.
+    if win.Api.window_dpi(window.raw) != before {
+        if win.Api.set_placement(window.raw, wp) == 0i32 { fail failed("SetWindowPlacement") }
+    }
+}
+
+pub fn title_bar_visible(window: win.Hwnd) -> bool needs { win.Api } {
+    (win.Api.get_long(window.raw, STYLE_INDEX) & CAPTION) == CAPTION
+}
+
+/// Hides or shows the native title bar, for zen mode in a window. The window stays resizable.
+/// Refused in full screen: call again after leaving it.
+pub fn set_window_title_bar(window: win.Hwnd, visible: bool) -> () needs { win.Api } fails { win.Error } {
+    refuse_full_screen(window.raw)?
+    let style = win.Api.get_long(window.raw, STYLE_INDEX)
+    let wanted = if visible { style | CAPTION } else { style - (style & CAPTION) }
+    if wanted == style { return }
+    let _ = win.Api.set_long(window.raw, STYLE_INDEX, wanted)
+    // SWP_NOSIZE, NOMOVE, NOZORDER, NOACTIVATE, FRAMECHANGED
+    if win.Api.set_position(window.raw, 0u64, 0i32, 0i32, 0i32, 0i32, 55u32) == 0i32 { fail failed("SetWindowPos") }
+}
+
+/// Dark or light caption buttons, and caption and title text colours as `0xRRGGBB`. The
+/// colours need Windows 11. Returns false if Windows refused any of it.
+pub fn set_window_colors(window: win.Hwnd, dark: bool, background: u32, text: u32) -> bool needs { win.Api } {
+    let mode: u32 = if dark { 1u32 } else { 0u32 }
+    // DWMWA_USE_IMMERSIVE_DARK_MODE
+    let ok = win.Api.dwm_set(window.raw, 20u32, mut mode, 4u32) == 0i32
+    let caption = win.colorref(background)
+    // DWMWA_CAPTION_COLOR
+    if win.Api.dwm_set(window.raw, 35u32, mut caption, 4u32) != 0i32 { ok = false }
+    let ink = win.colorref(text)
+    // DWMWA_TEXT_COLOR
+    if win.Api.dwm_set(window.raw, 36u32, mut ink, 4u32) != 0i32 { ok = false }
+    ok
+}
+
+pub fn window_pointer(window: win.Hwnd) -> Option<win.Pointer> needs { win.Api } {
+    let point = zero_point()
+    if win.Api.cursor_position(mut point) == 0i32 { return .None }
+    let under = win.Api.window_at(point)
+    // GA_ROOT
+    let same = under != 0u64 && win.Api.ancestor(under, 2u32) == window.raw
+    if win.Api.to_client(window.raw, mut point) == 0i32 { return .None }
+    let rect = zero_rect()
+    if win.Api.client_rect(window.raw, mut rect) == 0i32 { return .None }
+    .Some(win.Pointer {
+        x: point.x,
+        y: point.y,
+        width: rect.right,
+        height: rect.bottom,
+        dpi: win.Api.window_dpi(window.raw),
+        over: same,
+        // VK_CONTROL; the high bit means held down.
+        ctrl: win.Api.key_state(0x11i32) < 0i16,
+        active: win.Api.active_window() == window.raw,
+    })
+}

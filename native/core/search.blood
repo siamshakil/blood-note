@@ -1,0 +1,306 @@
+namespace core.search
+
+/// How the query is read.
+@derive(Copy, Eq, Show)
+pub enum Mode {
+    Plain
+    Wildcard
+    Regex
+}
+
+// What `regex` was made from.
+struct Made {
+    query: str
+    mode: Mode
+    match_case: bool
+}
+
+/// Find and replace. Every mode is turned into a regular expression.
+pub struct Search {
+    pub query: str
+    pub replacement: str
+    pub mode: Mode
+    pub match_case: bool
+    // Byte ranges in the searched text, in order.
+    priv matches: Vec<core.TextRange>
+    priv current: u64
+    // The match at or after this byte offset is the current one.
+    priv anchor: u64
+    priv regex: Option<regex.Matcher>
+    priv error: Option<str>
+    priv pattern: Option<Made>
+    // What `matches` was made from.
+    priv searched_text: Option<str>
+}
+
+/// A search with nothing to look for.
+pub fn Search.new() -> Search {
+    Search {
+        query: "",
+        replacement: "",
+        mode: .Plain,
+        match_case: false,
+        matches: [],
+        current: 0,
+        anchor: 0,
+        regex: .None,
+        error: .None,
+        pattern: .None,
+        searched_text: .None,
+    }
+}
+
+/// The text of every match, one per line.
+pub fn Search.matched_text(mut s: Search, text: str) -> str {
+    s.refresh(text)
+    let out: str = ""
+    let first = true
+    for m in s.matches {
+        if !first { out.push("\n") }
+        first = false
+        out.push(text[m.start..m.end])
+    }
+    out
+}
+
+/// Brings the matches up to date. Cheap if nothing changed.
+pub fn Search.refresh(mut s: Search, text: str) {
+    let same = false
+    if s.pattern is .Some(made) {
+        same = made.query == s.query && made.mode == s.mode && made.match_case == s.match_case
+    }
+    if !same {
+        s.pattern = .Some(Made { query: s.query.clone(), mode: s.mode, match_case: s.match_case })
+        compile(mut s)
+    } else if s.searched_text is .Some(searched) && searched == text {
+        return
+    }
+    s.searched_text = .Some(text.clone())
+    let found: Vec<core.TextRange> = []
+    if s.regex is .Some(matcher) {
+        let spans = regex.find_all(matcher, text)
+        for span in spans.view_of() {
+            // Empty matches, as from `a*`, can be neither seen nor sensibly replaced.
+            if span.hi > span.lo { found.push(core.TextRange { start: span.lo, end: span.hi }) }
+        }
+    }
+    s.matches = move found
+    go_to_anchor(mut s)
+}
+
+// The words TempoWriter shows for what Blood's compiler says.
+priv fn short_error(why: str) -> str {
+    if why == "a group needs `)`" { return "unclosed group" }
+    if why == "an unclosed character class" { return "unclosed character class" }
+    if why == "an unmatched `)`" { return "unopened group" }
+    if why == "a repetition has nothing before it to repeat" { return "repetition operator missing expression" }
+    if why == "a repetition bound needs `}`" { return "unclosed counted repetition" }
+    if why == "an unknown escape" { return "unrecognized escape sequence" }
+    "$why"
+}
+
+priv fn compile(mut s: Search) {
+    s.regex = .None
+    s.error = .None
+    if s.query.is_empty() { return }
+    let pattern: str = if s.match_case { "(?m)" } else { "(?mi)" }
+    match s.mode {
+        .Plain => { push_escaped(mut pattern, s.query) },
+        .Wildcard => { push_wildcard(mut pattern, s.query) },
+        .Regex => { pattern.push(s.query) },
+    }
+    try {
+        let matcher = regex.Matcher.compile(pattern, regex.CompileOptions { budget: .Runtime })?
+        s.regex = .Some(move matcher)
+    } catch {
+        regex.Refused { why, .. } => { s.error = .Some(short_error(why)) }
+    }
+}
+
+priv fn is_meta(c: str) -> bool {
+    r"\.+*?()|[]{}^$#&-~".contains(c)
+}
+
+priv fn push_escaped(mut out: str, text: str) {
+    let at: u64 = 0
+    while at < text.len() {
+        let end = at + std.text.decode_char(text, at).len
+        let c: str = text[at..end]
+        if is_meta(c) { out.push("\\") }
+        out.push(c)
+        at = end
+    }
+}
+
+// `?` is any one character and `*` any characters, never crossing a line end.
+// At the start or end of the pattern, `*` stands for the rest of the word.
+priv fn push_wildcard(mut out: str, pattern: str) {
+    let at: u64 = 0
+    while at < pattern.len() {
+        let end = at + std.text.decode_char(pattern, at).len
+        let c: str = pattern[at..end]
+        if c == "*" {
+            if at == 0 || end == pattern.len() {
+                out.push(r"\S*")
+            } else {
+                out.push(r"[^\n]*?")
+            }
+        } else if c == "?" {
+            out.push(r"[^\n]")
+        } else {
+            push_escaped(mut out, c)
+        }
+        at = end
+    }
+}
+
+/// Why the query is not a regular expression, if it is not.
+pub fn Search.error(s: Search) -> Option<str> { s.error.clone() }
+
+/// The byte ranges of the matches, in order.
+pub fn Search.matches(s: Search) -> view Vec<core.TextRange> from { s } { s.matches }
+
+/// Index of the current match in `matches`.
+pub fn Search.current(s: Search) -> u64 { s.current }
+
+/// The current match, if there is any.
+pub fn Search.current_match(s: Search) -> Option<core.TextRange> {
+    if s.current < s.matches.len() { return .Some(s.matches[s.current]) }
+    .None
+}
+
+/// Makes the first match at or after `offset` the current one.
+pub fn Search.set_anchor(mut s: Search, offset: u64) {
+    s.anchor = offset
+    go_to_anchor(mut s)
+}
+
+priv fn go_to_anchor(mut s: Search) {
+    let index: u64 = 0
+    let high = s.matches.len()
+    while index < high {
+        let middle = index + (high - index) / 2
+        if s.matches[middle].start < s.anchor {
+            index = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    s.current = if index < s.matches.len() { index } else { 0 }
+}
+
+/// Moves to the next or previous match, going around at the ends.
+pub fn Search.step(mut s: Search, forward: bool) {
+    let count = s.matches.len()
+    if count > 0 {
+        let step: u64 = if forward { 1 } else { count - 1 }
+        s.current = (s.current + step) % count
+        s.anchor = s.matches[s.current].start
+    }
+}
+
+/// The new text after replacing one match, and the offset after the replacement.
+pub struct Replaced {
+    pub text: str
+    pub end: u64
+}
+
+/// Replaces the current match.
+pub fn Search.replace_current(mut s: Search, text: str) -> Option<Replaced> {
+    s.refresh(text)
+    let .Some(range) = s.current_match() else { return .None }
+    let new = expand(s, text, range)
+    let end = range.start + new.len()
+    let out: str = "${text[0..range.start]}"
+    out.push(new)
+    out.push(text[range.end..text.len()])
+    .Some(Replaced { text: out, end })
+}
+
+/// Replaces every match. Returns nothing if there are none.
+pub fn Search.replace_all(mut s: Search, text: str) -> Option<str> {
+    s.refresh(text)
+    if s.matches.is_empty() { return .None }
+    let out: str = ""
+    let done: u64 = 0
+    for range in s.matches {
+        out.push(text[done..range.start])
+        out.push(expand(s, text, range))
+        done = range.end
+    }
+    out.push(text[done..text.len()])
+    .Some(out)
+}
+
+// In regex mode, fills in `$1` or `${name}` and understands `\n` and `\t`.
+priv fn expand(s: Search, text: str, range: core.TextRange) -> str {
+    if s.mode != .Regex { return s.replacement.clone() }
+    let .Some(matcher) = s.regex else { return s.replacement.clone() }
+    let .Some(captures) = matcher.captures_at(text, range.start) else { return s.replacement.clone() }
+    let template = s.replacement.replace("\\n", "\n").replace("\\t", "\t")
+    fill(matcher, captures, template, text)
+}
+
+priv fn is_name_byte(b: u8) -> bool {
+    std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b == '_'
+}
+
+priv fn push_group(mut out: str, matcher: regex.Matcher, captures: regex.Captures, name: str, text: str) {
+    let span: Option<regex.Span> = .None
+    let number = std.num.parse_u64(name) catch { std.Malformed {..} => { std.u64.MAX }
+        std.Overflow {..} => { std.u64.MAX } }
+    if number != std.u64.MAX {
+        if number < captures.len() { span = captures.get(number) }
+    } else if matcher.capture_index(name) is .Some(index) {
+        span = captures.get(index)
+    }
+    if span is .Some(found) { out.push(text[found.lo..found.hi]) }
+}
+
+// Fills the groups into the template: `$$`, `$name` with the longest name, and `${name}`.
+priv fn fill(matcher: regex.Matcher, captures: regex.Captures, template: str, text: str) -> str {
+    let out: str = ""
+    let done: u64 = 0
+    let at: u64 = 0
+    while at < template.len() {
+        if template.byte(at) != '$' {
+            at += 1
+            continue
+        }
+        out.push(template[done..at])
+        done = at
+        let next = at + 1
+        if next < template.len() && template.byte(next) == '$' {
+            out.push("$$")
+            at += 2
+            done = at
+            continue
+        }
+        let start = next
+        let braced = next < template.len() && template.byte(next) == '{'
+        if braced { start += 1 }
+        let end = start
+        while end < template.len() {
+            let b = template.byte(end)
+            if braced && b == '}' { break }
+            if !braced && !is_name_byte(b) { break }
+            end += 1
+        }
+        let after = end
+        if braced {
+            if end >= template.len() {
+                at = next
+                continue
+            }
+            after = end + 1
+        } else if end == start {
+            at = next
+            continue
+        }
+        push_group(mut out, matcher, captures, template[start..end], text)
+        at = after
+        done = after
+    }
+    out.push(template[done..template.len()])
+    out
+}

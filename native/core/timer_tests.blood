@@ -1,0 +1,121 @@
+namespace core.timer
+
+priv fn after(start: u64, secs: u64) -> u64 { start + secs * SECOND }
+
+const T0: u64 = 5_000_000_000
+
+test "counts up and excludes paused time" {
+    let t = Timer.new()
+    t.toggle(T0)
+    assert t.display(after(T0, 65)) == "00:01:05"
+    t.toggle(after(T0, 65))
+    assert t.is_paused()
+    assert t.display(after(T0, 500)) == "00:01:05"
+    t.toggle(after(T0, 500))
+    assert t.display(after(T0, 510)) == "00:01:15"
+}
+
+test "reset stops and clears" {
+    let t = Timer.new()
+    t.toggle(T0)
+    t.reset()
+    assert !t.is_running()
+    assert t.display(after(T0, 10)) == "00:00:00"
+}
+
+test "countdown finishes once then restarts" {
+    let t = Timer.new()
+    t.set_mode(.CountDown)
+    t.set_target_seconds(60)
+    assert t.display(T0) == "00:01:00"
+    t.toggle(T0)
+    assert !t.tick(after(T0, 59))
+    assert t.display(after(T0, 59)) == "00:00:01"
+    assert t.tick(after(T0, 61))
+    assert !t.tick(after(T0, 62))
+    assert t.is_finished()
+    assert t.display(after(T0, 62)) == "00:00:00"
+    t.toggle(after(T0, 70))
+    assert t.display(after(T0, 70)) == "00:01:00"
+}
+
+test "counting up ends only if a time is set" {
+    let t = Timer.new()
+    t.toggle(T0)
+    assert !t.tick(after(T0, 9 * 3600))
+    t.set_limit_seconds(60)
+    assert !t.is_running()
+    t.toggle(T0)
+    assert !t.tick(after(T0, 59))
+    assert t.display(after(T0, 59)) == "00:00:59"
+    assert t.tick(after(T0, 61))
+    assert !t.tick(after(T0, 62))
+    assert t.is_finished()
+    // Not a second more, also when logged later.
+    assert t.display(after(T0, 90)) == "00:01:00"
+    t.toggle(after(T0, 100))
+    assert t.display(after(T0, 100)) == "00:00:00"
+    // A pomodoro in between doesn't change it.
+    t.start_pomodoro(T0)
+    assert !t.tick(after(T0, 61))
+    t.reset()
+    assert t.mode() == .CountUp
+    assert t.limit_seconds() == 60
+    t.set_limit_seconds(0)
+    t.toggle(T0)
+    assert !t.tick(after(T0, 61))
+}
+
+test "shows gaps without empty parts" {
+    assert format_gap(30) == "+30s"
+    assert format_gap(60) == "+1m"
+    assert format_gap(90) == "+1m 30s"
+    assert format_gap(3605) == "+1h 5s"
+    assert format_gap(7384) == "+2h 3m 4s"
+}
+
+priv fn expect_length(text: str, want: u64) {
+    let got = parse_length(text) ?? 0
+    assert got == want
+}
+
+test "reads lengths" {
+    expect_length("27s", 27)
+    expect_length("27 sec", 27)
+    expect_length("40", 2400)
+    expect_length("5m", 300)
+    expect_length("1.5", 90)
+    expect_length("1m30s", 90)
+    expect_length("1m 30", 90)
+    expect_length("1:30", 90)
+    expect_length("1h 30", 5400)
+    expect_length("1:00:05", 3605)
+    expect_length("99h", MAX_TARGET)
+    for text in ["", "s", "0", "0s", "abc", "5x", "1:2:3:4", "-5", "1:"] {
+        assert parse_length(text).is_none()
+    }
+    for seconds in [1u64, 27, 60, 90, 2400, MAX_TARGET] {
+        expect_length(format_length(seconds), seconds)
+    }
+}
+
+test "pomodoro leaves the usual settings alone" {
+    let t = Timer.new()
+    t.start_pomodoro(T0)
+    assert t.display(T0) == "00:25:00"
+    assert !t.tick(after(T0, 25 * 60 - 1))
+    assert t.tick(after(T0, 25 * 60))
+    assert t.is_pomodoro() && t.is_finished()
+    // Another one, stopped early.
+    t.start_pomodoro(T0)
+    t.reset()
+    assert !t.is_pomodoro()
+    assert t.mode() == .CountUp
+    assert t.target_seconds() == 2400
+}
+
+test "shows hours" {
+    let t = Timer.new()
+    t.toggle(T0)
+    assert t.display(after(T0, 3 * 3600 + 2 * 60 + 1)) == "03:02:01"
+}

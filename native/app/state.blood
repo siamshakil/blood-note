@@ -1,0 +1,414 @@
+namespace app
+
+// The state of the whole app and the messages that change it.
+
+/// Seconds between recovery copies.
+pub const RECOVERY_NS: u64 = 5000000000
+/// Before this the speed is not shown.
+pub const SPEED_AFTER_NS: u64 = 10000000000
+/// Texts longer than this are only counted and searched after a pause.
+pub const SMALL_TEXT: u64 = 102400
+pub const SYNC_PAUSE_NS: u64 = 200000000
+pub const NOTICE_NS: u64 = 3500000000
+
+pub struct Tab {
+    pub doc: core.document.Document
+    pub ed: editor.Editor
+    /// When `doc.text` is behind the editor: the time to bring it up to date.
+    pub due: u64 = 0
+    pub behind: bool = false
+    pub seen: u64 = 0
+}
+
+@derive(Copy)
+pub struct Split {
+    pub stacked: bool
+    /// The document in the pane that is not being written in.
+    pub other: u64
+    /// Whether the active document is in the second pane.
+    pub second: bool
+    pub ratio: f32
+}
+
+/// What happens after a save that first had to ask.
+@derive(Copy, Eq)
+pub enum After {
+    Stay
+    CloseTab
+    Quit
+}
+
+pub enum Dialog {
+    Error { message: str }
+    Recovered { count: u64 }
+    CloseTab { id: u64 }
+    Quit
+    Changed { id: u64, after: app.After }
+    Zip
+    NameVersion
+    ContinueFrom { id: u32 }
+    DeleteVersion { id: u32 }
+    NameImage
+}
+
+@derive(Copy, Eq)
+pub enum Answer {
+    Ok
+    Save
+    Discard
+    SaveAs
+    Cancel
+}
+
+@derive(Copy, Eq)
+pub enum Menu {
+    None
+    Main
+    View
+    Settings
+    Mode
+    Words
+    Appearance
+    Motion
+}
+
+@derive(Copy, Eq)
+pub enum Dial {
+    FontSize
+    LineLength
+    Lines
+    Duration
+    SoftStart
+    SoftStop
+    Glide
+}
+
+@derive(Copy, Eq)
+pub enum Entry {
+    Find
+    Replace
+    Rename
+    Font
+    Goal
+    Length
+    Version
+    Picture
+}
+
+@derive(Copy, Eq)
+pub enum TreeKey {
+    Up
+    Down
+    Left
+    Right
+    Open
+}
+
+@derive(Copy, Eq)
+pub enum Focus {
+    VersionTree
+    VersionName
+    PictureName
+    Tree
+    Editor
+    Find
+    Rename
+}
+
+/// Everything the user can ask for.
+pub enum Command {
+    New
+    Open
+    Save
+    SaveAs
+    RenameStart { id: u64 }
+    RenameActive
+    RenameCommit
+    CloseTab { id: u64 }
+    CloseActive
+    Select { id: u64 }
+    NextTab
+    PreviousTab
+    ToggleTimer
+    ResetTimer
+    Pomodoro
+    LogTime
+    InsertDate
+    Calc
+    ClearResults
+    SideBySide
+    Stacked
+    SplitButton
+    LineNumbers
+    Wrap
+    FullWidth
+    Find
+    FindNext
+    FindPrevious
+    CloseSearch
+    Replace
+    ReplaceAll
+    CopyMatches
+    SearchMode { mode: core.search.Mode }
+    MatchCase
+    FullScreen
+    Zen
+    Escape
+    CycleTheme
+    SetTheme { theme: app.Theme }
+    Show { menu: app.Menu }
+    Answer { answer: app.Answer }
+    CountUp
+    CountDown
+    Preset { seconds: u64 }
+    Sound
+    Goal { words: u64 }
+    DefaultFont
+    PickFont { name: str }
+    DefaultMotion
+    EqualPanes
+    ToggleTree
+    TreeClick { path: str }
+    TreeKey { key: app.TreeKey }
+    AcceptSuggestion { index: u64 }
+    ToggleVersions
+    CloseSide
+    SaveVersion
+    NameVersion
+    SelectVersion { id: u32 }
+    VersionStep { down: bool }
+    Continue
+    CompareWith
+    RenameVersion
+    DeleteVersion
+    NextChange
+    PreviousChange
+    Zip
+    ZipPart { part: u8 }
+    ZipNow
+    NamePicture
+    PictureDefault
+    OpenPreview
+    OpenViewer
+    CancelDialog
+}
+
+/// The text boxes. They own their text, cursor and undo.
+pub struct Fields {
+    pub find: ui.TextField = ui.TextField {}
+    pub replace: ui.TextField = ui.TextField {}
+    pub rename: ui.TextField = ui.TextField {}
+    pub font: ui.TextField = ui.TextField {}
+    pub goal: ui.TextField = ui.TextField {}
+    pub length: ui.TextField = ui.TextField {}
+    pub version: ui.TextField = ui.TextField {}
+    pub picture: ui.TextField = ui.TextField {}
+}
+
+/// Where a drag that began on a control is.
+@derive(Copy, Eq)
+pub enum Press {
+    Down
+    Move
+    Up
+}
+
+/// The control the mouse button is held on.
+@derive(Copy, Eq)
+pub enum Grab {
+    Dial { dial: app.Dial }
+    Divider
+    Edge
+    /// Where the mouse was last while moving an image.
+    Picture { x: f32, y: f32 }
+}
+
+pub enum Msg {
+    Do { command: app.Command }
+    /// A command from a button, which must not keep the keyboard.
+    Click { command: app.Command }
+    Edit { id: u64, input: editor.Input }
+    Typed { entry: app.Entry, text: str }
+    Slide { dial: app.Dial, at: f32, press: app.Press }
+    Divide { x: f32, y: f32, press: app.Press }
+    Field { entry: app.Entry, change: ui.FieldChange }
+    ScrollFonts { rows: i64 }
+    ScrollTree { rows: i64 }
+    ScrollVersions { rows: i64 }
+    /// What the mouse and keyboard do in a version's text.
+    Version { input: editor.Input }
+    TreeEdge { x: f32, press: app.Press }
+    PictureDrag { x: f32, y: f32, press: app.Press }
+    PictureWheel { x: f32, y: f32, dy: f32 }
+    Size { w: f32, h: f32 }
+    Pasted { text: str }
+    CloseRequested
+    Focus
+    Ignore
+}
+
+/// What the main loop does with the window after a message.
+pub enum Effect {
+    Copy { text: str }
+    Paste
+    FullScreen
+    Quit
+}
+
+pub struct Logged {
+    pub doc: u64
+    pub stamp: str
+    pub at: u64
+}
+
+pub struct App {
+    pub tabs: Vec<app.Tab>
+    pub active: u64 = 0
+    pub next_id: u64 = 0
+    pub next_untitled: u64 = 1
+    pub split: Option<app.Split> = .None
+    pub dialog: Option<app.Dialog> = .None
+    /// Set when the recovery copy could not be written.
+    pub unprotected: bool = false
+    pub settings: app.Settings
+    pub theme: app.Theme = .Sky
+    pub data: str
+    pub timer: core.timer.Timer
+    pub length_text: str = ""
+    pub goal_text: str = ""
+    /// Words written since the timer started.
+    pub written: i64 = 0
+    pub logged: Vec<app.Logged> = []
+    pub pomodoro_doc: u64 = 0
+    pub search: core.search.Search
+    pub searching: bool = false
+    pub copied_until: u64 = 0
+    // The text the search and colours were last worked out for.
+    pub marked: u64 = 0
+    pub notice: str = ""
+    pub notice_until: u64 = 0
+    pub menu: app.Menu = .None
+    pub renaming: Option<u64> = .None
+    pub rename_text: str = ""
+    pub zen: bool = false
+    pub zen_top: bool = false
+    pub zen_bottom: bool = false
+    pub fields: app.Fields = app.Fields {}
+    pub grab: Option<app.Grab> = .None
+    /// The document whose text has the keyboard.
+    pub editing: Option<u64> = .None
+    /// How far the bars of zen mode have slid in, from 0 to 1.
+    pub top_slide: f32 = 0.0
+    pub bottom_slide: f32 = 0.0
+    pub slid_ns: u64 = 0
+    /// Selected words, worked out again when the selection or the text changes.
+    pub selected_words: u64 = 0
+    pub selected_key: str = ""
+    /// Which of the two font slots holds the chosen font.
+    pub font_slot: u8 = 16u8
+    /// Whether Ctrl is held, whether the mouse is on the window, and the document and byte
+    /// it is over.
+    pub ctrl: bool = false
+    pub over: bool = false
+    /// Whether the window is the one being used.
+    pub window_active: bool = true
+    pub suggestions: Option<vault.suggest.Suggestions> = .None
+    pub suggest_box: ui.Rect
+    pub versions: Option<app.Versions> = .None
+    pub picture_pane: Option<app.PicturePane> = .None
+    /// The version being renamed, or none for a new one.
+    pub naming: Option<u32> = .None
+    pub name_error: str = ""
+    pub in_versions: bool = false
+    /// Bring the cursor into view once the text is laid out again.
+    pub follow_caret: bool = false
+    pub pictures: Vec<app.Slot> = []
+    /// Files to be read for pictures.
+    pub wanted: Vec<str> = []
+    /// Textures no longer shown.
+    pub unused: Vec<ui.ImageId> = []
+    pub preview: Option<app.Preview> = .None
+    /// The preview stays away until the mouse moves.
+    pub preview_waits: bool = false
+    pub last_mouse_x: f32 = 0.0
+    pub last_mouse_y: f32 = 0.0
+    pub pasted: Option<app.Pasted> = .None
+    pub picture_clicked: u64 = 0
+    /// Physical pixels per point.
+    pub scale: f32 = 1.0
+    pub zipping: Option<app.Zipping> = .None
+    /// The year, to shorten the dates of versions.
+    pub year: i32 = 0
+    pub tree: vault.tree.Tree
+    pub tree_open: bool = false
+    pub tree_wanted: f32 = 230.0
+    pub tree_first: u64 = 0
+    /// Whether the tree has the keyboard.
+    pub in_tree: bool = false
+    pub hover: Option<(u64, u64)> = .None
+    pub mouse_x: f32 = 0.0
+    pub mouse_y: f32 = 0.0
+    pub width: f32 = 980.0
+    pub height: f32 = 700.0
+    pub now_ns: u64 = 0
+    pub clock: str = ""
+    pub uncalculated: Vec<u64> = []
+    pub finder: vault.links.Finder
+    pub families: Vec<str> = []
+    pub font_query: str = ""
+    pub font_first: u64 = 0
+    /// Face slot of the chosen font, 0 for the usual one.
+    pub face: u8 = 0
+    pub effects: Vec<app.Effect> = []
+    pub focus: Option<app.Focus> = .None
+    /// The window, once it exists.
+    pub window: Option<win.Hwnd> = .None
+    /// Goes up when the recovery copy is out of date.
+    pub changes: u64 = 0
+    pub look_stale: bool = true
+}
+
+/// An app with one empty tab.
+pub fn App.new(move data: str, move settings: app.Settings) -> app.App {
+    let theme = theme_named(settings.theme)
+    let s = App {
+        tabs: [],
+        data,
+        settings: move settings,
+        theme,
+        timer: core.timer.Timer.new(),
+        search: core.search.Search.new(),
+        finder: vault.links.Finder.new(),
+        tree: vault.tree.Tree.new(),
+        suggest_box: ui.Rect.new(0.0, 0.0, 0.0, 0.0),
+    }
+    s.new_tab()
+    s
+}
+
+pub fn App.take_id(mut s: app.App) -> u64 {
+    s.next_id += 1
+    s.next_id
+}
+
+pub fn App.index_of(s: app.App, id: u64) -> Option<u64> {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].doc.id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn App.active_id(s: app.App) -> u64 { s.tabs[s.active].doc.id }
+
+/// The tab in the other pane.
+pub fn App.other(s: app.App) -> Option<u64> {
+    let .Some(split) = s.split else { return .None }
+    s.index_of(split.other)
+}
+
+pub fn Tab.dirty(t: app.Tab) -> bool { t.behind || t.doc.is_dirty() }
+
+/// The name on the tab, with a star when there are changes.
+pub fn Tab.label(t: app.Tab) -> str {
+    if t.dirty() { "${t.doc.name()}*" } else { t.doc.name() }
+}

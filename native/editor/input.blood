@@ -1,0 +1,509 @@
+namespace editor
+
+// Keys, text and the mouse. Positions are relative to the widget.
+
+/// What the view reports to `handle`.
+pub enum Input {
+    Key { key: ui.KeyIn, mods: ui.Mods, time_ns: u64 }
+    Text { text: str, time_ns: u64 }
+    Compose { text: str }
+    Down { x: f32, y: f32, mods: ui.Mods, clicks: u32, time_ns: u64 }
+    Move { x: f32, y: f32 }
+    Up
+    Wheel { dx: f32, dy: f32, precise: bool, mods: ui.Mods, time_ns: u64 }
+    Leave
+    Focus
+    Blur
+}
+
+/// What the app may have to do. The widget has no clipboard: it asks.
+pub enum Event {
+    Changed
+    Copy { text: str }
+    Cut { text: str }
+    PasteWanted
+    CtrlClick { at: u64 }
+    Hover { at: Option<u64> }
+    ZoomBy { steps: f32 }
+    Focused
+}
+
+// The toolkit's points for one notch of a mouse wheel.
+const NOTCH: f32 = 24.0
+
+/// Whether the widget uses this key. Everything else is left to the app's shortcuts.
+pub fn wants(key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if mods.opt { return false }
+    let ctrl = mods.cmd || mods.ctrl
+    match key {
+        .Left | .Right | .Home | .End | .Backspace | .Delete => true
+        .Up | .Down | .PageUp | .PageDown | .Space => !ctrl
+        .Enter => !ctrl
+        .Tab => !ctrl
+        .Char { ch } => ctrl && !mods.shift && (ch == 'a' || ch == 'c' || ch == 'x' || ch == 'v' || ch == 'z' || ch == 'y')
+        _ => false
+    }
+}
+
+// Moves the caret, keeping the anchor when `extend`.
+priv fn move_caret(mut ed: editor.Editor, off: u64, upstream: bool, extend: bool) {
+    let c = off
+    if !extend {
+        c = out_of_results(ed, off)
+        ed.anchor = c
+    }
+    let up = upstream && c == off
+    ed.caret = c
+    ed.upstream = up
+    ed.goal_x = .None
+    ed.stale = true
+}
+
+priv fn collapsed(ed: editor.Editor) -> bool { ed.anchor == ed.caret }
+
+priv fn key_left_right(mut ed: editor.Editor, right: bool, ctrl: bool, shift: bool) {
+    let from = ed.caret
+    if !shift && !collapsed(ed) && !ctrl {
+        let sel = ed.selection()
+        move_caret(mut ed, if right { sel.end } else { sel.start }, false, false)
+        return
+    }
+    if right && !shift {
+        if result_at(ed, from) is .Some(r) { from = r.end }
+    }
+    let to = if right {
+        if ctrl { word_right(mut ed, from) } else { right_of(mut ed, from) }
+    } else {
+        if ctrl { word_left(mut ed, from) } else { left_of(mut ed, from) }
+    }
+    move_caret(mut ed, to, false, shift)
+}
+
+priv fn key_home_end(mut ed: editor.Editor, end: bool, ctrl: bool, shift: bool) needs { editor.Measure } {
+    if ctrl {
+        move_caret(mut ed, if end { ed.bytes } else { 0 }, false, shift)
+        return
+    }
+    let r = ed.row_of(ed.caret, ed.upstream)
+    let off = r.at + if end { r.end } else { r.start }
+    move_caret(mut ed, off, end && r.end < ed.paras[r.p].text.len(), shift)
+}
+
+// Moves `rows` rows down, or up if negative, keeping the column.
+priv fn vertical(mut ed: editor.Editor, rows: i64, extend: bool) needs { editor.Measure } {
+    let goal = ed.goal_x ?? ed.x_of(ed.caret, ed.upstream)
+    let r = ed.row_of(ed.caret, ed.upstream)
+    let left = if rows < 0 { (0 - rows).to_u64() } else { rows.to_u64() }
+    let moved = false
+    while left > 0 {
+        let next = if rows < 0 { prev_row(mut ed, r) } else { next_row(mut ed, r) }
+        let .Some(n) = next else { break }
+        r = n
+        moved = true
+        left -= 1
+    }
+    if !moved {
+        move_caret(mut ed, if rows < 0 { 0 } else { ed.bytes }, false, extend)
+    } else if left > 0 && (rows > 1 || rows < -1) {
+        // Past the end is the end.
+        move_caret(mut ed, if rows < 0 { 0 } else { ed.bytes }, false, extend)
+    } else {
+        let (off, up) = offset_in(mut ed, r, goal)
+        move_caret(mut ed, off, up, extend)
+    }
+    ed.goal_x = .Some(goal)
+}
+
+// One screen less a line; the view glides along if the caret was in it.
+priv fn page(mut ed: editor.Editor, down: bool, shift: bool, now_ns: u64) needs { editor.Measure } {
+    ed.refresh()
+    let lh = ed.look.line_h
+    let n = std.num.max((ed.height / lh).to_u64(), 2) - 1
+    let shown = false
+    for f in ed.frame.rows {
+        if ed.caret >= f.row.at + f.row.start && ed.caret <= f.row.at + f.row.end { shown = true }
+    }
+    vertical(mut ed, if down { n.to_i64() } else { 0 - n.to_i64() }, shift)
+    if shown {
+        let dist = n.to_f64().to_f32() * lh
+        ed.glide.add(if down { dist } else { 0.0 - dist }, seconds(now_ns), ed.motion)
+    } else {
+        reveal(mut ed, ed.caret, ed.upstream, false)
+    }
+}
+
+priv fn seconds(ns: u64) -> f64 { ns.to_f64() / 1000000000.0 }
+
+priv fn key_delete(mut ed: editor.Editor, forward: bool, ctrl: bool, now_ns: u64) {
+    let sel = ed.selection()
+    if collapsed(ed) {
+        let c = ed.caret
+        if forward {
+            sel.end = if ctrl { word_right(mut ed, c) } else { right_of(mut ed, c) }
+            if result_at(ed, c) is .Some(r) { sel.end = r.end }
+        } else {
+            sel.start = if ctrl { word_left(mut ed, c) } else { left_of(mut ed, c) }
+            // Joining lines takes the result of the line above with it.
+            let p = ed.para_at(c)
+            if p > 0 && c == ed.starts[p] {
+                if result_near(ed, c - 1) is .Some(r) {
+                    if r.end == c - 1 { sel.start = r.start }
+                }
+            }
+        }
+    }
+    remove(mut ed, sel, now_ns)
+}
+
+priv fn key_enter(mut ed: editor.Editor, now_ns: u64) {
+    if collapsed(ed) {
+        if result_at(ed, ed.caret) is .Some(r) {
+            ed.anchor = r.end
+            ed.caret = r.end
+        }
+    }
+    ed.insert("\n", now_ns)
+}
+
+// Removes a tab, or up to four spaces, from the start of the caret's line.
+priv fn outdent(mut ed: editor.Editor, now_ns: u64) {
+    let p = ed.para_at(ed.caret)
+    let at = ed.starts[p]
+    let n: u64 = 0
+    if ed.paras[p].text.starts_with("\t") {
+        n = 1
+    } else {
+        while n < 4 && n < ed.paras[p].text.len() && ed.paras[p].text.byte(n) == ' ' { n += 1 }
+    }
+    if n == 0 { return }
+    let caret = ed.caret
+    remove(mut ed, core.TextRange { start: at, end: at + n }, now_ns)
+    let c = if caret > at + n { caret - n } else { at }
+    move_caret(mut ed, c, false, false)
+}
+
+priv fn key_down(mut ed: editor.Editor, key: ui.KeyIn, mods: ui.Mods, now_ns: u64, mut out: Vec<editor.Event>) needs { editor.Measure } {
+    if !wants(key, mods) { return }
+    let ctrl = mods.cmd || mods.ctrl
+    let shift = mods.shift
+    let follow = true
+    match key {
+        .Left => key_left_right(mut ed, false, ctrl, shift)
+        .Right => key_left_right(mut ed, true, ctrl, shift)
+        .Home => key_home_end(mut ed, false, ctrl, shift)
+        .End => key_home_end(mut ed, true, ctrl, shift)
+        .Up => vertical(mut ed, -1, shift)
+        .Down => vertical(mut ed, 1, shift)
+        .PageUp => {
+            page(mut ed, false, shift, now_ns)
+            follow = false
+        }
+        .PageDown => {
+            page(mut ed, true, shift, now_ns)
+            follow = false
+        }
+        .Backspace => key_delete(mut ed, false, ctrl, now_ns)
+        .Delete => key_delete(mut ed, true, ctrl, now_ns)
+        .Enter => key_enter(mut ed, now_ns)
+        .Space => ed.insert(" ", now_ns)
+        .Tab => if shift { outdent(mut ed, now_ns) } else { ed.insert("\t", now_ns) }
+        .Char { ch } => {
+            let sel = ed.selection()
+            if ch == 'a' {
+                ed.anchor = 0
+                ed.caret = ed.bytes
+                ed.stale = true
+                follow = false
+            } else if ch == 'c' {
+                if sel.end > sel.start { out.push(Event.Copy { text: ed.slice(sel) }) }
+                follow = false
+            } else if ch == 'x' {
+                if sel.end > sel.start {
+                    out.push(Event.Cut { text: ed.slice(sel) })
+                    remove(mut ed, sel, now_ns)
+                    ed.history.close()
+                }
+            } else if ch == 'v' {
+                out.push(Event.PasteWanted)
+                follow = false
+            } else if ch == 'z' {
+                follow = ed.undo()
+            } else {
+                follow = ed.redo()
+            }
+        }
+        _ => follow = false
+    }
+    if follow { reveal(mut ed, ed.caret, ed.upstream, false) }
+}
+
+priv fn pointer_down(mut ed: editor.Editor, x: f32, y: f32, mods: ui.Mods, clicks: u32, mut out: Vec<editor.Event>) needs { editor.Measure } {
+    ed.mouse_x = x
+    ed.mouse_y = y
+    out.push(Event.Focused)
+    ed.focused = true
+    ed.glide.stop()
+    if x >= ed.width - BAR {
+        let (from, size) = thumb(ed)
+        let grab = if y >= from && y < from + size { y - from } else { size / 2.0 }
+        ed.drag = .Bar { grab }
+        drag_bar(mut ed, y, grab)
+        return
+    }
+    if !ed.wrap && y >= ed.height - BAR {
+        let (from, size) = side_thumb(ed)
+        let grab = if x >= from && x < from + size { x - from } else { size / 2.0 }
+        ed.drag = .Side { grab }
+        drag_side(mut ed, x, grab)
+        return
+    }
+    ed.drag = .Text
+    let (off, up) = ed.place_at(x, y)
+    if mods.cmd || mods.ctrl {
+        if char_under(ed, x, y) is .Some(at) { out.push(Event.CtrlClick { at }) }
+    }
+    if clicks == 2 {
+        let at = char_under(ed, x, y) ?? off
+        let w = ed.word_at(at)
+        ed.anchor = w.start
+        ed.caret = w.end
+        ed.stale = true
+    } else if clicks >= 3 {
+        let w = ed.paragraph_at(off)
+        ed.anchor = w.start
+        ed.caret = w.end
+        ed.stale = true
+    } else {
+        move_caret(mut ed, off, up, mods.shift)
+    }
+}
+
+priv fn pointer_move(mut ed: editor.Editor, x: f32, y: f32, mut out: Vec<editor.Event>) needs { editor.Measure } {
+    ed.mouse_x = x
+    ed.mouse_y = y
+    match ed.drag {
+        .Text => {
+            let (off, up) = ed.place_at(x, y)
+            move_caret(mut ed, off, up, true)
+        }
+        .Bar { grab } => drag_bar(mut ed, y, grab)
+        .Side { grab } => drag_side(mut ed, x, grab)
+        .None => {
+            let at = char_under(ed, x, y)
+            if at != ed.hover {
+                ed.hover = at
+                out.push(Event.Hover { at })
+            }
+        }
+    }
+}
+
+/// Top and height of the scrollbar's thumb.
+pub fn thumb(ed: editor.Editor) -> (f32, f32) {
+    let lh = ed.look.line_h
+    let all = std.f32.max(ed.frame.total.to_f64().to_f32() * lh, ed.height)
+    let size = std.f32.min(std.f32.max(ed.height * ed.height / all, 28.0), ed.height)
+    let above = ed.frame.above.to_f64().to_f32() * lh + ed.sub
+    let room = std.f32.max(all - ed.height, 1.0)
+    ((ed.height - size) * std.f32.min(above / room, 1.0), size)
+}
+
+/// Left and width of the sideways thumb.
+pub fn side_thumb(ed: editor.Editor) -> (f32, f32) {
+    let all = std.f32.max(ed.frame.max_x, ed.col_w)
+    let track = ed.col_w
+    let size = std.f32.max(track * ed.col_w / all, 28.0)
+    let room = std.f32.max(all - ed.col_w, 1.0)
+    (ed.left + (track - size) * std.f32.min(ed.scroll_x / room, 1.0), size)
+}
+
+// Jumps to the row the thumb points at.
+priv fn drag_bar(mut ed: editor.Editor, y: f32, grab: f32) needs { editor.Measure } {
+    ed.refresh()
+    let (_, size) = thumb(ed)
+    let lh = ed.look.line_h
+    let part = std.f32.clamp((y - grab) / std.f32.max(ed.height - size, 1.0), 0.0, 1.0)
+    let room = std.f32.max(ed.frame.total.to_f64().to_f32() * lh - ed.height, 0.0)
+    let px = part * room
+    let target = (px / lh).to_u64()
+    let cfg = cfg_of(ed)
+    let p: u64 = 0
+    let before: u64 = 0
+    while p + 1 < ed.paras.len() {
+        let n = ed.paras[p].row_count(cfg)
+        if before + n > target { break }
+        before += n
+        p += 1
+    }
+    let at = ed.para_start(p)
+    let r = ed.row_of(at, false)
+    let len = ed.paras[p].text.len()
+    let want = target - before
+    let count = ed.paras[p].row_count(cfg)
+    if want > 0 && len > 0 {
+        let guess = std.num.min(len, want * len / count)
+        r = ed.row_of(at + ed.paras[p].text.floor_char_boundary(guess), false)
+    }
+    set_top(mut ed, r, px - target.to_f64().to_f32() * lh)
+    let _ = clamp_end(mut ed)
+}
+
+priv fn drag_side(mut ed: editor.Editor, x: f32, grab: f32) {
+    let (_, size) = side_thumb(ed)
+    let part = std.f32.clamp((x - grab - ed.left) / std.f32.max(ed.col_w - size, 1.0), 0.0, 1.0)
+    ed.scroll_x = part * std.f32.max(ed.frame.max_x - ed.col_w, 0.0)
+    ed.stale = true
+}
+
+priv fn scroll_sideways(mut ed: editor.Editor, dx: f32) {
+    if ed.wrap { return }
+    let most = std.f32.max(ed.frame.max_x - ed.col_w + 40.0, 0.0)
+    ed.scroll_x = std.f32.clamp(ed.scroll_x + dx, 0.0, most)
+    ed.stale = true
+}
+
+priv fn wheel(mut ed: editor.Editor, dx: f32, dy: f32, precise: bool, mods: ui.Mods, now_ns: u64, mut out: Vec<editor.Event>) needs { editor.Measure } {
+    if mods.cmd || mods.ctrl {
+        if dy != 0.0 { out.push(Event.ZoomBy { steps: 0.0 - dy / NOTCH }) }
+        return
+    }
+    ed.refresh()
+    if mods.shift {
+        scroll_sideways(mut ed, dx + dy)
+        return
+    }
+    scroll_sideways(mut ed, dx)
+    if precise || std.f32.abs(dy) < NOTCH - 0.5 {
+        ed.glide.stop()
+        ed.scroll_by(dy)
+    } else {
+        let distance = dy / NOTCH * ed.motion.lines * ed.look.line_h
+        ed.glide.add(distance, seconds(now_ns), ed.motion)
+    }
+}
+
+/// Applies one input and returns what the app may need to do. Call `refresh` or `work` after
+/// other changes, before drawing.
+pub fn Editor.handle(mut ed: editor.Editor, move input: editor.Input) -> Vec<editor.Event> needs { editor.Measure } {
+    let out: Vec<editor.Event> = []
+    let rev = ed.rev
+    ed.refresh()
+    match move input {
+        .Key { key, mods, time_ns } => {
+            ed.last_tick = time_ns
+            key_down(mut ed, key, mods, time_ns, mut out)
+        }
+        .Text { text, time_ns } => {
+            ed.last_tick = time_ns
+            ed.composing = ""
+            if !text.is_empty() {
+                ed.insert(text, time_ns)
+                reveal(mut ed, ed.caret, false, false)
+            }
+        }
+        .Compose { text } => {
+            if !text.is_empty() && !collapsed(ed) {
+                let sel = ed.selection()
+                remove(mut ed, sel, ed.last_tick)
+            }
+            ed.composing = move text
+            ed.stale = true
+        }
+        .Down { x, y, mods, clicks, time_ns } => {
+            ed.last_tick = time_ns
+            pointer_down(mut ed, x, y, mods, clicks, mut out)
+        }
+        .Move { x, y } => pointer_move(mut ed, x, y, mut out)
+        .Up => ed.drag = .None
+        .Wheel { dx, dy, precise, mods, time_ns } => wheel(mut ed, dx, dy, precise, mods, time_ns, mut out)
+        .Leave => {
+            if ed.hover.is_some() {
+                ed.hover = .None
+                out.push(Event.Hover { at: .None })
+            }
+        }
+        .Focus => {
+            ed.focused = true
+            ed.stale = true
+        }
+        .Blur => {
+            ed.focused = false
+            ed.composing = ""
+            ed.drag = .None
+            ed.stale = true
+        }
+    }
+    if ed.rev != rev { out.push(Event.Changed) }
+    ed.refresh()
+    out
+}
+
+priv fn dragging_outside(ed: editor.Editor) -> bool {
+    ed.drag == .Text && (ed.mouse_y < 0.0 || ed.mouse_y > ed.height)
+}
+
+// Points the caret glide at where the caret is now.
+priv fn retarget(mut ed: editor.Editor, dt: f32) {
+    ed.outline.clear()
+    if !ed.focused { return }
+    let lh = ed.look.line_h
+    let found: Option<core.motion.Point> = .None
+    for f in ed.frame.rows {
+        let off = ed.caret
+        let shift: u64 = 0
+        if f.comp is .Some(c) {
+            off = f.row.at + c.0
+            shift = c.1
+        }
+        if off < f.row.at + f.row.start || off > f.row.at + f.row.end { continue }
+        let rel = off - f.row.at + shift
+        let x = f.xs[last_le(f.stops.view_of(), rel)]
+        found = .Some(core.motion.Point { x: x, y: f.y })
+        if ed.upstream || off < f.row.at + f.row.end { break }
+    }
+    let .Some(at) = found else { return }
+    // Coordinates that don't move with scrolling, so scrolling doesn't bend the caret.
+    let v = ed.vscroll.to_f32()
+    let target = core.motion.Rect.from_min_size(core.motion.Point { x: at.x, y: at.y + v }, 0.0, lh)
+    let shape = core.motion.shape_at(target, lh)
+    let now = seconds(ed.last_tick)
+    ed.cursor_moving = ed.cursor.update(0, shape, ed.motion.cursor_ms / 1000.0, now, dt)
+    for p in ed.cursor.outline() {
+        ed.outline.push(core.motion.Point { x: ed.left + p.x - ed.scroll_x, y: p.y - v })
+    }
+}
+
+/// Moves scrolling, dragging, the caret and blinking on to `now_ns`. Call once per turn while
+/// `is_animating` or a blink is due.
+pub fn Editor.tick(mut ed: editor.Editor, now_ns: u64) needs { editor.Measure } {
+    let dt = if now_ns > ed.last_tick { seconds(now_ns - ed.last_tick) } else { 0.0 }
+    if ed.last_tick == 0 { dt = 0.0 }
+    let step = std.f64.min(dt, 0.05).to_f32()
+    ed.last_tick = now_ns
+    if ed.glide.is_active() {
+        let d = ed.glide.advance(seconds(now_ns))
+        ed.scroll_by(d)
+    }
+    if dragging_outside(ed) {
+        let over = if ed.mouse_y < 0.0 { ed.mouse_y } else { ed.mouse_y - ed.height }
+        ed.scroll_by(over * step * 12.0 + if over < 0.0 { -1.0 } else { 1.0 })
+        ed.refresh()
+        let (off, up) = ed.place_at(ed.mouse_x, std.f32.clamp(ed.mouse_y, 0.0, ed.height - 1.0))
+        move_caret(mut ed, off, up, true)
+    }
+    ed.refresh()
+    retarget(mut ed, step)
+    let blink = ed.cursor.blink(seconds(now_ns))
+    ed.blink_on = blink.visible || ed.cursor_moving
+    ed.blink_in = blink.until_change
+}
+
+/// Whether something is moving, so that `tick` and a new frame are needed at once.
+pub fn Editor.is_animating(ed: editor.Editor) -> bool {
+    ed.glide.is_active() || ed.cursor_moving || dragging_outside(ed)
+}
+
+/// Nanoseconds until the caret blinks, while it has the focus.
+pub fn Editor.next_blink_ns(ed: editor.Editor) -> Option<u64> {
+    if ed.focused { .Some((ed.blink_in * 1000000000.0).to_u64()) } else { .None }
+}

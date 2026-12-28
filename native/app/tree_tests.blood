@@ -1,0 +1,75 @@
+namespace app
+
+priv fn pane_text_left(s: app.App) -> f32 { s.text_area(s.panes()[0]).x }
+
+priv fn tree_key(mut s: app.App, key: app.TreeKey) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    send(mut s, .TreeKey { key })
+}
+
+test "file_tree_opens_notes_with_mouse_and_keyboard" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a/one.md", "1")
+        put("/vault/a/two.md", "2")
+        put("/vault/b/three.txt", "3")
+        put("/vault/.obsidian/app.json", "{}")
+        let s = start()
+        s.open_path("/vault/a/one.md")
+        s.settle()
+        let wide = pane_text_left(s)
+        hit_ctrl(mut s, 'e')
+        assert pane_text_left(s) > wide
+        assert s.focus == .Some(.Tree)
+        // The note is selected, and its folder is open.
+        tree_key(mut s, .Down)
+        tree_key(mut s, .Open)
+        assert text_of(s) == "2"
+        assert s.focus == .Some(.Editor)
+        // Typing goes to the note.
+        typed(mut s, "x")
+        assert text_of(s) == "x2"
+
+        click(mut s, "b")
+        click(mut s, "three.txt")
+        assert text_of(s) == "3"
+        // Esc goes back to the text, and the tree stays.
+        click(mut s, "b")
+        assert s.in_tree
+        send(mut s, .Escape)
+        assert s.tree_open && !s.in_tree
+        typed(mut s, "y")
+        assert text_of(s) == "y3"
+        hit_ctrl(mut s, 'e')
+        assert !s.tree_open
+        typed(mut s, "z")
+        assert text_of(s) == "yz3"
+
+        // Two panes and the tree fit in the smallest window that TempoWriter was tried in.
+        key(mut s, ui.KeyIn.Char { ch: 'v' }, ui.Mods { opt: true })
+        hit_ctrl(mut s, 'e')
+        s.handle(.Size { w: 770.0, h: 520.0 })
+        let panes = s.panes()
+        assert panes.len() == 2
+        assert s.text_area(panes[0]).w > 100.0 && s.text_area(panes[1]).w > 100.0
+        // Not in zen mode.
+        send(mut s, .Zen)
+        assert labelled(s, "three.txt").is_none()
+        hit_ctrl(mut s, 'e')
+        assert s.notice == "There is no file tree in zen mode"
+    }
+}
+
+test "the tree has a hint until a note has a file, and a draggable edge" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        hit_ctrl(mut s, 'e')
+        assert shows(s, "Open or save a note to see the files around it.")
+        let before = s.tree_width()
+        s.handle(.TreeEdge { x: before + 8.0, press: .Down })
+        s.handle(.TreeEdge { x: 900.0, press: .Move })
+        s.handle(.TreeEdge { x: 900.0, press: .Up })
+        assert s.tree_width() == 420.0
+        s.handle(.TreeEdge { x: 400.0, press: .Down })
+        s.handle(.TreeEdge { x: 10.0, press: .Move })
+        assert s.tree_width() == 160.0
+    }
+}

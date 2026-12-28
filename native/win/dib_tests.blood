@@ -1,0 +1,190 @@
+namespace win
+
+// Damaged and unusual clipboard pictures.
+
+fn put16(mut d: Vec<u8>, v: u32) {
+    d.push((v % 256u32).to_u8())
+    d.push((v / 256u32 % 256u32).to_u8())
+}
+
+fn put32(mut d: Vec<u8>, v: u32) {
+    put16(mut d, v % 65536u32)
+    put16(mut d, v / 65536u32)
+}
+
+/// A header of `size` bytes. `height` is the raw field.
+fn header(size: u32, width: u32, height: u32, bits: u32, compression: u32, masks: [u32]) -> Vec<u8> {
+    let d: Vec<u8> = []
+    put32(mut d, size)
+    put32(mut d, width)
+    put32(mut d, height)
+    put16(mut d, 1u32)
+    put16(mut d, bits)
+    put32(mut d, compression)
+    for _i in 0..5 { put32(mut d, 0u32) }
+    // Masks: inside V4/V5 headers, after the 40-byte one.
+    for i in 0..masks.len() { put32(mut d, masks[i]) }
+    let total = if size == 40u32 { 40u64 + masks.len() * 4u64 } else { size.to_u64() }
+    while d.len() < total { d.push(0u8) }
+    d
+}
+
+fn append(mut d: Vec<u8>, more: [u8]) {
+    for i in 0..more.len() { d.push(more[i]) }
+}
+
+fn pixels_of(d: [u8]) -> Vec<u8> fails { win.Error } {
+    match win.decode_dib(d)? {
+        .Rgba { pixels, .. } => pixels.clone(),
+        .Png { .. } => fail win.Error.BadImage { why: "png" },
+    }
+}
+
+fn refused(d: [u8]) -> bool {
+    match (try win.decode_dib(d)).err() {
+        .Some(.BadImage { .. }) => true,
+        _ => false,
+    }
+}
+
+const NEG2: u32 = 4294967294u32
+
+test "24 bit bottom-up rows are flipped and padding skipped" {
+    // 1 x 2: each row is 3 bytes plus 1 of padding, the bottom row first.
+    let d = header(40u32, 1u32, 2u32, 24u32, 0u32, [])
+    append(mut d, [1u8, 2u8, 3u8, 99u8, 4u8, 5u8, 6u8, 99u8])
+    assert pixels_of(d.view_of())? == [6u8, 5u8, 4u8, 255u8, 3u8, 2u8, 1u8, 255u8]
+}
+
+test "24 bit top-down" {
+    let d = header(40u32, 1u32, NEG2, 24u32, 0u32, [])
+    append(mut d, [1u8, 2u8, 3u8, 99u8, 4u8, 5u8, 6u8, 99u8])
+    assert pixels_of(d.view_of())? == [3u8, 2u8, 1u8, 255u8, 6u8, 5u8, 4u8, 255u8]
+}
+
+test "24 bit width needing 3 bytes of padding" {
+    let d = header(40u32, 3u32, 1u32, 24u32, 0u32, [])
+    append(mut d, [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 0u8, 0u8, 0u8])
+    assert pixels_of(d.view_of())? == [3u8, 2u8, 1u8, 255u8, 6u8, 5u8, 4u8, 255u8, 9u8, 8u8, 7u8, 255u8]
+}
+
+test "32 bit with alpha all zero is opaque" {
+    let d = header(40u32, 2u32, 1u32, 32u32, 0u32, [])
+    append(mut d, [1u8, 2u8, 3u8, 0u8, 4u8, 5u8, 6u8, 0u8])
+    assert pixels_of(d.view_of())? == [3u8, 2u8, 1u8, 255u8, 6u8, 5u8, 4u8, 255u8]
+}
+
+test "32 bit keeps real alpha, straight" {
+    let d = header(40u32, 2u32, 1u32, 32u32, 0u32, [])
+    append(mut d, [200u8, 100u8, 50u8, 0u8, 4u8, 5u8, 6u8, 128u8])
+    assert pixels_of(d.view_of())? == [50u8, 100u8, 200u8, 0u8, 6u8, 5u8, 4u8, 128u8]
+}
+
+test "bit fields after a 40 byte header" {
+    let d = header(40u32, 1u32, 1u32, 32u32, 3u32, [255u32, 65280u32, 16711680u32])
+    append(mut d, [10u8, 20u8, 30u8, 40u8])
+    // Red is the low byte here, and there is no alpha mask.
+    assert pixels_of(d.view_of())? == [10u8, 20u8, 30u8, 255u8]
+}
+
+test "bit fields in a V5 header with alpha" {
+    let d = header(124u32, 1u32, 1u32, 32u32, 3u32, [16711680u32, 65280u32, 255u32, 4278190080u32])
+    append(mut d, [10u8, 20u8, 30u8, 40u8])
+    assert pixels_of(d.view_of())? == [30u8, 20u8, 10u8, 40u8]
+}
+
+test "masks repeated after a V5 header are skipped" {
+    let d = header(124u32, 1u32, 1u32, 32u32, 3u32, [16711680u32, 65280u32, 255u32, 4278190080u32])
+    put32(mut d, 16711680u32)
+    put32(mut d, 65280u32)
+    put32(mut d, 255u32)
+    append(mut d, [10u8, 20u8, 30u8, 40u8])
+    assert pixels_of(d.view_of())? == [30u8, 20u8, 10u8, 40u8]
+}
+
+test "narrow and wide masks are scaled" {
+    // 10 bits each.
+    let d = header(40u32, 1u32, 1u32, 32u32, 3u32, [1072693248u32, 1047552u32, 1023u32])
+    put32(mut d, 1023u32 * 1048576u32 + 512u32 * 1024u32)
+    assert pixels_of(d.view_of())? == [255u8, 128u8, 0u8, 255u8]
+}
+
+test "a colour table before the pixels is skipped" {
+    let d = header(40u32, 1u32, 1u32, 24u32, 0u32, [])
+    d[32u64] = 2u8
+    append(mut d, [9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 9u8, 1u8, 2u8, 3u8, 0u8])
+    assert pixels_of(d.view_of())? == [3u8, 2u8, 1u8, 255u8]
+}
+
+test "damaged headers are refused, never trapped on" {
+    let good = header(40u32, 2u32, 2u32, 32u32, 0u32, [])
+    append(mut good, [0u8; 16])
+    assert !refused(good.view_of())
+    // Every cut of a good picture.
+    for n in 0..good.len() { assert refused(good.slice(0u64, n).view_of()) }
+    assert refused(header(12u32, 1u32, 1u32, 24u32, 0u32, []).view_of())
+    assert refused(header(40u32, 0u32, 1u32, 24u32, 0u32, []).view_of())
+    assert refused(header(40u32, 1u32, 0u32, 24u32, 0u32, []).view_of())
+    assert refused(header(40u32, 4294967295u32, 1u32, 24u32, 0u32, []).view_of())
+    assert refused(header(40u32, 1u32, 2147483648u32, 24u32, 0u32, []).view_of())
+    assert refused(header(40u32, 2147483647u32, 2147483647u32, 32u32, 0u32, []).view_of())
+    assert refused(header(40u32, 32768u32, 32768u32, 32u32, 0u32, []).view_of())
+    assert refused(header(40u32, 32768u32, 2048u32, 32u32, 0u32, []).view_of())
+    assert refused(header(40u32, 1u32, 1u32, 8u32, 0u32, []).view_of())
+    assert refused(header(40u32, 1u32, 1u32, 32u32, 1u32, []).view_of())
+    assert refused(header(40u32, 1u32, 1u32, 24u32, 3u32, [1u32, 2u32, 4u32]).view_of())
+    assert refused(header(124u32, 1u32, 1u32, 32u32, 3u32, []).view_of())
+    // Masks cut off, and a mask with a hole.
+    assert refused(header(40u32, 1u32, 1u32, 32u32, 3u32, []).view_of())
+    let holes = header(40u32, 1u32, 1u32, 32u32, 3u32, [5u32, 65280u32, 16711680u32])
+    append(mut holes, [0u8; 4])
+    assert refused(holes.view_of())
+    let table = header(40u32, 1u32, 1u32, 24u32, 0u32, [])
+    table[35u64] = 255u8
+    assert refused(table.view_of())
+}
+
+test "random bytes never trap" (seed: u64) {
+    let state = seed * 2654435761u64 + 1u64
+    for _round in 0..200 {
+        let d = header(40u32, 1u32, 1u32, 32u32, 0u32, [])
+        append(mut d, [0u8; 64])
+        for _k in 0..4 {
+            state = (state % 2147483647u64) * 48271u64 % 2147483647u64
+            let at = state % 40u64
+            state = (state % 2147483647u64) * 48271u64 % 2147483647u64
+            d[at] = (state % 256u64).to_u8()
+        }
+        // Either a picture or a refusal, never a trap.
+        assert refused(d.view_of()) || pixels_of(d.view_of())?.len() > 0u64
+    }
+}
+
+fn png_bytes() -> Vec<u8> {
+    let d: Vec<u8> = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+    // A one-byte chunk, then IEND. Checksums are the decoder's business.
+    append(mut d, [0u8, 0u8, 0u8, 1u8, 73u8, 72u8, 68u8, 82u8, 7u8, 0u8, 0u8, 0u8, 0u8])
+    append(mut d, [0u8, 0u8, 0u8, 0u8, 73u8, 69u8, 78u8, 68u8, 0u8, 0u8, 0u8, 0u8])
+    d
+}
+
+fn png_refused(d: [u8]) -> bool {
+    match (try win.trim_png(d)).err() {
+        .Some(.BadImage { .. }) => true,
+        _ => false,
+    }
+}
+
+test "a PNG is cut after its end chunk" {
+    let d = png_bytes()
+    let n = d.len()
+    append(mut d, [1u8, 2u8, 3u8, 4u8, 5u8])
+    assert win.trim_png(d.view_of())?.len() == n
+}
+
+test "damaged PNG is refused" {
+    let d = png_bytes()
+    for n in 0..d.len() { assert png_refused(d.slice(0u64, n).view_of()) }
+    d[8u64] = 255u8
+    assert png_refused(d.view_of())
+}

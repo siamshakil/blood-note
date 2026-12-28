@@ -1,0 +1,70 @@
+namespace app
+
+// What the mouse is over, and the cursor that says so.
+
+/// Reads where the mouse is and whether Ctrl is held. True if a bar of zen mode came or went.
+pub fn App.watch_pointer(mut s: app.App) -> bool needs { win.Desktop, std.sys.Fs } {
+    let .Some(window) = s.window else { return false }
+    let .Some(at) = win.Desktop.pointer(window) else { return false }
+    let top = s.zen_top
+    let bottom = s.zen_bottom
+    let scale = std.num.max(at.dpi, 1u32).to_u64().to_f64().to_f32() / 96.0
+    s.ctrl = at.ctrl
+    s.over = at.over
+    s.scale = scale
+    if at.active && !s.window_active {
+        // Another program may have changed the files meanwhile.
+        s.tree.refresh()
+        if s.picture_pane is .Some(pane) {
+            let path: str = pane.path.clone()
+            s.request_picture(path)
+        }
+    }
+    s.window_active = at.active
+    if at.over {
+        s.pointer_at(at.x.to_i64().to_f64().to_f32() / scale, at.y.to_i64().to_f64().to_f32() / scale)
+    } else {
+        s.pointer_at(-1.0, s.height / 2.0)
+    }
+    s.zen && (s.zen_top != top || s.zen_bottom != bottom)
+}
+
+priv fn inside(at: ui.Rect, x: f32, y: f32) -> bool { x >= at.x && x < at.x + at.w && y >= at.y && y < at.y + at.h }
+
+/// The cursor for the place the mouse is at.
+pub fn App.cursor(s: app.App) -> ui.PointerCursor {
+    if s.dialog.is_some() || s.menu != .None { return .Default }
+    let x = s.mouse_x
+    let y = s.mouse_y
+    let stacked = s.split is .Some(split) && split.stacked
+    let across: ui.PointerCursor = if stacked { .ResizeNS } else { .ResizeEW }
+    if s.grab == .Some(.Divider) { return across }
+    if s.grab == .Some(.Edge) { return .ResizeEW }
+    if !s.over { return .Default }
+    let screen = s.screen()
+    // Later things lie on top.
+    let cursor: ui.PointerCursor = .Default
+    for i in 0..screen.base.len() {
+        match screen.base[i] {
+            .Divider { at, stacked: _ } => { if inside(at, x, y) { cursor = across } }
+            .Edge { at } => { if inside(at, x, y) { cursor = .ResizeEW } }
+            .Field { entry: _, at, value: _, hint: _, label: _ } => { if inside(at, x, y) { cursor = .Text } }
+            .Text { tab, at } => {
+                if inside(at, x, y) {
+                    cursor = .Text
+                    if s.ctrl && s.hover is .Some((id, byte)) && id == s.tabs[tab].doc.id && link_at(s.tabs[tab].ed.text(), byte) is .Some(_) {
+                        cursor = .Pointer
+                    }
+                }
+            }
+            .Press { button } => {
+                if inside(button.at, x, y) {
+                    cursor = if button.command is .Some(command) && command is .OpenPreview { .Pointer } else { .Default }
+                }
+            }
+            .Panel { at, fill: _, radius: _, shadow, edge: _ } => { if shadow > 0.0 && s.zen && inside(at, x, y) { cursor = .Default } }
+            _ => {}
+        }
+    }
+    cursor
+}

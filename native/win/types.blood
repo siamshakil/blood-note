@@ -1,0 +1,84 @@
+namespace win
+
+// Plain types shared by the service, its layers and the app.
+
+/// A native window. The toolkit's `window_handle` is not one, find it with `find_window`.
+@derive(Copy, Eq, Show)
+pub struct Hwnd { priv raw: u64 }
+
+pub fn Hwnd.from_raw(raw: u64) -> Hwnd { Hwnd { raw } }
+pub fn Hwnd.raw(h: Hwnd) -> u64 { h.raw }
+
+/// The owner handle for calls that may have none.
+pub fn owner_raw(owner: Option<Hwnd>) -> u64 {
+    match owner {
+        .Some(h) => h.raw,
+        .None => 0u64,
+    }
+}
+
+@derive(Eq, Show)
+pub enum Error {
+    /// A Windows call failed. `code` is its error number or HRESULT.
+    Failed { op: str, code: u64 },
+    /// The new name is already taken.
+    Exists,
+    /// There is no such file.
+    Missing,
+    /// Another program holds the clipboard.
+    Busy,
+    /// Clipboard data that is damaged or of an unsupported kind.
+    BadImage { why: str },
+    /// The request is not allowed, such as opening a file that is not a picture.
+    Refused { why: str },
+}
+
+/// Position and size in physical pixels, as Windows stores a window.
+@derive(Copy, Eq, Show)
+pub struct Placement {
+    pub x: i32
+    pub y: i32
+    pub width: i32
+    pub height: i32
+    pub maximized: bool
+}
+
+/// The pointer relative to the window's client area, in physical pixels. `over` is true while
+/// the pointer is on this window, its frame included, and false if it is elsewhere or another
+/// window covers it. On the frame `x` and `y` lie outside the client area: with the title bar
+/// hidden the top border gives a small negative `y`.
+@derive(Copy, Eq, Show)
+pub struct Pointer {
+    pub x: i32
+    pub y: i32
+    pub width: i32
+    pub height: i32
+    pub dpi: u32
+    pub over: bool
+    /// Whether Ctrl is held.
+    pub ctrl: bool = false
+    /// Whether the window is the active one.
+    pub active: bool = true
+}
+
+/// Physical pixels per point.
+pub fn Pointer.scale(p: Pointer) -> f32 { p.dpi.to_f32() / 96.0f32 }
+
+pub enum ClipImage {
+    /// A whole PNG file, to be decoded by the app.
+    Png { bytes: Vec<u8> },
+    /// Straight (not premultiplied) RGBA, rows from the top, no padding.
+    Rgba { width: u32, height: u32, pixels: Vec<u8> },
+}
+
+@derive(Copy, Eq, Show)
+pub struct LocalTime {
+    pub year: i32
+    pub month: u8
+    pub day: u8
+    pub hour: u8
+    pub minute: u8
+    pub second: u8
+    /// Seconds east of UTC, daylight saving included.
+    pub utc_offset: i64
+}

@@ -1,0 +1,48 @@
+namespace win
+
+fn file_text(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(path) ?? "?" }
+
+test "memory desktop answers and records" {
+    provide { std.sys.MemFs, win.Memory } {
+        win.Control.add_window("Notes", win.Hwnd.from_raw(7u64))
+        assert win.Desktop.find_window("Notes").is_some()
+        assert win.Desktop.find_window("Other").is_none()
+        win.Control.answer_open(["a.md", "b.md"])
+        assert win.Desktop.open_files(.None, .None)? == ["a.md", "b.md"]
+        assert win.Desktop.open_files(.None, .None)?.len() == 0u64
+        win.Control.answer_save("c.md")
+        assert (win.Desktop.save_file(.None, "x.md", .None)? ?? "") == "c.md"
+        assert win.Desktop.save_file(.None, "x.md", .None)?.is_none()
+        win.Desktop.chime()
+        win.Desktop.flash(win.Hwnd.from_raw(7u64))
+        assert win.Control.log().contains("chime")
+        win.Control.add_font("Arial Black (TrueType)", "ariblk.ttf")
+        assert win.Desktop.font_families() == ["Arial Black"]
+        assert (win.Desktop.font_file("Arial Black") ?? "") == "ariblk.ttf"
+    }
+}
+
+test "memory desktop swaps files like Windows" {
+    provide { std.sys.MemFs, win.Memory } {
+        std.sys.write_text("note.tmp", "new")?
+        assert (try win.Desktop.replace_file("note.tmp", "note.md")).err() == .Some(win.Error.Missing)
+        std.sys.write_text("note.md", "old")?
+        win.Desktop.replace_file("note.tmp", "note.md")?
+        assert file_text("note.md") == "new"
+        std.sys.write_text("other.md", "keep")?
+        assert (try win.Desktop.rename_file("note.md", "other.md")).err() == .Some(win.Error.Exists)
+        assert file_text("other.md") == "keep"
+        win.Desktop.rename_file("note.md", "third.md")?
+        assert file_text("third.md") == "new"
+    }
+}
+
+test "memory desktop passes on the pointer with Ctrl and whether the window is active" {
+    provide { std.sys.MemFs, win.Memory } {
+        let window = win.Hwnd.from_raw(7u64)
+        assert win.Desktop.pointer(window).is_none()
+        win.Control.put_pointer(.Some(win.Pointer { x: 1i32, y: 2i32, width: 3i32, height: 4i32, dpi: 144u32, over: true, ctrl: true, active: false }))
+        let .Some(p) = win.Desktop.pointer(window) else { fail std.NotFound {} }
+        assert p.ctrl && !p.active && p.over && p.scale() == 1.5f32
+    }
+}

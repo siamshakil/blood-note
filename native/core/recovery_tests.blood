@@ -1,0 +1,78 @@
+namespace core.recovery
+
+priv fn unsaved(text: str) -> Vec<Unsaved> {
+    [Unsaved { path: .None, name: .None, text: text.clone(), disk: .None }]
+}
+
+priv fn close_left(move left: Vec<LeftBehind>) needs { std.sys.Fs } {
+    left.drain_with { move one => one.keep() }
+}
+
+priv fn write_ok(r: Recovery, unsaved: Vec<Unsaved>) needs { std.sys.Fs } {
+    r.write(unsaved) catch { std.sys.IoError { .. } => { assert false } }
+}
+
+// Another window starts while the first one is running, and closes again.
+priv fn second_window(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Started { recovery: second, left_behind: none } = Recovery.start(dir, 7, 2)?
+    assert none.is_empty()
+    close_left(move none)
+    second.finish()
+}
+
+// The window after the crash takes the text over.
+priv fn after_the_crash(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let Started { recovery: third, left_behind: left } = Recovery.start(dir, 7, 3)?
+    assert left.len() == 1
+    match move (try left.pop_linear()) {
+        .Ok(one) => {
+            assert one.unsaved.len() == 1
+            assert one.unsaved[0] == unsaved("not lost")[0]
+            one.remove()
+        },
+        .Err(_) => { assert false },
+    }
+    close_left(move left)
+    write_ok(third, unsaved("x"))
+    write_ok(third, [])
+    third.finish()
+}
+
+test "found after a crash but not while running or after closing" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("blood-recovery")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let dir: str = temp.path().clone()
+
+        let Started { recovery: first, left_behind: none } = Recovery.start(dir, 7, 1)?
+        assert none.is_empty()
+        close_left(move none)
+        write_ok(first, unsaved("lost?"))
+        write_ok(first, unsaved("not lost"))
+
+        // Still running: a second window must not take its text.
+        second_window(dir) catch { std.sys.IoError { .. } => { assert false } }
+
+        first.abandon() // A crash: the lock goes, the copy stays.
+        after_the_crash(dir)?
+        assert std.sys.Fs.list(dir)?.is_empty()
+    }
+}
+
+test "a started recovery comes apart into the copy and what was left" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("blood-parts")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let started = Recovery.start(temp.path(), 7, 1)?
+        let (recovery, left_behind) = started.parts()
+        assert left_behind.is_empty()
+        close_left(move left_behind)
+        write_ok(recovery, unsaved("kept"))
+        recovery.finish()
+    }
+}
+
+test "the copy is written as TempoWriter writes it" {
+    let copy: Vec<Unsaved> = [Unsaved { path: .None, name: .Some("নাম.md"), text: "a\n🍅", disk: .Some(18446744073709551615) }]
+    assert std.json.encode(copy) == "[{\"path\":null,\"name\":\"নাম.md\",\"text\":\"a\\n🍅\",\"disk\":18446744073709551615}]"
+}

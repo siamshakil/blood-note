@@ -1,0 +1,395 @@
+namespace core.motion
+
+/// How scrolling and the cursor move.
+@derive(Copy, Eq, std.Json)
+pub struct Motion {
+    /// Lines per step of the mouse wheel.
+    pub lines: f32
+    /// Duration of a scroll movement in milliseconds.
+    pub scroll_ms: f32
+    /// Part of that time spent speeding up, in percent.
+    pub start: f32
+    /// Part of that time spent slowing down, in percent.
+    pub stop: f32
+    /// How long the cursor takes to a new place, in milliseconds. 0 is at once.
+    pub cursor_ms: f32
+}
+
+/// Smallest and largest lines per wheel step.
+pub const LINES_MIN: f32 = 1.0
+/// Largest lines per wheel step.
+pub const LINES_MAX: f32 = 10.0
+/// Shortest scroll movement in milliseconds.
+pub const SCROLL_MS_MIN: f32 = 50.0
+/// Longest scroll movement in milliseconds.
+pub const SCROLL_MS_MAX: f32 = 1000.0
+/// Smallest speeding up or slowing down, in percent.
+pub const PERCENT_MIN: f32 = 5.0
+/// Largest speeding up or slowing down, in percent.
+pub const PERCENT_MAX: f32 = 95.0
+/// Cursor glide turned off.
+pub const CURSOR_MS_MIN: f32 = 0.0
+/// Longest cursor glide in milliseconds.
+pub const CURSOR_MS_MAX: f32 = 500.0
+
+/// The settings used until others are chosen.
+pub fn Motion.new() -> Motion {
+    Motion { lines: 3.0, scroll_ms: 350.0, start: 40.0, stop: 45.0, cursor_ms: 150.0 }
+}
+
+// Leaves `value` as it is without the key. False if the key holds something else than a number.
+priv fn read_setting(json: std.json.Value, key: str, mut value: f32, lo: f32, hi: f32) -> bool {
+    if json.get_view(key) is .Some(found) {
+        let .Some(n) = found.as_f64() else { return false }
+        value = std.f64.clamp(n, lo.to_f64(), hi.to_f64()).to_f32()
+    }
+    true
+}
+
+/// Reads saved settings. Missing ones are the usual ones, odd ones are repaired.
+pub fn load(text: str) -> Motion {
+    let parsed = try std.json.Value.parse(text)
+    let .Ok(json) = parsed else { return Motion.new() }
+    let m = Motion.new()
+    let lines = m.lines
+    let scroll_ms = m.scroll_ms
+    let start = m.start
+    let stop = m.stop
+    let cursor_ms = m.cursor_ms
+    let ok = read_setting(json, "lines", mut lines, LINES_MIN, LINES_MAX)
+        && read_setting(json, "scroll_ms", mut scroll_ms, SCROLL_MS_MIN, SCROLL_MS_MAX)
+        && read_setting(json, "start", mut start, PERCENT_MIN, PERCENT_MAX)
+        && read_setting(json, "stop", mut stop, PERCENT_MIN, PERCENT_MAX)
+        && read_setting(json, "cursor_ms", mut cursor_ms, CURSOR_MS_MIN, CURSOR_MS_MAX)
+    if !ok { return Motion.new() }
+    Motion { lines, scroll_ms, start, stop, cursor_ms }
+}
+
+/// The settings as text to save.
+pub fn Motion.save(m: Motion) -> str { std.json.encode(m) }
+
+/// Speeding up and slowing down as parts of the time.
+@derive(Copy)
+struct Ramps {
+    start: f64
+    stop: f64
+}
+
+// If they need more than all of the time, both get shorter.
+priv fn ramps(m: Motion) -> Ramps {
+    let start = m.start.to_f64() / 100.0
+    let stop = m.stop.to_f64() / 100.0
+    let scale = std.f64.max(start + stop, 1.0)
+    Ramps { start: start / scale, stop: stop / scale }
+}
+
+priv fn smooth(x: f64) -> f64 {
+    let t = std.f64.clamp(x, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Speed after a part of the time, from 0 to 1.
+pub fn Motion.speed(m: Motion, time: f64) -> f64 {
+    let r = ramps(m)
+    std.f64.min(smooth(time / r.start), smooth((1.0 - time) / r.stop))
+}
+
+// Distance while speeding up: the integral of the speed.
+priv fn area(x: f64) -> f64 {
+    let cube = x * x * x
+    cube - cube * x / 2.0
+}
+
+/// Part of the distance covered after a part of the time.
+pub fn Motion.progress(m: Motion, time: f64) -> f64 {
+    let t = std.f64.clamp(time, 0.0, 1.0)
+    let r = ramps(m)
+    let fall = 1.0 - r.stop
+    let speeding_up = r.start * area(std.f64.min(t / r.start, 1.0))
+    let steady = std.f64.max(std.f64.min(t, fall) - r.start, 0.0)
+    let x = std.f64.clamp((t - fall) / r.stop, 0.0, 1.0)
+    // The same shape backwards.
+    let slowing_down = r.stop * (0.5 - area(1.0 - x))
+    let total = r.start / 2.0 + (fall - r.start) + r.stop / 2.0
+    (speeding_up + steady + slowing_down) / total
+}
+
+// ---- Scrolling ----
+
+@derive(Copy)
+struct Step {
+    start: f64
+    distance: f32
+    // How much of the distance has been used.
+    done: f32
+    motion: Motion
+}
+
+/// All wheel steps still in progress. Steps that overlap add up, so fast scrolling is fast.
+pub struct Glide {
+    priv steps: Vec<Step>
+}
+
+/// A scroll that is at rest.
+pub fn Glide.new() -> Glide { Glide { steps: [] } }
+
+/// Adds a step of the wheel. Times are in seconds.
+pub fn Glide.add(mut g: Glide, distance: f32, now: f64, motion: Motion) {
+    // Turning the wheel back should work at once.
+    let kept: Vec<Step> = []
+    for s in g.steps {
+        if s.distance * distance > 0.0 { kept.push(s) }
+    }
+    kept.push(Step { start: now, distance, done: 0.0, motion })
+    g.steps = move kept
+}
+
+/// How far to move since the last call.
+pub fn Glide.advance(mut g: Glide, now: f64) -> f32 {
+    let moved: f32 = 0.0
+    let kept: Vec<Step> = []
+    for s in g.steps {
+        let step = s
+        let time = (now - step.start) * 1000.0 / step.motion.scroll_ms.to_f64()
+        let done = step.distance * step.motion.progress(time).to_f32()
+        moved += done - step.done
+        step.done = done
+        if time < 1.0 { kept.push(step) }
+    }
+    g.steps = move kept
+    moved
+}
+
+/// Whether there is still movement to come.
+pub fn Glide.is_active(g: Glide) -> bool { !g.steps.is_empty() }
+
+/// Drops all movement.
+pub fn Glide.stop(mut g: Glide) { g.steps.clear() }
+
+// ---- Cursor ----
+
+/// A point or a direction.
+@derive(Copy, Eq)
+pub struct Point {
+    pub x: f32
+    pub y: f32
+}
+
+/// An upright rectangle.
+@derive(Copy, Eq)
+pub struct Rect {
+    pub min: Point
+    pub max: Point
+}
+
+/// A rectangle from its top left corner and size.
+pub fn Rect.from_min_size(min: Point, width: f32, height: f32) -> Rect {
+    Rect { min, max: Point { x: min.x + width, y: min.y + height } }
+}
+
+/// The smallest rectangle around the points.
+pub fn Rect.around(points: [Point]) -> Rect {
+    let r = Rect { min: points[0], max: points[0] }
+    for p in points {
+        r.min = Point { x: std.f32.min(r.min.x, p.x), y: std.f32.min(r.min.y, p.y) }
+        r.max = Point { x: std.f32.max(r.max.x, p.x), y: std.f32.max(r.max.y, p.y) }
+    }
+    r
+}
+
+/// The middle.
+pub fn Rect.center(r: Rect) -> Point {
+    Point { x: (r.min.x + r.max.x) / 2.0, y: (r.min.y + r.max.y) / 2.0 }
+}
+
+/// The width.
+pub fn Rect.width(r: Rect) -> f32 { r.max.x - r.min.x }
+
+/// The height.
+pub fn Rect.height(r: Rect) -> f32 { r.max.y - r.min.y }
+
+// How much quicker the front is, as a part of the duration.
+const TRAIL: f32 = 0.7
+// Steps to a neighbouring letter are quicker, so the cursor keeps up with typing.
+const SHORT: f32 = 0.06
+const BLINK: f64 = 0.5
+
+@derive(Copy)
+struct Corner {
+    pos: Point
+    speed: Point
+    duration: f32
+}
+
+@derive(Copy)
+struct Target {
+    doc: u64
+    rect: Rect
+}
+
+/// A text cursor that glides to its new place and stretches on the way. Each corner is on a spring of its own.
+pub struct Cursor {
+    priv corners: Vec<Corner>
+    // The document it was last in, and where.
+    priv target: Option<Target>
+    priv moved_at: f64
+}
+
+priv fn zero() -> Point { Point { x: 0.0, y: 0.0 } }
+
+/// A cursor that has not been anywhere yet.
+pub fn Cursor.new() -> Cursor {
+    let corners: Vec<Corner> = []
+    for _ in 0..4 {
+        corners.push(Corner { pos: zero(), speed: zero(), duration: 0.0 })
+    }
+    Cursor { corners, target: .None, moved_at: 0.0 }
+}
+
+priv fn corner_of(r: Rect, i: u64) -> Point {
+    if i == 0 { return r.min }
+    if i == 1 { return Point { x: r.max.x, y: r.min.y } }
+    if i == 2 { return r.max }
+    Point { x: r.min.x, y: r.max.y }
+}
+
+/// Moves on by `dt` seconds. Returns true if it is still moving.
+pub fn Cursor.update(mut c: Cursor, doc: u64, target: Rect, duration: f32, now: f64, dt: f32) -> bool {
+    let same_doc = false
+    let same_place = false
+    if c.target is .Some(last) {
+        same_doc = last.doc == doc
+        same_place = same_doc && last.rect == target
+    }
+    if !same_place { c.moved_at = now }
+    if !same_doc || duration <= 0.0 {
+        c.target = .Some(Target { doc, rect: target })
+        for i in 0..4u64 {
+            c.corners[i] = Corner { pos: corner_of(target, i), speed: zero(), duration: 0.0 }
+        }
+        return false
+    }
+    if !same_place {
+        aim(mut c, target, duration)
+        c.target = .Some(Target { doc, rect: target })
+    }
+    let moving = false
+    for i in 0..4u64 {
+        let goal = corner_of(target, i)
+        let corner = c.corners[i]
+        advance(mut corner, goal, dt)
+        c.corners[i] = corner
+        moving = moving || corner.pos != goal
+    }
+    moving
+}
+
+priv fn positions(c: Cursor) -> Vec<Point> {
+    [corner.pos for corner in c.corners]
+}
+
+priv fn aim(mut c: Cursor, target: Rect, duration: f32) {
+    let at = positions(c)
+    let from = Rect.around(at.view_of()).center()
+    let to = target.center()
+    let way = Point { x: to.x - from.x, y: to.y - from.y }
+    let near = std.f32.abs(way.y) < 1.0 && std.f32.abs(way.x) < 1.5 * target.height()
+    let lasting = if near { std.f32.min(duration, SHORT) } else { duration }
+    // By side only, as a narrow cursor's corners are all nearly above or below its centre.
+    let reach = std.f32.max(std.f32.abs(way.x) + std.f32.abs(way.y), 0.001)
+    for i in 0..4u64 {
+        let goal = corner_of(target, i)
+        // 1 in front, 0 behind.
+        let side_x = std.f32.signum(goal.x - to.x)
+        let side_y = std.f32.signum(goal.y - to.y)
+        let front = ((side_x * way.x + side_y * way.y) / reach + 1.0) / 2.0
+        c.corners[i].duration = lasting * (1.0 - TRAIL * front)
+    }
+}
+
+// A critically damped spring: as quick as possible without swinging past the goal.
+priv fn advance(mut c: Corner, goal: Point, dt: f32) {
+    let stiffness = 6.0 / std.f32.max(c.duration, 0.001)
+    let away = Point { x: c.pos.x - goal.x, y: c.pos.y - goal.y }
+    let push = Point { x: (c.speed.x + away.x * stiffness) * dt, y: (c.speed.y + away.y * stiffness) * dt }
+    let decay = std.f32.exp(0.0 - stiffness * dt)
+    let left = Point { x: (away.x + push.x) * decay, y: (away.y + push.y) * decay }
+    c.speed = Point { x: (c.speed.x - push.x * stiffness) * decay, y: (c.speed.y - push.y * stiffness) * decay }
+    if length(left) < 0.1 && length(c.speed) < 5.0 {
+        c.pos = goal
+        c.speed = zero()
+    } else {
+        c.pos = Point { x: goal.x + left.x, y: goal.y + left.y }
+    }
+}
+
+priv fn length(p: Point) -> f32 { std.f32.sqrt(p.x * p.x + p.y * p.y) }
+
+/// The shape to draw.
+pub fn Cursor.outline(c: Cursor) -> Vec<Point> {
+    let points = positions(c)
+    hull(points.view_of())
+}
+
+/// Whether the cursor is in the visible half of blinking, and how long until that changes.
+@derive(Copy)
+pub struct Blink {
+    pub visible: bool
+    pub until_change: f64
+}
+
+/// The state of blinking at a time in seconds.
+pub fn Cursor.blink(c: Cursor, now: f64) -> Blink {
+    let half = std.f64.max((now - c.moved_at) / BLINK, 0.0)
+    let whole = half.to_u64()
+    Blink { visible: whole % 2 == 0, until_change: (1.0 - (half - whole.to_f64())) * BLINK }
+}
+
+priv fn comes_first(a: Point, b: Point) -> bool { a.x < b.x || (a.x == b.x && a.y < b.y) }
+
+// Adds to the outline the side of the shape that goes through the points in this order.
+priv fn half_hull(points: [Point], mut outline: Vec<Point>) {
+    let line: Vec<Point> = []
+    for p in points {
+        while line.len() >= 2 {
+            let a = line[line.len() - 2]
+            let b = line[line.len() - 1]
+            let turn = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)
+            if turn > 0.0 { break }
+            line.truncate(line.len() - 1)
+        }
+        line.push(p)
+    }
+    // The other half starts with the last one.
+    for i in 0..line.len() - 1 {
+        outline.push(line[i])
+    }
+}
+
+/// The corners in order around the shape. On the way, they can overtake each other.
+pub fn hull(points: [Point]) -> Vec<Point> {
+    let sorted: Vec<Point> = []
+    for p in points {
+        let at: u64 = 0
+        while at < sorted.len() && !comes_first(p, sorted[at]) { at += 1 }
+        sorted.insert(at, p) catch { std.NotFound { .. } => { sorted.push(p) } }
+    }
+    let outline: Vec<Point> = []
+    half_hull(sorted.view_of(), mut outline)
+    let backwards: Vec<Point> = []
+    for i in 0..sorted.len() {
+        backwards.push(sorted[sorted.len() - 1 - i])
+    }
+    half_hull(backwards.view_of(), mut outline)
+    outline
+}
+
+/// The cursor at rest, from a position without width.
+pub fn shape_at(rect: Rect, row_height: f32) -> Rect {
+    let width: f32 = 2.5
+    let height = std.f32.max(rect.height(), row_height)
+    let x = rect.center().x
+    let y = rect.min.y + height / 2.0
+    let half_height = (height + 2.0) / 2.0
+    Rect { min: Point { x: x - width / 2.0, y: y - half_height }, max: Point { x: x + width / 2.0, y: y + half_height } }
+}

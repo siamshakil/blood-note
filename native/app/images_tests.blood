@@ -1,0 +1,531 @@
+namespace app
+
+priv const WIDE: str = "wide.png  1200 × 600"
+
+// A picture of one colour, as a PNG file.
+priv fn png_of(path: str, w: u32, h: u32) needs { std.sys.Fs } {
+    let pixels: Vec<u8> = []
+    for _ in 0..w.to_u64() * h.to_u64() {
+        pixels.push(9u8)
+        pixels.push(9u8)
+        pixels.push(9u8)
+        pixels.push(255u8)
+    }
+    try {
+        let bytes = image.png_encode(image.Image { w, h, pixels })?
+        std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+        std.sys.Fs.write(path, bytes)?
+    } catch {
+        std.sys.IoError { .. } => {}
+        std.NotFound => {}
+        e => {}
+    }
+}
+
+// Reads what has been asked for at once, where there is no worker.
+priv fn read_wanted(mut s: app.App) needs { std.sys.Fs } {
+    for path in std.mem.take(mut s.wanted) { s.picture_read(path, read_picture(path)) }
+}
+
+priv fn marked_vault() needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all("/vault/.obsidian")? } catch { std.sys.IoError { .. } => {} }
+}
+
+priv fn image_folder(text: str) needs { std.sys.Fs } {
+    marked_vault()
+    put("/vault/main.md", text)
+    put("/vault/two.md", "second")
+    put("/vault/bad.png", "?")
+    png_of("/vault/files/wide.png", 1200u32, 600u32)
+    png_of("/vault/small photo.jpg", 40u32, 80u32)
+}
+
+// Where the text `what` is on screen.
+priv fn place_of(mut s: app.App, what: str) -> (f32, f32) needs { std.sys.Fs, editor.Measure, std.sys.Clock } {
+    s.settle()
+    let pane = s.panes()[0]
+    let text: str = s.tabs[pane.tab].ed.text()
+    let area = s.text_area(pane)
+    let at = text.find(what) catch { std.NotFound => { 0 } }
+    let row = s.tabs[pane.tab].ed.rect_of(at + 1)
+    (area.x + row.x + 2.0, area.y + row.y + row.h / 2.0)
+}
+
+priv fn hover(mut s: app.App, at: (f32, f32)) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    s.over = true
+    s.pointer_at(at.0, at.1)
+    let pane = s.panes()[0]
+    let area = s.text_area(pane)
+    let inside = at.0 >= area.x && at.0 < area.x + area.w && at.1 >= area.y && at.1 < area.y + area.h
+    let covered = if s.preview_layout() is .Some(l) { at.0 >= l.at.x && at.0 < l.at.x + l.at.w && at.1 >= l.at.y && at.1 < l.at.y + l.at.h } else { false }
+    if inside && !covered {
+        input(mut s, .Move { x: at.0 - area.x, y: at.1 - area.y })
+    } else {
+        input(mut s, .Leave)
+    }
+}
+
+// Time passes and pictures are read.
+priv fn wait(mut s: app.App) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    s.now_ns += 400000000
+    let _ = s.tick()
+    read_wanted(mut s)
+    let _ = s.tick()
+}
+
+priv fn caption(s: app.App) -> str {
+    if s.preview_layout() is .Some(l) { return l.caption.clone() }
+    ""
+}
+
+priv fn open_link(mut s: app.App, what: str) needs { std.sys.Fs, editor.Measure, std.sys.Clock } {
+    let text: str = s.tabs[s.active].ed.text()
+    let at = text.find(what) catch { std.NotFound => { 0 } }
+    if link_at(text, at + 1) is .Some(link) { s.follow(s.active, link) }
+    s.settle()
+    read_wanted(mut s)
+    s.settle()
+}
+
+priv fn pane_name(s: app.App) -> str {
+    if s.picture_pane is .Some(pane) { return vault.util.file_name(pane.path) ?? "" }
+    ""
+}
+
+priv fn zoom_of(s: app.App) -> Option<f32> {
+    if s.picture_pane is .Some(pane) { return pane.zoom }
+    .None
+}
+
+priv fn paste(mut s: app.App, r: u8, a: u8) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock, win.Control } {
+    let pixels: Vec<u8> = []
+    for _ in 0..120u64 * 60u64 {
+        pixels.push(r)
+        pixels.push(0u8)
+        pixels.push(0u8)
+        pixels.push(a)
+    }
+    win.Control.put_clipboard(.Some(.Rgba { width: 120u32, height: 60u32, pixels }), false)
+    s.paste_picture()
+    s.settle()
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        return std.sys.Fs.exists(path)?
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+    false
+}
+
+priv fn files_in(path: str) -> u64 needs { std.sys.Fs } {
+    try {
+        return std.sys.Fs.list(path)?.len()
+    } catch {
+        std.sys.IoError { .. } => {}
+    }
+    0
+}
+
+priv fn name_error(s: app.App) -> str {
+    if s.pasted is .Some(p) { return p.error.clone() }
+    ""
+}
+
+test "resting_on_an_image_link_shows_a_preview" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        image_folder("Some text\n![[wide.png]]\n\n![x](small%20photo.jpg)\n\n[[gone.png]] [[bad.png]] [[two]]\n")
+        let s = start()
+        s.open_path("/vault/main.md")
+        let wide = place_of(mut s, "wide.png")
+        hover(mut s, wide)
+        assert s.preview_layout().is_none()
+        wait(mut s)
+        assert caption(s) == WIDE
+        assert s.preview_layout().is_some()
+        if s.preview_layout() is .Some(l) {
+            assert l.at.y > wide.1 && l.at.w > 300.0 && l.at.w < 400.0
+            // The mouse can go onto it, but not elsewhere.
+            hover(mut s, (l.at.x + l.at.w / 2.0, l.at.y + l.at.h / 2.0))
+            assert caption(s) == WIDE
+            hover(mut s, (l.at.x + l.at.w + 60.0, l.at.y + l.at.h + 60.0))
+            assert caption(s) == ""
+        }
+
+        // A small one is not made larger.
+        let small = place_of(mut s, "small%20")
+        hover(mut s, small)
+        wait(mut s)
+        assert caption(s) == "small photo.jpg  40 × 80"
+        if s.preview_layout() is .Some(l) { assert l.at.h < 130.0 }
+        // Typing and Esc hide it, until the mouse moves again.
+        s.tabs[0].ed.set_selection(0, 0)
+        typed(mut s, "x")
+        wait(mut s)
+        assert caption(s) == ""
+        hover(mut s, (small.0 + 2.0, small.1))
+        wait(mut s)
+        assert caption(s).starts_with("small")
+        send(mut s, .Escape)
+        wait(mut s)
+        assert caption(s) == ""
+        typed(mut s, "y")
+        assert text_of(s).starts_with("xySome text\n")
+
+        let gone = place_of(mut s, "gone.png")
+        hover(mut s, gone)
+        wait(mut s)
+        assert caption(s) == "Image \"gone.png\" not found"
+        let bad = place_of(mut s, "bad.png")
+        hover(mut s, (900.0, 690.0))
+        hover(mut s, bad)
+        wait(mut s)
+        assert caption(s).starts_with("Could not show this image")
+        let two = place_of(mut s, "[[two]]")
+        hover(mut s, (900.0, 690.0))
+        hover(mut s, two)
+        wait(mut s)
+        assert caption(s) == ""
+    }
+}
+
+test "pasted_images_get_a_name_and_a_link" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        marked_vault()
+        put("/vault/sub/my note.md", "Before  after\n")
+        let folder = "/vault/sub/my note-assets"
+        let s = start()
+        s.open_path("/vault/sub/my note.md")
+        s.settle()
+        // The end of the line.
+        s.tabs[0].ed.set_selection(13, 13)
+
+        paste(mut s, 255u8, 255u8)
+        assert s.fields.picture.value == "my note-"
+        assert !exists(folder)
+        entry(mut s, .Picture, "my note-plan")
+        send(mut s, .NamePicture)
+        assert s.notice == "Image saved as my note-plan.jpg"
+        assert text_of(s) == "Before  after![[my note-plan.jpg]]\n"
+        assert exists("$folder/my note-plan.jpg") && s.dialog.is_none()
+        typed(mut s, " x")
+
+        // A taken or impossible name can be corrected.
+        paste(mut s, 255u8, 255u8)
+        entry(mut s, .Picture, "my note-plan.png")
+        click(mut s, "Confirm")
+        assert name_error(s) == "There is already an image named my note-plan.jpg."
+        entry(mut s, .Picture, "my note-plan?")
+        send(mut s, .NamePicture)
+        assert name_error(s).contains("A file name can't contain")
+        entry(mut s, .Picture, "my note-[2]")
+        send(mut s, .NamePicture)
+        assert name_error(s).contains("The name can't contain")
+        // Cancel and Esc save nothing.
+        click(mut s, "Cancel")
+        paste(mut s, 255u8, 255u8)
+        send(mut s, .Escape)
+        assert s.dialog.is_none() && s.pasted.is_none()
+        let text = "Before  after![[my note-plan.jpg]] x\n"
+        assert text_of(s) == text
+        assert files_in(folder) == 1
+
+        // The link works at once, and one undo takes it back. The file stays.
+        let link = place_of(mut s, "note-plan")
+        hover(mut s, link)
+        wait(mut s)
+        assert caption(s) == "my note-plan.jpg  120 × 60"
+    }
+}
+
+test "pasted_images_have_a_default_name" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        marked_vault()
+        put("/vault/a.md", "")
+        let folder = "/vault/a-assets"
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        let text = ""
+        // With the button, and without a name. The second one is in the same second.
+        for round in 0..2u64 {
+            paste(mut s, 255u8, 255u8)
+            assert s.pasted.is_some()
+            if std.mem.take(mut s.pasted) is .Some(p) {
+                assert p.default.starts_with("a-20") && p.default.len() == 19
+                p.default = "a-2026-12-28-101530"
+                s.pasted = .Some(move p)
+            }
+            click(mut s, if round == 0 { "Default" } else { "Confirm" })
+            let name = if round == 0 { "a-2026-12-28-101530.jpg" } else { "a-2026-12-28-101530-2.jpg" }
+            assert exists("$folder/$name")
+            text.push("![[$name]]")
+            assert text_of(s) == text
+        }
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == "![[a-2026-12-28-101530.jpg]]"
+
+        // There is no question for an empty image, or without a file.
+        paste(mut s, 0u8, 0u8)
+        assert s.notice == "The copied image is empty"
+        assert s.dialog.is_none()
+        click(mut s, "New tab")
+        paste(mut s, 255u8, 255u8)
+        assert s.notice == "Save this note first to paste images"
+        assert s.dialog.is_none()
+        assert files_in(folder) == 2
+    }
+}
+
+test "a_failed_paste_changes_nothing" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        // A file is in the way of the folder.
+        put("/vault/a.md", "text")
+        put("/vault/a-assets", "")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        paste(mut s, 255u8, 255u8)
+        click(mut s, "Default")
+        assert name_error(s).starts_with("Could not save it")
+        click(mut s, "Cancel")
+        assert text_of(s) == "text"
+    }
+}
+
+test "an_image_opens_next_to_the_text" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        image_folder("Some text\n![[wide.png]]\n\n![x](small%20photo.jpg)\n\n[[gone.png]]\n")
+        let s = start()
+        s.open_path("/vault/main.md")
+        s.settle()
+        let full = s.text_area(s.panes()[0]).w
+        let wide = place_of(mut s, "wide.png")
+        assert s.picture_pane.is_none()
+        hover(mut s, wide)
+        wait(mut s)
+        assert caption(s) == WIDE
+        send(mut s, .OpenPreview)
+        read_wanted(mut s)
+        s.settle()
+        assert pane_name(s) == "wide.png" && caption(s) == ""
+        assert s.text_area(s.panes()[0]).w < full && s.side_rect().x > s.text_area(s.panes()[0]).x + s.text_area(s.panes()[0]).w - 1.0
+        assert labelled(s, "Close image").is_some()
+        typed(mut s, "Z")
+        assert text_of(s).contains("Z") && text_of(s).starts_with("ZSome text\n![[")
+        assert s.tabs.len() == 1
+
+        // The next one takes its place.
+        open_link(mut s, "small%20")
+        assert pane_name(s) == "small photo.jpg"
+        open_link(mut s, "gone.png")
+        assert s.notice == "Image \"gone.png\" not found"
+        assert s.picture_pane.is_some()
+
+        // The search closes first.
+        ctrl_f(mut s)
+        send(mut s, .Escape)
+        assert s.picture_pane.is_some() && !s.searching
+        send(mut s, .Escape)
+        assert s.picture_pane.is_none()
+        assert s.text_area(s.panes()[0]).w == full
+        typed(mut s, "Q")
+        assert text_of(s).contains("Q")
+
+        // Zen mode has no panes.
+        press_key(mut s, .F { n: 12u8 })
+        open_link(mut s, "small%20")
+        assert s.notice == "Leave zen mode to open images"
+    }
+}
+
+test "an_image_covers_the_other_pane_and_gives_it_back" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        image_folder("![[wide.png]]\n")
+        let s = start()
+        s.open_path("/vault/main.md")
+        s.open_path("/vault/two.md")
+        click(mut s, "main.md")
+        send(mut s, .SideBySide)
+        assert s.panes().len() == 2
+        open_link(mut s, "wide.png")
+        assert pane_name(s) == "wide.png" && s.panes().len() == 1
+        let pane = s.side_rect()
+        assert pane.x > s.text_area(s.panes()[0]).x
+        // The covered note opens on the side of the text, and the image stays.
+        click(mut s, "two.md")
+        assert text_of(s) == "second" && s.side_rect() == pane
+        assert s.text_area(s.panes()[0]).x + s.text_area(s.panes()[0]).w <= pane.x
+        click(mut s, "main.md")
+        // Stacked moves it below, and the same again closes it.
+        send(mut s, .Stacked)
+        let below = s.side_rect()
+        assert below.y > s.text_area(s.panes()[0]).y + 100.0 && below.w > pane.w
+        send(mut s, .SideBySide)
+        click(mut s, "Close image")
+        assert s.picture_pane.is_none()
+        assert s.panes().len() == 2
+        assert s.panes()[1].at.x > s.panes()[0].at.x || s.panes()[0].at.x > s.panes()[1].at.x
+
+        // Closing tabs behind it does no harm.
+        open_link(mut s, "wide.png")
+        s.close_tab(s.tabs[1].doc.id)
+        s.settle()
+        assert pane_name(s) == "wide.png"
+        send(mut s, .SideBySide)
+        assert s.picture_pane.is_none() && s.split.is_none()
+    }
+}
+
+test "the_wheel_zooms_an_image_and_dragging_moves_it" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        image_folder("![[wide.png]]\n")
+        let s = start()
+        s.open_path("/vault/main.md")
+        s.settle()
+        open_link(mut s, "wide.png")
+        assert s.picture_place().is_some()
+        assert zoom_of(s).is_none()
+        let body = s.picture_body()
+        let x = body.x + body.w / 2.0
+        let y = body.y + body.h / 2.0
+        s.handle(.PictureWheel { x, y, dy: -250.0 })
+        let closer = zoom_of(s) ?? 0.0
+        assert closer > 0.5 && closer < 3.0
+        let size = s.settings.font_size
+
+        s.now_ns += 1000000000
+        s.handle(.PictureDrag { x, y, press: .Down })
+        s.handle(.PictureDrag { x: x + 30.0, y, press: .Move })
+        s.handle(.PictureDrag { x: x + 60.0, y, press: .Move })
+        s.handle(.PictureDrag { x: x + 60.0, y, press: .Up })
+        let moved: (f32, f32) = (0.0, 0.0)
+        if s.picture_pane is .Some(p) { moved = (p.x, p.y) }
+        assert moved.0 > 20.0 && moved.1 == 0.0
+        // Writing goes on at once.
+        typed(mut s, "x")
+        assert text_of(s).contains("x")
+
+        s.handle(.PictureWheel { x, y, dy: 3000.0 })
+        assert zoom_of(s).is_none()
+        if s.picture_pane is .Some(p) { assert p.x == 0.0 && p.y == 0.0 }
+        assert s.settings.font_size == size
+    }
+}
+
+test "knows_pictures_by_name" {
+    for name in ["a.png", "B.JPG", "my photo.v2.jpeg", "x/y.webp", "নকশা.bmp"] { assert is_picture(name) }
+    for name in ["a", "png", ".png", "a.md", "a.svg", "a.png.md", "v1.2"] { assert !is_picture(name) }
+}
+
+test "saves_as_jpg_on_white_and_never_over_a_file" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        // The left half is red, and the right one transparent.
+        let pixels: Vec<u8> = []
+        for i in 0..40u64 * 16u64 {
+            let red = i % 40 < 20
+            pixels.push(if red { 220u8 } else { 0u8 })
+            pixels.push(if red { 20u8 } else { 0u8 })
+            pixels.push(if red { 20u8 } else { 0u8 })
+            pixels.push(if red { 255u8 } else { 0u8 })
+        }
+        put("/vault/a.md", "")
+        let s = start()
+        s.open_path("/vault/a.md")
+        win.Control.put_clipboard(.Some(.Rgba { width: 40u32, height: 16u32, pixels }), false)
+        s.paste_picture()
+        entry(mut s, .Picture, "half")
+        send(mut s, .NamePicture)
+        let read = read_picture("/vault/a-assets/half.jpg")
+        assert read is .Ok(_)
+        if read is .Ok(d) {
+            assert d.full.w == 40u32 && d.full.h == 16u32
+            let p = d.full.rgba
+            assert p[8] > 200u8 && p[9] < 45u8
+            assert p[37 * 4] > 245u8 && p[37 * 4 + 1] > 245u8
+        }
+        win.Control.put_clipboard(.Some(.Rgba { width: 40u32, height: 16u32, pixels: d_red() }), false)
+        s.paste_picture()
+        entry(mut s, .Picture, "half")
+        send(mut s, .NamePicture)
+        assert name_error(s) == "There is already an image named half.jpg."
+    }
+}
+
+priv fn d_red() -> Vec<u8> {
+    let out: Vec<u8> = []
+    for _ in 0..40u64 * 16u64 {
+        out.push(200u8)
+        out.push(0u8)
+        out.push(0u8)
+        out.push(255u8)
+    }
+    out
+}
+
+test "reads_every_format_and_shrinks_large_ones" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        png_of("/v/a.png", 60u32, 20u32)
+        let data: Vec<u8> = []
+        try { data = std.sys.Fs.read("/v/a.png")? } catch { std.sys.IoError { .. } => {} }
+        let read = decode_picture(data.view_of(), 30u32)
+        assert read is .Ok(_)
+        if read is .Ok(d) {
+            assert d.w == 60u32 && d.h == 20u32
+            assert d.full.w == 30u32 && d.full.h == 10u32
+            assert d.full.rgba[0] < 25u8
+        }
+        // The content counts, not the name.
+        png_of("/v/b.jpg", 60u32, 20u32)
+        let other = read_picture("/v/b.jpg")
+        assert other is .Ok(_)
+        put("/v/text.png", "no picture")
+        assert read_picture("/v/text.png") is .Err(_)
+        assert read_picture("/v/gone.png") is .Err(_)
+    }
+}
+
+// Phones store photos on their side.
+test "photos_are_turned_as_their_note_says" {
+    // A JPG with only the EXIF block, saying: turn it a quarter to the right.
+    let exif: Vec<u8> = [0xFFu8, 0xD8u8, 0xFFu8, 0xE1u8, 0u8, 34u8, 69u8, 120u8, 105u8, 102u8, 0u8, 0u8, 77u8, 77u8, 0u8, 42u8, 0u8, 0u8, 0u8, 8u8, 0u8, 1u8, 1u8, 18u8, 0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 6u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    assert exif_orientation(exif.view_of()) == 6u8
+    // Two pixels side by side become one above the other.
+    let out = turned(app.Pixels { w: 2u32, h: 1u32, rgba: [1u8, 1u8, 1u8, 1u8, 2u8, 2u8, 2u8, 2u8] }, 6u8)
+    assert out.w == 1u32 && out.h == 2u32
+    assert out.rgba[0] == 1u8 && out.rgba[4] == 2u8
+}
+
+priv fn offered(s: app.App) -> str {
+    let out: Vec<str> = []
+    if s.suggestions is .Some(found) {
+        for item in found.items { out.push(item.label.clone()) }
+    }
+    std.text.join(out, ", ")
+}
+
+test "images_are_suggested_in_links" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        image_folder("")
+        let s = start()
+        s.open_path("/vault/main.md")
+        s.settle()
+        typed(mut s, "![[")
+        assert offered(s).contains("wide.png") && offered(s).contains("small photo.jpg") && offered(s).contains("bad.png")
+        assert !offered(s).contains("two")
+        typed(mut s, "wi")
+        press_key(mut s, .Enter)
+        assert text_of(s) == "![[wide.png]]"
+        // A plain link can lead to both. Formulas only use notes.
+        typed(mut s, " [[")
+        assert offered(s).starts_with("two, ")
+        assert s.suggestions.is_some()
+        if s.suggestions is .Some(found) { assert found.items.len() == 4 }
+        typed(mut s, "small")
+        assert offered(s) == "small photo.jpg"
+        press_key(mut s, .Tab)
+        typed(mut s, " {[[")
+        assert offered(s) == "two"
+    }
+}

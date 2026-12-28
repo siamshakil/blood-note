@@ -1,0 +1,165 @@
+// Copies of unsaved text, so it survives a crash or power cut. Each running app has its own
+// copy, next to a lock file that it keeps locked. A copy whose lock is free was left behind by
+// an app that did not close properly.
+namespace core.recovery
+
+/// The text of one document that has not been saved.
+@derive(std.Json, Eq)
+pub struct Unsaved {
+    pub path: Option<str>
+    /// The name of a document without a file, if it was given one.
+    pub name: Option<str>
+    pub text: str
+    /// Fingerprint of the file when it was last read or written, to notice later changes.
+    pub disk: Option<u64>
+}
+
+/// This app's copy and its lock. Releases only through `finish` or `abandon`.
+pub linear struct Recovery {
+    priv copy: str
+    priv lock_path: str
+    priv lock: std.os.Fd
+}
+
+/// Unsaved text from an app that did not close properly.
+pub linear struct LeftBehind {
+    pub unsaved: Vec<Unsaved>
+    priv copy: str
+    priv lock_path: str
+    priv lock: std.os.Fd
+}
+
+/// What starting finds: this app's own copy, and those left behind.
+pub linear struct Started {
+    pub recovery: Recovery
+    pub left_behind: Vec<LeftBehind>
+}
+
+/// This app's copy and what was left behind, for the caller to handle both.
+pub fn Started.parts(move s: Started) -> (Recovery, Vec<LeftBehind>) {
+    let Started { recovery, left_behind } = move s
+    (recovery, left_behind)
+}
+
+// Opens the file and locks it, or nothing if another holds it.
+priv fn lock_file(path: str, how: std.sys.OpenHow) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, how)?
+        try {
+            std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+            return .Some(move fd)
+        } catch {
+            std.sys.IoError { .. } => { std.sys.Fs.close_quiet(move fd) }
+        }
+    } catch {
+        std.sys.IoError { .. } => { return .None }
+    }
+    .None
+}
+
+/// Makes this app's copy in `dir`. `pid` and `time` only need to make its name unique.
+pub fn Recovery.start(dir: str, pid: u64, time: u64) -> Started needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let left_behind = find_left_behind(dir)?
+    let name = "$pid-$time"
+    let lock_path = std.path.join(dir, "$name.lock")
+    let copy = std.path.join(dir, "$name.json")
+    // Locking fails if the name is taken and in use.
+    match move lock_file(lock_path, .CreateNew) {
+        .Some(lock) => {
+            Started { recovery: Recovery { copy, lock_path, lock }, left_behind }
+        },
+        .None => {
+            keep_all(move left_behind)
+            fail std.sys.io_of(std.os.EEXIST, lock_path)
+        },
+    }
+}
+
+/// Replaces the copy. With nothing unsaved, there is no copy.
+pub fn Recovery.write(r: Recovery, unsaved: Vec<Unsaved>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if unsaved.is_empty() {
+        std.sys.Fs.remove(r.copy) catch {
+            std.sys.IoError { kind, path } => {
+                if kind != .NotFound { fail std.sys.IoError { kind, path } }
+            }
+        }
+        return
+    }
+    // Written beside the old copy first, so there is a complete one at any moment.
+    let beside: str = "${r.copy[0..r.copy.len() - 4]}new"
+    std.sys.write_text(beside, std.json.encode(unsaved))?
+    std.sys.Fs.rename(beside, r.copy)?
+}
+
+/// Call when the app closes normally. Not done otherwise, so a crash keeps the copy.
+pub fn Recovery.finish(move r: Recovery) needs { std.sys.Fs } {
+    let Recovery { copy, lock_path, lock } = move r
+    // Closing can't be helped by a failure here; TempoWriter ignores it too.
+    let _ = try std.sys.Fs.remove(copy)
+    std.sys.Fs.close_quiet(move lock)
+    let _ = try std.sys.Fs.remove(lock_path)
+}
+
+/// Lets go of the lock and keeps the files, as a crash would.
+pub fn Recovery.abandon(move r: Recovery) needs { std.sys.Fs } {
+    let Recovery { copy: _, lock_path: _, lock } = move r
+    std.sys.Fs.close_quiet(move lock)
+}
+
+/// Call once the text is safe elsewhere.
+pub fn LeftBehind.remove(move left: LeftBehind) needs { std.sys.Fs } {
+    let LeftBehind { unsaved: _, copy, lock_path, lock } = move left
+    // A copy that stays is found again, which is harmless; TempoWriter ignores this too.
+    let _ = try std.sys.Fs.remove(copy)
+    std.sys.Fs.close_quiet(move lock)
+    let _ = try std.sys.Fs.remove(lock_path)
+}
+
+/// Leaves it to be found again.
+pub fn LeftBehind.keep(move left: LeftBehind) needs { std.sys.Fs } {
+    let LeftBehind { unsaved: _, copy: _, lock_path: _, lock } = move left
+    std.sys.Fs.close_quiet(move lock)
+}
+
+priv fn keep_all(move all: Vec<LeftBehind>) needs { std.sys.Fs } {
+    all.drain_with { move left => left.keep() }
+}
+
+priv fn find_left_behind(dir: str) -> Vec<LeftBehind> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list(dir)?
+    let found: Vec<LeftBehind> = Vec.new_linear<LeftBehind>()
+    for entry in entries {
+        if !entry.name.ends_with(".lock") { continue }
+        let lock_path = std.path.join(dir, entry.name)
+        match move lock_file(lock_path, .ReadWrite) {
+            // That app is still running.
+            .None => {},
+            .Some(lock) => {
+                let copy: str = "${lock_path[0..lock_path.len() - 4]}json"
+                let unsaved: Vec<Unsaved> = []
+                let readable = true
+                try {
+                    let text = std.sys.Fs.read_text(copy)?
+                    try {
+                        let decoded: Vec<Unsaved> = std.json.decode(text)?
+                        unsaved = move decoded
+                    } catch {
+                        std.json.Bad { .. } => { readable = false }
+                    }
+                } catch {
+                    // No copy: nothing to bring back, as in TempoWriter.
+                    std.sys.IoError { .. } => {}
+                    std.Malformed { .. } => { readable = false }
+                }
+                if readable {
+                    found.push_linear(LeftBehind { unsaved, copy, lock_path, lock })
+                } else {
+                    // Unreadable, but do not destroy it.
+                    std.sys.Fs.close_quiet(move lock)
+                }
+            },
+        }
+    }
+    found
+}

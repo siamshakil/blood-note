@@ -1,0 +1,159 @@
+namespace vault.suggest
+
+// The UI tests of `app/tests.rs`, without the window: typing is one call per letter, and
+// accepting is what Tab, Enter and a click do.
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(vault.util.parent(path) ?? "")?
+    std.sys.write_text(path, text)?
+}
+
+priv fn doc(id: u64, path: str, name: str, text: str) -> Doc {
+    Doc { id, path: if path.is_empty() { .None } else { .Some(path.clone()) }, name: name.clone(), text: text.clone() }
+}
+
+priv fn labels(found: Option<Suggestions>) -> Vec<str> {
+    let out: Vec<str> = []
+    if found is .Some(s) {
+        for item in s.items {
+            out.push(item.label.clone())
+        }
+    }
+    out
+}
+
+priv fn strs(items: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items {
+        out.push(item.clone())
+    }
+    out
+}
+
+// The suggestions at the end of the first note.
+priv fn at_end(docs: [Doc], mut finder: vault.links.Finder) -> Option<Suggestions> needs { std.sys.Fs } {
+    finder.begin()
+    suggest(docs, 0, docs[0].text.len(), false, mut finder)
+}
+
+// Accepts the item with this number.
+priv fn taken(docs: [Doc], found: Option<Suggestions>, item: u64) -> str {
+    let .Some(s) = found else { return "nothing suggested" }
+    if item >= s.items.len() { return "no such item" }
+    let chosen = Suggestions { doc: s.doc, range: s.range, items: [Suggestion { label: s.items[item].label.clone(), detail: "", insert: s.items[item].insert.clone() }] }
+    match accept(docs[0].text, chosen) {
+        .Some(done) => done.text.clone(),
+        .None => "does not fit",
+    }
+}
+
+test "suggest: variables of this note" {
+    provide { std.sys.MemFs } {
+        let finder = vault.links.Finder.new()
+        let docs: Vec<Doc> = [doc(1, "", "Untitled", "```table\nthk = 8\nthread = 2\nwidth = 3\nx = th")]
+        let first = at_end(docs, mut finder)
+        std.test.assert_eq("list", labels(first), strs(["thk", "thread", "width"]))
+        std.test.assert_eq("second", taken(docs, first, 1), "```table\nthk = 8\nthread = 2\nwidth = 3\nx = thread")
+        // A name that is complete: nothing is new, so Enter is only a new line.
+        docs[0].text = "```table\nthk = 8\nthread = 2\nwidth = 3\nx = thread + thk"
+        std.test.assert_eq("complete", at_end(docs, mut finder).is_none(), true)
+        // In the text, with the bracket that is missing.
+        docs[0].text = "```table\nthk = 8\nwidth = 3\n```\n{wi"
+        std.test.assert_eq("bracket", taken(docs, at_end(docs, mut finder), 0), "```table\nthk = 8\nwidth = 3\n```\n{width}")
+    }
+}
+
+test "suggest: whether enter would change anything" {
+    provide { std.sys.MemFs } {
+        let finder = vault.links.Finder.new()
+        let docs: Vec<Doc> = [doc(1, "", "Untitled", "```table\nthk = 8\nthkx = 1\n```\n{thk}")]
+        let found = suggest(docs, 0, docs[0].text.len() - 1, false, mut finder)
+        std.test.assert_eq("labels", labels(found), strs(["thk", "thkx"]))
+        if found is .Some(s) {
+            std.test.assert_eq("first is there", is_new(docs, s), false)
+            s.selected = 1
+            std.test.assert_eq("second is not", is_new(docs, s), true)
+        }
+    }
+}
+
+test "suggest: links and values of other notes" {
+    provide { std.sys.MemFs } {
+        let part: str = "```table\nthickness = 2 * 3  ==> 111\n```\n"
+        std.sys.Fs.make_dir_all("/v/.obsidian")?
+        put("/v/main.md", "")?
+        put("/v/part.md", part)?
+        put("/v/sub/party.md", "")?
+        let finder = vault.links.Finder.new()
+        let docs: Vec<Doc> = [doc(2, "/v/main.md", "main.md", "see [[par"), doc(1, "/v/part.md", "part.md", part)]
+        let first = at_end(docs, mut finder)
+        std.test.assert_eq("notes", labels(first), strs(["part", "party"]))
+        if first is .Some(s) {
+            std.test.assert_eq("folder", s.items[1].detail, "sub")
+        }
+        std.test.assert_eq("party", taken(docs, first, 1), "see [[party]]")
+        // A variable of an open note, with its link.
+        docs[0].text = "see [[party]]. {thi"
+        let second = at_end(docs, mut finder)
+        if second is .Some(s) {
+            std.test.assert_eq("detail", s.items[0].detail, "part.md")
+        }
+        std.test.assert_eq("linked value", taken(docs, second, 0), "see [[party]]. {[[part]].thickness}")
+        // First the note, and then its variable.
+        docs[0].text = "{[[par"
+        let third = at_end(docs, mut finder)
+        let after: str = taken(docs, third, 0)
+        std.test.assert_eq("note in a formula", after, "{[[part]].")
+        if third is .Some(s) {
+            let done = accept(docs[0].text, s)
+            std.test.assert_eq("again", done.is_some(), true)
+            if done is .Some(d) {
+                assert(d.again && d.cursor == 10)
+            }
+        }
+        docs[0].text = after
+        let fourth = at_end(docs, mut finder)
+        std.test.assert_eq("its variable", labels(fourth), strs(["thickness"]))
+        std.test.assert_eq("closed", taken(docs, fourth, 0), "{[[part]].thickness}")
+    }
+}
+
+test "suggest: variables set in the text" {
+    provide { std.sys.MemFs } {
+        let finder = vault.links.Finder.new()
+        let docs: Vec<Doc> = [doc(1, "", "Untitled", "Use {set thk = 8} mm, {set area = th")]
+        let first = at_end(docs, mut finder)
+        std.test.assert_eq("thk", labels(first), strs(["thk"]))
+        std.test.assert_eq("in formula", taken(docs, first, 0), "Use {set thk = 8} mm, {set area = thk")
+        docs[0].text = "Use {set thk = 8} mm, {set area = thk * 20} and {ar"
+        let second = at_end(docs, mut finder)
+        std.test.assert_eq("area", taken(docs, second, 0), "Use {set thk = 8} mm, {set area = thk * 20} and {area}")
+    }
+}
+
+test "suggest: images are suggested in links" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/v/.obsidian")?
+        put("/v/main.md", "")?
+        put("/v/two.md", "second")?
+        put("/v/bad.png", "?")?
+        put("/v/files/wide.png", "?")?
+        put("/v/small photo.jpg", "?")?
+        let finder = vault.links.Finder.new()
+        let docs: Vec<Doc> = [doc(1, "/v/main.md", "main.md", "![[")]
+        let all: Vec<str> = labels(at_end(docs, mut finder))
+        all.sort()
+        std.test.assert_eq("images", all, strs(["bad.png", "small photo.jpg", "wide.png"]))
+        docs[0].text = "![[wi"
+        std.test.assert_eq("wide", taken(docs, at_end(docs, mut finder), 0), "![[wide.png]]")
+        // A plain link can lead to both. Formulas only use notes.
+        docs[0].text = "![[wide.png]] [["
+        let both: Vec<str> = labels(at_end(docs, mut finder))
+        std.test.assert_eq("both", both.len(), 4)
+        std.test.assert_eq("note first", both[0].clone(), "two")
+        docs[0].text = "![[wide.png]] [[small"
+        std.test.assert_eq("image", labels(at_end(docs, mut finder)), strs(["small photo.jpg"]))
+        docs[0].text = "![[wide.png]] [[small photo.jpg]] {[["
+        std.test.assert_eq("notes only", labels(at_end(docs, mut finder)), strs(["two"]))
+    }
+}
