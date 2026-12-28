@@ -193,6 +193,15 @@ pub fn App.select_match(mut s: app.App) needs { editor.Measure } {
 
 /// Opens the search bar. The selection becomes the query if the text has the keyboard, or
 /// if the bar was closed.
+/// Whether text other than the current match is selected in the note being written in.
+pub fn App.other_text_selected(s: app.App) -> bool {
+    if s.editing != .Some(s.active_id()) { return false }
+    let range = s.tabs[s.active].ed.selection()
+    if range.end <= range.start { return false }
+    if s.search.current_match() is .Some(found) { return found.start != range.start || found.end != range.end }
+    true
+}
+
 pub fn App.open_search(mut s: app.App) needs { editor.Measure } {
     s.sync(s.active)
     let editing = s.editing == .Some(s.active_id())

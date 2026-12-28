@@ -1,5 +1,7 @@
 # Blood Note
 
+![Written in Blood](https://img.shields.io/badge/written_in-Blood-b4122a) ![UI: pkg/ui](https://img.shields.io/badge/UI-pkg%2Fui-62d2e4)
+
 Simple text editor with a live word count, a writing timer, linked notes, simple image attachments with preview, and a calculation utility. Written in [Blood](https://github.com/anomalyco/blood), a young programming language, and drawn on the graphics card with Blood's own UI toolkit.
 
 It does what [TempoWriter](https://github.com/siamshakil/tempo-writer) does, which is built with Rust and egui.
@@ -28,6 +30,8 @@ It will help if you are preparing for competency exams like IELTS or GRE. It als
 - **Six themes:** Sky, Sunset, Jade, Sanguine, Dark and White, with the fonts installed on your computer.
 - **Crash recovery:** unsaved text is back at the next start.
 - **No internet, no account, no installer.**
+
+**[How to use](HOW_TO_USE.md)** explains every feature step by step.
 
 It opens and saves `.txt` and `.md` files. Markdown is shown as plain text. TempoWriter's [product document](https://github.com/siamshakil/tempo-writer/blob/main/PRD.md) describes the functions and rules in detail.
 
@@ -80,7 +84,7 @@ All code here is Blood. Its UI toolkit brings a layer in C for Windows.
 | F5 / Shift+F5 | Start or pause / reset the timer |
 | Ctrl+P | Log time |
 | Ctrl+; | Today's date |
-| Ctrl+F, F3 / Shift+F3 | Find and replace, next / previous match |
+| Ctrl+F, F3 / Shift+F3 | Open or close find and replace, next / previous match |
 | F9 | Calculate the note |
 | Ctrl+E | File tree |
 | F6, F8 / Shift+F8 | Versions, next / previous change |

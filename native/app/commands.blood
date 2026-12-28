@@ -160,7 +160,7 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         }
         .Find => {
             s.menu = .None
-            s.open_search()
+            if s.searching && !s.other_text_selected() { s.close_search() } else { s.open_search() }
         }
         .FindNext => s.find_step(true)
         .FindPrevious => s.find_step(false)

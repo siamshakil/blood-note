@@ -495,11 +495,18 @@ test "ctrl_f_takes_a_new_selection_while_open" {
         for _ in 0..3 { key(mut s, .Left, ui.Mods { shift: true }) }
         hit_ctrl(mut s, 'f')
         assert s.search.query == "dog"
-        // From the search bar itself, it keeps the query.
+        // From the search bar itself, it closes the search, and opens it again with the query.
         input(mut s, .Blur)
         entry(mut s, .Find, "c")
         hit_ctrl(mut s, 'f')
-        assert s.search.query == "c"
+        assert !s.searching
+        hit_ctrl(mut s, 'f')
+        assert s.searching
+        // Also from the text, where only the current match is selected.
+        input(mut s, .Focus)
+        key(mut s, ui.KeyIn.F { n: 3u8 }, ui.Mods {})
+        hit_ctrl(mut s, 'f')
+        assert !s.searching
     }
 }
 
