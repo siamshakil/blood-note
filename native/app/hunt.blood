@@ -182,8 +182,11 @@ pub fn App.hunt_shown(s: app.App) -> bool { s.hunt.open && !s.zen }
 /// Whether the tree or the search is on the left.
 pub fn App.left_shown(s: app.App) -> bool { s.tree_shown() || s.hunt_shown() }
 
+// Where the list starts, below the message. An error needs more lines.
+priv fn hunt_top(s: app.App) -> f32 { if s.hunt.error.is_empty() { HUNT_TOP } else { HUNT_TOP + 40.0 } }
+
 priv fn hunt_room(s: app.App) -> u64 {
-    std.num.max(((s.tree_area().h - HUNT_TOP - 8.0) / HUNT_ROW).to_u64(), 1)
+    std.num.max(((s.tree_area().h - hunt_top(s) - 8.0) / HUNT_ROW).to_u64(), 1)
 }
 
 /// Opens the panel, or goes back to its box. Selected words are searched for.
@@ -450,7 +453,7 @@ pub fn hunt_items(s: app.App, mut out: Vec<app.Item>) {
     for i in s.hunt.first..last {
         let row = s.hunt.rows[i]
         let hit = s.hunt.hits[row.hit]
-        let y = at.y + HUNT_TOP + (i - s.hunt.first).to_f64().to_f32() * HUNT_ROW
+        let y = at.y + hunt_top(s) + (i - s.hunt.first).to_f64().to_f32() * HUNT_ROW
         let indent: f32 = if row.head { 0.0 } else { 12.0 }
         let text = if row.head { row.name.clone() } else { hit.shown.clone() }
         out.push(Item.Press { button: app.Btn {
