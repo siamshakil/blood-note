@@ -4,6 +4,8 @@ namespace app
 
 /// The face the icon font is registered as.
 pub const ICON_FACE: u8 = 17u8
+/// The bold face of the chosen font is this many slots after its usual one.
+pub const BOLD_AFTER: u8 = 4u8
 /// The face slot a font is tried in before it is used.
 pub const PROBE_FACE: u8 = 19u8
 

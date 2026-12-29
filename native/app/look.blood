@@ -7,6 +7,7 @@ pub fn App.editor_look(s: app.App) -> editor.Look {
     let size = std.f32.round(s.settings.font_size)
     editor.Look {
         face: s.face,
+        bold: if s.face == 0u8 { ui.FACE_BOLD } else { s.face + BOLD_AFTER },
         size,
         line_h: std.f32.round(size * 1.5),
         text: p.text.color(),
@@ -16,6 +17,7 @@ pub fn App.editor_look(s: app.App) -> editor.Look {
         number: p.muted.color().with_alpha(0.75),
         number_current: p.text.color(),
         marker: p.removed_line.color(),
+        rule: p.muted.color().with_alpha(0.55),
         result: s.theme.result().color(),
         scrollbar: p.muted.color().with_alpha(0.45),
     }
@@ -57,6 +59,24 @@ priv fn colored(start: u64, end: u64, color: ui.Color) -> editor.Colored {
     editor.Colored { range: core.TextRange { start, end }, color }
 }
 
+/// Whether headings are shown as such. Other files stay as they are.
+pub fn is_markdown(name: str) -> bool {
+    let low = std.text.lower(name)
+    low.ends_with(".md") || low.ends_with(".markdown")
+}
+
+priv fn kinds_of(lines: Vec<vault.headings.Line>) -> Vec<(u64, editor.LineKind)> {
+    let out: Vec<(u64, editor.LineKind)> = []
+    for line in lines {
+        let kind: editor.LineKind = match line.kind {
+            .Heading { level } => .Heading(level),
+            .Rule => .Rule,
+        }
+        out.push((line.index, kind))
+    }
+    out
+}
+
 priv fn mark_one(mut s: app.App, i: u64) {
     let p = s.theme.palette()
     // While a long text waits for its pause, the marks move with the edits.
@@ -65,7 +85,11 @@ priv fn mark_one(mut s: app.App, i: u64) {
     for span in vault.links.find_all(s.tabs[i].doc.text) {
         links.push(colored(span.start, span.end, p.accent.color()))
     }
+    let lines: Vec<vault.headings.Line> = []
+    if is_markdown(s.tabs[i].doc.name()) { lines = vault.headings.find(s.tabs[i].doc.text) }
+    for line in lines { links.push(colored(line.start, line.marks_end, p.muted.color().with_alpha(0.6))) }
     s.tabs[i].ed.set_text_colors(move links)
+    s.tabs[i].ed.set_kinds(kinds_of(lines))
     let results: Vec<core.TextRange> = []
     for shown in vault.calc.results(s.tabs[i].doc.text) {
         results.push(core.TextRange { start: shown.formula_end, end: shown.end })
@@ -113,6 +137,10 @@ priv fn mark_version(mut s: app.App) needs { editor.Measure } {
         }
     }
     pane.reader.set_backgrounds(marks)
+    // Like the note beside it, so that the lines of both are alike.
+    let lines: Vec<vault.headings.Line> = []
+    if is_markdown(s.tabs[s.active].doc.name()) { lines = vault.headings.find(pane.reader.text()) }
+    pane.reader.set_kinds(kinds_of(lines))
     pane.reader.refresh()
     s.versions = .Some(move pane)
 }

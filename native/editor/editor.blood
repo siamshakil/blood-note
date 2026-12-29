@@ -6,6 +6,8 @@ namespace editor
 @derive(Copy)
 pub struct Look {
     pub face: u8
+    /// The face of headings.
+    pub bold: u8
     pub size: f32
     pub line_h: f32
     pub text: ui.Color
@@ -16,13 +18,15 @@ pub struct Look {
     pub number_current: ui.Color
     pub marker: ui.Color
     pub result: ui.Color
+    /// Separating lines, and the one below a first heading.
+    pub rule: ui.Color
     pub scrollbar: ui.Color
 }
 
 /// A dark look with 16 point text.
 pub fn Look.new() -> editor.Look {
     Look {
-        face: 0, size: 16.0, line_h: 24.0,
+        face: 0, bold: ui.FACE_BOLD, size: 16.0, line_h: 24.0,
         text: ui.Color.from_rgb(0xdde1e6, 1.0),
         background: ui.Color.from_rgb(0x16181d, 1.0),
         selection: ui.Color.from_rgb(0x2f5fa8, 0.75),
@@ -31,6 +35,7 @@ pub fn Look.new() -> editor.Look {
         number_current: ui.Color.from_rgb(0xc4cad4, 1.0),
         marker: ui.Color.from_rgb(0xff5566, 1.0),
         result: ui.Color.from_rgb(0x7ab4ff, 1.0),
+        rule: ui.Color.from_rgb(0x8a93a3, 0.6),
         scrollbar: ui.Color.from_rgb(0x8a93a3, 0.45),
     }
 }
@@ -508,6 +513,26 @@ priv fn listed(layer: editor.Layer) -> Vec<editor.Colored> {
     for i in 0..layer.len() { out.push(layer.at(i)) }
     out
 }
+
+/// Which paragraphs are headings or separating lines, by number and in order; all others are
+/// plain. New paragraphs are plain until this is called again.
+pub fn Editor.set_kinds(mut ed: editor.Editor, kinds: Vec<(u64, editor.LineKind)>) {
+    let k: u64 = 0
+    for p in 0..ed.paras.len() {
+        let kind: editor.LineKind = .Plain
+        if k < kinds.len() && kinds[k].0 == p {
+            kind = kinds[k].1
+            k += 1
+        }
+        if ed.paras[p].set_kind(kind) {
+            ed.work_p = std.num.min(ed.work_p, p)
+            ed.stale = true
+        }
+    }
+}
+
+/// How paragraph `p` looks.
+pub fn Editor.kind(ed: editor.Editor, p: u64) -> editor.LineKind { ed.paras[p].kind }
 
 /// Offsets that get a thin red marker.
 pub fn Editor.set_markers(mut ed: editor.Editor, move offsets: Vec<u64>) {

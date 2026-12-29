@@ -2,6 +2,9 @@ namespace editor
 
 // Drawing: only the rows of the frame, as marks and text runs on one node.
 
+// How far below its top a font's baseline is, in parts of its size.
+const ASCENT: f32 = 1.08
+
 /// The id to give `Cmds.focus` for a widget drawn with `key` at the root; nested, use the same path.
 pub fn focus_id(key: str) -> ui.Id { ui.key(key) }
 
@@ -64,7 +67,11 @@ priv fn band<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow, ra
 priv fn row_text<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow, look: editor.Look) {
     let base = f.stops[0]
     let n = f.stops.len()
-    let font = ui.Font { size_pt: look.size, face: look.face, explicit_face: true }
+    let kind = ed.paras[f.row.p].kind
+    let size = kind.size(look.size)
+    let font = ui.Font { size_pt: size, face: if kind.is_heading() { look.bold } else { look.face }, explicit_face: true }
+    // Larger text stands on the same line as the usual size would.
+    let lift = (size - look.size) * ASCENT
     let colors: Vec<editor.Colored> = []
     ed.links.within(f.row.at + base, f.row.at + f.stops[n - 1], mut colors)
     let found: Vec<editor.Colored> = []
@@ -110,12 +117,25 @@ priv fn row_text<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow
                     x0 = std.f32.min(x0, x)
                     x1 = std.f32.max(x1, x)
                 }
-                let at = ui.Rect.new(ed.left + x0 - ed.scroll_x, f.y, x1 - x0 + 40.0, look.line_h)
+                let at = ui.Rect.new(ed.left + x0 - ed.scroll_x, f.y - lift, x1 - x0 + 40.0, look.line_h + lift)
                 let _ = v.paint_text(f.text[f.stops[from] - base..f.stops[i] - base], ui.PaintText { at, color, font })
             }
             from = if tab { i + 1 } else { i }
             color = next
         }
+    }
+}
+
+// The separating line, or the one below a first heading.
+priv fn rule_of_row<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow, look: editor.Look, hidden: bool) {
+    match ed.paras[f.row.p].kind {
+        .Rule => if hidden { fill(mut v, ed.left, f.y + std.f32.round(look.line_h / 2.0), ed.col_w, 1.0, look.rule) }
+        .Heading { level } => {
+            if level == 1 && f.row.end == ed.paras[f.row.p].text.len() {
+                fill(mut v, ed.left, f.y + look.line_h - 1.0, ed.col_w, 1.0, look.rule)
+            }
+        }
+        .Plain => {}
     }
 }
 
@@ -165,7 +185,10 @@ pub fn view<Msg>(ed: editor.Editor, key: str, look: editor.Look, mut v: ui.View<
     }
     let number_font = ui.Font { size_pt: look.size * 0.75, face: look.face, explicit_face: true, align: .Right }
     for f in ed.frame.rows {
-        row_text(mut v, ed, f, look)
+        // The dashes of a separating line show while it is being written.
+        let hidden = ed.paras[f.row.p].kind == .Rule && !(ed.focused && f.row.p == caret_line)
+        rule_of_row(mut v, ed, f, look, hidden)
+        if !hidden { row_text(mut v, ed, f, look) }
     }
     if ed.numbers {
         for f in ed.frame.rows {

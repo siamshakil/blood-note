@@ -1,0 +1,74 @@
+/// Which lines of a note are headings or separating lines. Code blocks are left out, so that
+/// `# comment` in a `table` block or a script stays what it is.
+namespace vault.headings
+
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// Level 1 to 3.
+    Heading { level: u8 }
+    /// Three or more dashes and nothing else.
+    Rule
+}
+
+/// One such line: its number from 0, and in the text where it starts and its marks end.
+@derive(Copy, Eq, Show)
+pub struct Line {
+    pub index: u64
+    pub start: u64
+    pub marks_end: u64
+    pub kind: Kind
+}
+
+@derive(Copy)
+struct Fence {
+    mark: u8
+    length: u64
+}
+
+priv fn run(text: str, from: u64, to: u64, mark: u8) -> u64 {
+    let at = from
+    while at < to && text.byte(at) == mark { at += 1 }
+    at - from
+}
+
+priv fn blank(text: str, from: u64, to: u64) -> bool {
+    for i in from..to {
+        let b = text.byte(i)
+        if b != ' ' && b != '\t' && b != '\r' { return false }
+    }
+    true
+}
+
+/// All headings and separating lines, from the top.
+pub fn find(text: str) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let open: Option<Fence> = .None
+    let index: u64 = 0
+    let start: u64 = 0
+    let len = text.len()
+    while start <= len {
+        let end = std.text.find_byte_in(text, start, len, '\n')
+        let lead = start
+        while lead < end && text.byte(lead) == ' ' { lead += 1 }
+        if lead < end {
+            let mark = text.byte(lead)
+            let same = run(text, lead, end, mark)
+            let after = lead + same
+            if open is .Some(fence) {
+                if mark == fence.mark && same >= fence.length && blank(text, after, end) { open = .None }
+            } else if (mark == '`' || mark == '~') && same >= 3 {
+                // With another backtick, it is code within a line.
+                if mark == '~' || std.text.find_byte_in(text, after, end, '`') == end { open = .Some(Fence { mark, length: same }) }
+            } else if lead - start <= 3 {
+                if mark == '#' && same <= 3 && after < end && (text.byte(after) == ' ' || text.byte(after) == '\t') {
+                    out.push(Line { index, start, marks_end: after, kind: .Heading(same.to_u8()) })
+                } else if mark == '-' && same >= 3 && blank(text, after, end) {
+                    out.push(Line { index, start, marks_end: after, kind: .Rule })
+                }
+            }
+        }
+        index += 1
+        start = end + 1
+    }
+    out
+}

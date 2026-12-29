@@ -1,0 +1,27 @@
+namespace app
+
+test "headings show while typing, only in markdown" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "#")
+        assert s.tabs[0].ed.kind(0) == .Plain
+        typed(mut s, " Title")
+        assert s.tabs[0].ed.kind(0) == .Heading(1u8)
+        typed(mut s, "\ntext\n---\n```table\n# note\nw = 2\n```\n")
+        assert s.tabs[0].ed.kind(1) == .Plain && s.tabs[0].ed.kind(2) == .Rule
+        assert s.tabs[0].ed.kind(4) == .Plain
+        // The text itself stays as it was typed.
+        assert text_of(s).starts_with("# Title\ntext\n---\n")
+
+        put("/n/a.txt", "# Title\n---")
+        s.open_path("/n/a.txt")
+        s.settle()
+        assert s.tabs[s.active].ed.kind(0) == .Plain && s.tabs[s.active].ed.kind(1) == .Plain
+        // Another name makes it Markdown.
+        s.rename_start(s.active_id())
+        s.rename_text = "a.md"
+        s.rename_commit()
+        s.settle()
+        assert s.tabs[s.active].ed.kind(0) == .Heading(1u8) && s.tabs[s.active].ed.kind(1) == .Rule
+    }
+}

@@ -65,6 +65,8 @@ priv fn save_to(mut s: app.App, i: u64, path: str) -> bool needs { std.sys.Fs, w
         }
     }
     s.tabs[i].auto = app.Auto {}
+    // The new name may make it Markdown, or no longer.
+    s.marked = 0
     s.changes += 1
     // A new file belongs in the tree.
     s.tree.refresh()
@@ -232,6 +234,7 @@ pub fn App.rename_commit(mut s: app.App) needs { std.sys.Fs } {
             s.dialog = .Some(.Error { message: "Could not rename $name:\n$message" })
         }
     }
+    s.marked = 0
     s.changes += 1
     s.tree.refresh()
     if !old.is_empty() && s.tabs[i].doc.path is .Some(to) && to != old { s.versions_renamed(old, to) }

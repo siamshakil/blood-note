@@ -1,0 +1,62 @@
+namespace editor
+
+priv fn kinds(k: Vec<(u64, editor.LineKind)>) -> Vec<(u64, editor.LineKind)> { k.clone() }
+
+test "headings are wider, in rows of the same height" {
+    let ed = Editor.new("aaaaaaaaaa\naaaaaaaaaa\naaaaaaaaaa\naaaaaaaaaa")
+    provide { editor.Measure.Fixed } {
+        ed.resize(800.0, 400.0)
+        ed.set_kinds(kinds([(0u64, .Heading(1u8)), (1u64, .Heading(2u8)), (2u64, .Heading(3u8))]))
+        ed.refresh()
+        // Half the size for each cluster: 21, 19, 18 and 16 points.
+        assert ed.x_of(10, false) == 105.0 && ed.x_of(21, false) == 95.0
+        assert ed.x_of(32, false) == 90.0 && ed.x_of(43, false) == 80.0
+        for i in 0..4u64 { assert ed.rect_of(i * 11).y == i.to_f64().to_f32() * 24.0 }
+        // A click finds the same place again.
+        let at = ed.rect_of(5)
+        assert ed.offset_at(at.x, at.y + 3.0) == 5
+        // Plain again.
+        ed.set_kinds(kinds([]))
+        ed.refresh()
+        assert ed.x_of(10, false) == 80.0 && ed.kind(0) == .Plain
+    }
+}
+
+test "a kind stays with its line while others change" {
+    let ed = Editor.new("one\ntwo\nthree")
+    ed.set_kinds(kinds([(1u64, .Rule)]))
+    ed.replace(range(0, 0), "new\n")
+    assert ed.kind(2) == .Rule && ed.kind(1) == .Plain
+    ed.replace(range(8, 9), "T")
+    assert ed.kind(2) == .Rule
+}
+
+test "layout with headings after edits equals a fresh layout" (seed: u64) {
+    let s = seed * 57 + 3
+    let start = long_text(mut s, 5000)
+    start.push("\nshort\n")
+    start.push(long_text(mut s, 600))
+    let ed = Editor.new(start)
+    let set: Vec<(u64, editor.LineKind)> = []
+    provide { editor.Measure.Fixed } {
+        ed.resize(420.0, 200.0)
+        ed.refresh()
+        for _ in 0..20 {
+            let a = rnd(mut s, ed.len())
+            let b = std.num.min(a + rnd(mut s, 40), ed.len())
+            ed.replace(range(a, b), piece(mut s))
+            set.clear()
+            for p in 0..ed.line_count() {
+                let k = rnd(mut s, 5)
+                if k == 0 { set.push((p, .Rule)) } else if k < 4 { set.push((p, .Heading(k.to_u8()))) }
+            }
+            ed.set_kinds(set)
+            if rnd(mut s, 2) == 0 { ed.refresh() }
+        }
+    }
+    let got = all_rows(mut ed)
+    let fresh = Editor.new(ed.text())
+    fresh.resize(ed.width, ed.height)
+    fresh.set_kinds(set)
+    assert got == all_rows(mut fresh)
+}

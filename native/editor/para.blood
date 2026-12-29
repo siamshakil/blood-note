@@ -10,6 +10,25 @@ const MARGIN: u64 = 32
 // reaches them. Wrapping what is measured is only arithmetic, so it is never guessed.
 const FAR: u64 = 8192
 
+/// How a whole paragraph looks. All kinds have rows of the same height.
+@derive(Copy, Eq)
+pub enum LineKind {
+    Plain
+    /// Bold and larger, level 1 to 3. The first has a line below it.
+    Heading { level: u8 }
+    /// A line across the page. Its characters show while the caret is on it.
+    Rule
+}
+
+/// The text size of a kind. The largest still fits a row of one and a half times the usual size.
+pub fn LineKind.size(k: editor.LineKind, size: f32) -> f32 {
+    let .Heading { level } = k else { return size }
+    let scale: f32 = if level == 1 { 1.3 } else if level == 2 { 1.2 } else { 1.1 }
+    std.f32.round(size * scale)
+}
+
+pub fn LineKind.is_heading(k: editor.LineKind) -> bool { k is .Heading { level: _ } }
+
 /// A measured piece; `stops` and `xs` are relative to `start` and empty until measured.
 pub struct Chunk {
     pub start: u64
@@ -33,6 +52,7 @@ pub struct Wrap {
 /// A paragraph without its line break.
 pub struct Para {
     pub text: str
+    pub kind: editor.LineKind = .Plain
     pub chunks: Vec<editor.Chunk>
     pub wrap: editor.Wrap
     /// Rows guessed from the middle, for a jump far into a huge paragraph.
@@ -45,6 +65,7 @@ pub struct Para {
 @derive(Copy)
 pub struct Cfg {
     pub face: u8
+    pub bold: u8
     pub size: f32
     pub tab_w: f32
     /// Wrap width; 0 means no wrapping.
@@ -92,6 +113,16 @@ pub fn Para.new(move text: str) -> editor.Para {
     Para { text, chunks, wrap: wrap_from(0, 0) }
 }
 
+/// Changes how the paragraph looks, which means measuring it again. False if it was so already.
+pub fn Para.set_kind(mut p: editor.Para, kind: editor.LineKind) -> bool {
+    if p.kind == kind { return false }
+    let same = p.kind.is_heading() == kind.is_heading() && !kind.is_heading()
+    p.kind = kind
+    // No generation is 0, so the next `sync` drops the measures.
+    if !same { p.font_gen = 0 }
+    true
+}
+
 /// Forgets what a changed font or width made wrong.
 pub fn Para.sync(mut p: editor.Para, cfg: editor.Cfg) {
     if p.font_gen != cfg.font_gen {
@@ -114,7 +145,7 @@ pub fn Para.measure_chunk(mut p: editor.Para, i: u64, cfg: editor.Cfg) needs { e
     if p.chunks[i].stops.len() > 0 { return }
     let a = p.chunks[i].start
     let piece = p.text[a..a + p.chunks[i].len].clone()
-    let run = measure_run(piece, cfg.face, cfg.size, cfg.tab_w)
+    let run = measure_run(piece, if p.kind.is_heading() { cfg.bold } else { cfg.face }, p.kind.size(cfg.size), cfg.tab_w)
     p.chunks[i].stops = run.stops.clone()
     p.chunks[i].xs = run.xs.clone()
     p.chunks[i].width = advance_to(p.chunks[i], p.chunks[i].xs.len() - 1)
@@ -143,7 +174,7 @@ priv fn advance_to(chunk: editor.Chunk, n: u64) -> f32 {
 
 /// The width of a chunk, guessed if it is not measured.
 pub fn Para.chunk_width(p: editor.Para, i: u64, size: f32) -> f64 {
-    if p.chunks[i].xs.len() > 0 { p.chunks[i].width.to_f64() } else { p.chunks[i].len.to_f64() * size.to_f64() * 0.5 }
+    if p.chunks[i].xs.len() > 0 { p.chunks[i].width.to_f64() } else { p.chunks[i].len.to_f64() * p.kind.size(size).to_f64() * 0.5 }
 }
 
 // Wraps one measured chunk. Spaces hang past the edge; a word wider than the row breaks anywhere.
@@ -284,7 +315,7 @@ priv fn Wrap.clone_wrap(w: editor.Wrap) -> editor.Wrap {
 /// Rows of the paragraph: known ones plus a guess for the rest.
 pub fn Para.row_count(p: editor.Para, cfg: editor.Cfg) -> u64 {
     if cfg.width <= 0.0 { return 1 }
-    let per = std.num.max((cfg.width / (cfg.size * 0.5)).to_u64(), 1)
+    let per = std.num.max((cfg.width / (p.kind.size(cfg.size) * 0.5)).to_u64(), 1)
     if p.wrap_gen != cfg.wrap_gen || p.font_gen != cfg.font_gen { return p.text.len() / per + 1 }
     if p.wrap.next >= p.chunks.len() { return p.wrap.rows.len() }
     p.wrap.rows.len() + (p.text.len() - p.chunks[p.wrap.next].start) / per
@@ -293,7 +324,7 @@ pub fn Para.row_count(p: editor.Para, cfg: editor.Cfg) -> u64 {
 /// Rows before the row that starts at `off`.
 pub fn Para.row_index(p: editor.Para, off: u64, cfg: editor.Cfg) -> u64 {
     if cfg.width <= 0.0 { return 0 }
-    let per = std.num.max((cfg.width / (cfg.size * 0.5)).to_u64(), 1)
+    let per = std.num.max((cfg.width / (p.kind.size(cfg.size) * 0.5)).to_u64(), 1)
     if p.wrap_gen != cfg.wrap_gen || p.font_gen != cfg.font_gen { return off / per }
     let k = last_le(p.wrap.rows.view_of(), off)
     let last = p.wrap.rows[p.wrap.rows.len() - 1]

@@ -1,0 +1,35 @@
+namespace vault.headings
+
+// Each found line as its number and `h1`, `h2`, `h3` or `rule`.
+priv fn told(text: str) -> str {
+    let out = ""
+    for line in find(text) {
+        if !out.is_empty() { out.push(" ") }
+        match line.kind {
+            .Heading { level } => out.push("${line.index}:h$level")
+            .Rule => out.push("${line.index}:rule")
+        }
+    }
+    out
+}
+
+test "three levels of headings" {
+    assert told("# One\ntext\n## Two\n### Three\n#### Four") == "0:h1 2:h2 3:h3"
+    assert told("#tag\n#\n # Indented\n    # Code\ntext # not") == "2:h1"
+    assert told("") == "" && told("\n\n# বাংলা") == "2:h1"
+    let found = find("a\n## Two")
+    assert found.len() == 1 && found[0].start == 2 && found[0].marks_end == 4
+}
+
+test "separating lines" {
+    assert told("---\n-----\n--- \n--\n--- x\n- - -\n- item\n***") == "0:rule 1:rule 2:rule"
+}
+
+test "code blocks and tables have no headings" {
+    assert told("```table\n# plate\nwidth = 1\n---\n```\n# After") == "5:h1"
+    assert told("~~~~\n# a\n~~~\n# b\n~~~~\n# c") == "5:h1"
+    assert told("```bash\n# to the end") == ""
+    assert told("```code``` in a line\n# yes") == "1:h1"
+    // Shorter or other marks don't close it.
+    assert told("````\n```\n# no\n````\n# yes") == "4:h1"
+}
