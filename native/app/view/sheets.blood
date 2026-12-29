@@ -55,6 +55,7 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
     rows.push(menu_row("Zip it…", ICON_ZIP, "", .Zip))
     rows.push(line())
     rows.push(menu_row("Find and replace", ICON_SEARCH, "Ctrl+F", .Find))
+    rows.push(menu_row("Search notes", ICON_SEARCH, "Ctrl+Shift+F", .Hunt))
     rows.push(menu_row("Versions", ICON_HISTORY, "F6", .ToggleVersions))
     rows.push(menu_row("Calculate", ICON_CALC, "F9", .Calc))
     rows.push(menu_row("Clear results", ICON_CLEAR, "", .ClearResults))

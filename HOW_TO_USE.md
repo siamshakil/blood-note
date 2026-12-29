@@ -10,6 +10,7 @@ Everything Blood Note can do, and how to do it. For a short overview, see the [R
 - [Two notes at once](#two-notes-at-once)
 - [Pin on top](#pin-on-top)
 - [Find and replace](#find-and-replace)
+- [Search all notes](#search-all-notes)
 - [Calc](#calc)
 - [Links and the file tree](#links-and-the-file-tree)
 - [Images](#images)
@@ -40,9 +41,10 @@ The buttons for Calc, the theme, split view and pinning are at the bottom right,
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Close the tab | Ctrl+W |
 
-- `.txt` and `.md` files can be opened. Markdown is shown as plain text.
+- `.txt` and `.md` files can be opened. In `.md` files, [headings and lines](#writing) are shown as such. Other Markdown is shown as plain text.
 - A dot on the tab means there are unsaved changes. You are asked before they are lost.
 - If another program changed the file in the meantime, you are asked before it is overwritten.
+- **Autosave** is in the menu under Settings, and off at first. It saves notes that have a file when you pause, leave the window or close them. If another program changed or removed the file, it stops for that note and tells you; Ctrl+S then decides. Calculated results are saved too, also those from opening a note.
 - After a crash or power cut, unsaved text is back at the next start. Save it then, as it isn't in the file yet.
 
 ## Writing
@@ -51,6 +53,9 @@ The buttons for Calc, the theme, split view and pinning are at the bottom right,
 - **Text size:** Ctrl+scroll.
 - **Line wrapping:** Alt+Z turns it on or off.
 - **Line numbers:** Ctrl+L.
+- **Headings:** in `.md` files, `# `, `## ` and `### ` at the start of a line make it bold and larger. The first kind also gets a line below it.
+- **Separating line:** `---` alone on a line. You see the dashes while the cursor is on it.
+- Code and `table` blocks stay as they are, so `# comment` in them is no heading.
 - **Today's date:** Ctrl+; writes it at the cursor, such as `2026-12-29`.
 
 ## Word count and goal
@@ -117,6 +122,17 @@ Regex example, which flips the dialogue tags in a story:
 | Replace with | `$2 said, "$1."` |
 | Before | "The river remembers," said Tomas. |
 | After | Tomas said, "The river remembers." |
+
+## Search all notes
+
+Ctrl+Shift+F opens a list on the left, in the place of the file tree. Type at least two letters. Upper and lower case make no difference.
+
+- It searches the `.md` and `.txt` files of your Obsidian vault if the note is in one, or else the note's folder and the folders in it. Hidden folders, such as `.versions`, and files over 20 MB are left out.
+- Open notes come first, with what you see in them, saved or not.
+- Click a place to open the note there. Or press the down arrow in the box, and then Enter. Esc closes the list.
+- It lists up to 20 lines of each note, and up to 500 places in all.
+
+It needs `rg.exe` beside `BloodNote.exe`. Keep them together if you move the program.
 
 ## Calc
 
@@ -239,6 +255,7 @@ Your settings are remembered. They are in `%APPDATA%\Blood Note`.
 | Ctrl+P | Log time |
 | Ctrl+; | Today's date |
 | Ctrl+F or Ctrl+H | Find and replace |
+| Ctrl+Shift+F | Search all notes |
 | F3 / Shift+F3 | Next / previous match |
 | F9 or Ctrl+Shift+C | Calculate the note |
 | Ctrl+click | Open a linked note or image |

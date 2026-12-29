@@ -121,6 +121,13 @@ priv fn is_meta(c: str) -> bool {
     r"\.+*?()|[]{}^$#&-~".contains(c)
 }
 
+/// Words as a regular expression that finds just them.
+pub fn escaped(text: str) -> str {
+    let out: str = ""
+    push_escaped(mut out, text)
+    out
+}
+
 priv fn push_escaped(mut out: str, text: str) {
     let at: u64 = 0
     while at < text.len() {

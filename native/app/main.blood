@@ -166,6 +166,30 @@ priv fn reader(jobs: std.sync.Channel<str>, out: std.sync.Channel<app.Read>) nee
     }
 }
 
+// Searches all notes, so that a large vault doesn't interrupt typing.
+priv fn hunter(jobs: std.sync.Channel<app.Hunt>, out: std.sync.Channel<app.Caught>) needs { std.sys.Process } {
+    let running = true
+    while running {
+        try {
+            let job = jobs.recv()?
+            // Only the last one that was typed matters.
+            while true {
+                match move jobs.try_recv() {
+                    .Ok(later) => job = move later,
+                    .Err(_) => break,
+                }
+            }
+            let result = hunt_files(job)
+            match move out.try_send(app.Caught { serial: job.serial, result: move result }) {
+                .Ok(_) => {}
+                .Err(_) => {}
+            }
+        } catch {
+            std.sync.ChannelClosed { .. } => { running = false }
+        }
+    }
+}
+
 // Gives the window the pictures that were read, and takes back the ones no longer shown.
 priv fn textures(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host) needs { ui.WindowHost } {
     for id in std.mem.take(mut h.s.unused) {
@@ -193,7 +217,7 @@ priv fn textures(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host) ne
     }
 }
 
-priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |mut app.App| -> ()) needs { ui.WindowHost, std.sys.Fs, win.Desktop, std.sys.Clock, std.tasks.Tasks } {
+priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |mut app.App| -> ()) needs { ui.WindowHost, std.sys.Fs, win.Desktop, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     let w = app.Window { settings: std.json.encode(h.s.settings) }
     // The window exists after a turn or two.
     let host: u64 = 0
@@ -209,8 +233,11 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
     provide { editor.Measure.Live(host) } {
         let jobs: std.sync.Channel<str> = std.sync.Channel.new(0)
         let out: std.sync.Channel<app.Read> = std.sync.Channel.new(0)
+        let hunts: std.sync.Channel<app.Hunt> = std.sync.Channel.new(0)
+        let caught: std.sync.Channel<app.Caught> = std.sync.Channel.new(0)
         scope {
         let worker = fork { reader(jobs, out) }
+        let searcher = fork { hunter(hunts, caught) }
         let pending: u64 = 0
         let busy = true
         let running = true
@@ -243,6 +270,15 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                     .Ok(done) => {
                         h.s.picture_read(done.path, done.result.clone())
                         if pending > 0 { pending -= 1 }
+                        dirty = true
+                    }
+                    .Err(_) => break,
+                }
+            }
+            while true {
+                match move caught.try_recv() {
+                    .Ok(done) => {
+                        h.s.hunt_done(move done)
                         dirty = true
                     }
                     .Err(_) => break,
@@ -287,6 +323,12 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                     .Err(_) => h.s.picture_read(path, .Err("the reader is gone")),
                 }
             }
+            for job in std.mem.take(mut h.s.hunt.jobs) {
+                match move hunts.try_send(app.Hunt { serial: job.serial, folder: job.folder.clone(), query: job.query.clone() }) {
+                    .Ok(_) => {}
+                    .Err(_) => h.s.hunt_done(app.Caught { serial: job.serial, result: .Err("the searcher is gone") }),
+                }
+            }
             textures(mut r, mut h)
             if h.s.focus is .Some(what) {
                 h.s.focus = .None
@@ -294,6 +336,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                     .Editor => editor_id(h.s.active_id()),
                     .Find => field_id(.Find),
                     .Rename => field_id(.Rename),
+                    .Hunt => field_id(.Hunt),
                     .Tree => ui.key("tree").child("back"),
                     .VersionTree => ui.key("versiontree").child("back"),
                     .VersionName => field_id(.Version),
@@ -323,6 +366,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
             if h.s.timer.is_running() { until = std.num.min(until, h.s.now_ns + 200000000) }
             if !h.s.notice.is_empty() { until = std.num.min(until, h.s.notice_until) }
             if h.s.copied_until > 0 { until = std.num.min(until, h.s.copied_until) }
+            if h.s.hunt.due > 0 { until = std.num.min(until, h.s.hunt.due) }
             if recovery_due { until = std.num.min(until, w.recovery_at) }
             if h.s.autosave_due() is .Some(at) { until = std.num.min(until, at) }
             for i in 0..h.s.tabs.len() {
@@ -332,8 +376,8 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                 until = std.num.min(until, preview.since + PREVIEW_DELAY_NS)
             }
             let wait = if h.s.sliding() { 15u64 } else if busy || moving { 1u64 } else if until > h.s.now_ns { (until - h.s.now_ns) / 1000000 + 1 } else { 1u64 }
-            // The worker can't wake the window, so look for its answer often.
-            r.set_idle_wait_ms(if pending > 0 { std.num.min(wait, 15) } else { wait })
+            // The workers can't wake the window, so look for their answers often.
+            r.set_idle_wait_ms(if pending > 0 || h.s.hunt.waiting { std.num.min(wait, 15) } else { wait })
             running = turn(mut r, mut h)
         }
         h.s.sync_all()
@@ -349,10 +393,14 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
         }
         store_settings(h.s.data, h.s.settings)
         std.sync.Channel.close(jobs)
+        std.sync.Channel.close(hunts)
         let _ = worker.join_ok()
+        let _ = searcher.join_ok()
         }
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move out)
+        std.sync.Channel.release(move hunts)
+        std.sync.Channel.release(move caught)
     }
 }
 
@@ -371,7 +419,7 @@ pub fn check_font(mut s: app.Settings) needs { std.sys.Fs, win.Desktop } {
     if s.font_file.is_empty() { s.font = "" }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let args = std.os.args()
     carry_over(std.sys.Env.var("APPDATA"))
     let data = data_dir(std.sys.Env.var("BLOOD_NOTE_DATA"), std.sys.Env.var("APPDATA"))

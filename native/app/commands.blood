@@ -51,6 +51,7 @@ pub fn shortcuts() -> Vec<app.Shortcut> {
     out.push(app.Shortcut { key: .F { n: 8u8 }, mods: ui.Mods { shift: true }, command: .PreviousChange })
     out.push(ctrl('e', .ToggleTree))
     out.push(alt('z', .Wrap))
+    out.push(ctrl_shift('f', .Hunt))
     out.push(ctrl('f', .Find))
     out.push(ctrl('h', .Find))
     out.push(app.Shortcut { key: ui.KeyIn.F { n: 3u8 }, mods: ui.Mods { shift: true }, command: .FindPrevious })
@@ -205,6 +206,8 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
                 s.dismiss_preview()
             } else if s.searching {
                 s.close_search()
+            } else if s.hunt_shown() {
+                s.close_hunt()
             } else if s.has_side_pane() && !s.in_tree {
                 s.close_side_pane()
             } else if s.zen {
@@ -287,6 +290,11 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
             s.look_stale = true
         }
         .ToggleTree => s.toggle_tree()
+        .Hunt => s.open_hunt()
+        .CloseHunt => s.close_hunt()
+        .HuntStep { down } => s.hunt_step(down)
+        .HuntEnter => s.hunt_enter()
+        .OpenHit { row } => s.open_hit(row)
         .TreeClick { path } => s.tree_click(path)
         .TreeKey { key } => s.tree_key(key)
         .AcceptSuggestion { index } => s.accept_suggestion(index)
@@ -406,6 +414,7 @@ pub fn App.typed_entry(mut s: app.App, entry: app.Entry, text: str) needs { edit
             if digits != text { s.set_field(.Goal, digits) }
             s.goal_text = digits
         }
+        .Hunt => s.hunt_typed(text)
         .Version | .Picture => {}
         .Length => {
             s.length_text = text.clone()

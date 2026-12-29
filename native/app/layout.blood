@@ -37,7 +37,7 @@ pub fn App.sheet_area(s: app.App) -> ui.Rect {
     let search = s.search_height()
     if s.zen { return rect(0.0, search, s.width, s.height - search) }
     let top = GAP + search
-    let left = if s.tree_shown() { GAP + s.tree_width() + GAP } else { GAP }
+    let left = if s.left_shown() { GAP + s.tree_width() + GAP } else { GAP }
     rect(left, top, s.width - left - GAP, s.height - top - BOTTOM_H)
 }
 

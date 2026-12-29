@@ -1,0 +1,463 @@
+namespace app
+
+// Search across notes: the panel on the left that lists where words are in all notes of the
+// vault. ripgrep (`rg.exe` beside the program) reads the files; notes that are open are
+// searched here, as their text may not be saved yet.
+
+/// A pause in typing this long starts a search.
+pub const HUNT_PAUSE_NS: u64 = 200000000
+/// How many lines of one note are listed, and how many places in all.
+pub const HUNT_EACH: u64 = 20
+pub const HUNT_MOST: u64 = 500
+const HUNT_ROW: f32 = 24.0
+// The title, the box and the line that says how many were found.
+const HUNT_TOP: f32 = 92.0
+/// Shorter words, in bytes, would find nearly everything.
+const HUNT_SHORTEST: u64 = 2
+const BEFORE: u64 = 14
+// How much of a line is shown after the words.
+const AFTER: u64 = 90
+
+/// What the worker is asked for. A later one makes earlier ones useless.
+pub struct Hunt {
+    pub serial: u64
+    pub folder: str
+    pub query: str
+}
+
+/// A place where the words are.
+@derive(Eq)
+pub struct Hit {
+    /// Empty for a note without a file.
+    pub path: str
+    /// The note's id, if it was open.
+    pub tab: Option<u64>
+    /// From 0; `col` in bytes.
+    pub line: u64
+    pub col: u64
+    /// The words and what is around them.
+    pub shown: str
+}
+
+/// What the worker answers.
+pub struct Caught {
+    pub serial: u64
+    pub result: Result<Vec<app.Hit>, str>
+}
+
+/// A row of the panel: a note's name, or a place in it.
+@derive(Eq)
+pub struct HuntRow {
+    pub name: str
+    pub hit: u64
+    pub head: bool
+}
+
+pub struct Hunting {
+    pub open: bool = false
+    pub query: str = ""
+    pub wanted: f32 = 300.0
+    pub first: u64 = 0
+    pub selected: Option<u64> = .None
+    pub rows: Vec<app.HuntRow> = []
+    pub hits: Vec<app.Hit> = []
+    pub notes: u64 = 0
+    /// There were more than are listed.
+    pub cut: bool = false
+    pub error: str = ""
+    /// When to start searching, or 0.
+    pub due: u64 = 0
+    pub serial: u64 = 0
+    pub waiting: bool = false
+    /// The folder that is searched, or empty.
+    pub folder: str = ""
+    /// For the main loop to hand to the worker.
+    pub jobs: Vec<app.Hunt> = []
+}
+
+priv fn finder_of(query: str) -> core.search.Search {
+    let find = core.search.Search.new()
+    find.query = query.clone()
+    find
+}
+
+// A piece of a line as the list shows it, with the words near its start.
+priv fn shorten(piece: str, at: u64) -> str {
+    let from = at
+    let count: u64 = 0
+    while from > 0 && count < BEFORE {
+        from = std.text.prev_grapheme(piece, from)
+        count += 1
+    }
+    if from > 0 {
+        // Not from the middle of a word, if there is a space.
+        for i in from..at {
+            if piece.byte(i) == ' ' {
+                from = i + 1
+                break
+            }
+        }
+    }
+    let rest: str = piece[from..piece.len()].clone()
+    let spaced: str = rest.replace("\t", " ").clone()
+    let text: str = core.trim(spaced).clone()
+    if from > 0 && !core.trim(piece[0..from]).is_empty() { "…$text" } else { text }
+}
+
+priv fn number(text: str) -> Option<u64> {
+    try {
+        let n = std.num.parse_u64(text)?
+        return .Some(n)
+    } catch {
+        _ => {}
+    }
+    .None
+}
+
+/// Reads what ripgrep wrote: for each place the path, a zero byte, `line:column:` and the text.
+pub fn parse_hits(out: str, query: str) -> Vec<app.Hit> {
+    let hits: Vec<app.Hit> = []
+    let find = finder_of(query)
+    let at: u64 = 0
+    while at < out.len() {
+        let end = std.text.find_byte_in(out, at, out.len(), '\n')
+        let start = at
+        at = end + 1
+        let name_end = std.text.find_byte_in(out, start, end, '\0')
+        let line_end = std.text.find_byte_in(out, std.num.min(name_end + 1, end), end, ':')
+        let col_end = std.text.find_byte_in(out, std.num.min(line_end + 1, end), end, ':')
+        if col_end >= end { continue }
+        let .Some(line) = number(out[name_end + 1..line_end]) else { continue }
+        let .Some(col) = number(out[line_end + 1..col_end]) else { continue }
+        if line == 0 || col == 0 { continue }
+        let piece: str = core.trim_end(out[col_end + 1..end]).clone()
+        find.refresh(piece)
+        let word: u64 = 0
+        if find.matches().len() > 0 { word = find.matches()[0].start }
+        hits.push(app.Hit { path: out[start..name_end].clone(), tab: .None, line: line - 1, col: col - 1 + word, shown: shorten(piece, word) })
+    }
+    hits
+}
+
+/// What ripgrep is started with. Hidden folders, such as `.versions`, are left out by itself.
+pub fn hunt_arguments(folder: str, query: str) -> Vec<str> {
+    let args: Vec<str> = [
+        "--no-config", "--no-messages", "--no-ignore", "--no-heading", "--with-filename", "--line-number", "--column",
+        "--null", "--color", "never", "--crlf", "--only-matching", "--ignore-case", "--max-filesize", "20M",
+        "--iglob", "*.md", "--iglob", "*.markdown", "--iglob", "*.txt",
+    ]
+    args.push("--max-count")
+    args.push("$HUNT_EACH")
+    args.push("--regexp")
+    // Some of the line around the words, as paragraphs can be very long.
+    args.push(".{0,40}(?:${core.search.escaped(query)}).{0,$AFTER}")
+    args.push("--")
+    args.push(folder.clone())
+    args
+}
+
+/// Runs ripgrep once. Slow, so not on the window's thread.
+pub fn hunt_files(job: app.Hunt) -> Result<Vec<app.Hit>, str> needs { std.sys.Process } {
+    try {
+        let own = std.sys.Process.self_path()?
+        let folder = vault.util.parent(own) ?? "."
+        let cmd = std.sys.command(vault.util.join(folder, "rg.exe"))
+        cmd.args = hunt_arguments(job.folder, job.query)
+        cmd.timeout_ns = 10000000000
+        let out = std.sys.Process.run_status(cmd)?
+        // 1 is for nothing found. 2 is also for a file that could not be read; what was found counts.
+        if out.status == .Code(2u8) && out.stdout.is_empty() && !out.stderr.is_empty() { return .Err("ripgrep: ${core.trim(out.stderr)}") }
+        return .Ok(parse_hits(out.stdout, job.query))
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind == .NotFound { return .Err("rg.exe is missing. It belongs beside BloodNote.exe.") }
+            if kind == .TimedOut { return .Err("This took too long. Try a longer word.") }
+            return .Err("The search could not start: $kind")
+        }
+    }
+}
+
+pub fn App.hunt_shown(s: app.App) -> bool { s.hunt.open && !s.zen }
+
+/// Whether the tree or the search is on the left.
+pub fn App.left_shown(s: app.App) -> bool { s.tree_shown() || s.hunt_shown() }
+
+priv fn hunt_room(s: app.App) -> u64 {
+    std.num.max(((s.tree_area().h - HUNT_TOP - 8.0) / HUNT_ROW).to_u64(), 1)
+}
+
+/// Opens the panel, or goes back to its box. Selected words are searched for.
+pub fn App.open_hunt(mut s: app.App) {
+    s.menu = .None
+    if s.zen {
+        s.notify("There is no search across notes in zen mode")
+        return
+    }
+    let range = s.tabs[s.active].ed.selection()
+    if range.end > range.start && range.end - range.start <= 200 {
+        let selected = s.tabs[s.active].ed.slice(range)
+        if !selected.contains("\n") { s.hunt.query = move selected }
+    }
+    s.hunt.open = true
+    s.in_tree = false
+    s.set_field(.Hunt, s.hunt.query)
+    s.fields.hunt.select_all()
+    s.focus = .Some(.Hunt)
+    s.look_stale = true
+    // Notes may have changed since the last time.
+    s.hunt.due = std.num.max(s.now_ns, 1)
+}
+
+pub fn App.close_hunt(mut s: app.App) {
+    s.hunt.open = false
+    s.hunt.due = 0
+    s.hunt.waiting = false
+    s.look_stale = true
+    s.focus = .Some(.Editor)
+}
+
+pub fn App.hunt_typed(mut s: app.App, text: str) {
+    s.hunt.query = text.clone()
+    s.hunt.due = s.now_ns + HUNT_PAUSE_NS
+}
+
+// The vault of the active note, or else its folder. A note without a file leaves it as it was.
+priv fn hunt_folder(mut s: app.App) needs { std.sys.Fs } {
+    let from: Option<str> = .None
+    if s.tabs[s.active].doc.path is .Some(p) { from = .Some(p.clone()) }
+    if from.is_none() && s.hunt.folder.is_empty() {
+        for tab in s.tabs {
+            if tab.doc.path is .Some(p) { from = .Some(p.clone()) }
+        }
+    }
+    let .Some(path) = from else { return }
+    let .Some(folder) = vault.util.parent(path) else { return }
+    s.hunt.folder = vault.links.vault_of(folder) ?? folder.clone()
+}
+
+/// Starts the search whose time has come. True if something on screen changed.
+pub fn App.hunt_tick(mut s: app.App) -> bool needs { std.sys.Fs } {
+    if s.hunt.due == 0 || s.now_ns < s.hunt.due { return false }
+    s.hunt.due = 0
+    s.hunt.serial += 1
+    s.hunt.error = ""
+    s.hunt.waiting = false
+    hunt_folder(mut s)
+    if s.hunt.query.len() < HUNT_SHORTEST || core.trim(s.hunt.query).is_empty() {
+        list_hits(mut s, [])
+    } else if s.hunt.folder.is_empty() {
+        list_hits(mut s, [])
+    } else {
+        s.hunt.waiting = true
+        s.hunt.jobs.push(app.Hunt { serial: s.hunt.serial, folder: s.hunt.folder.clone(), query: s.hunt.query.clone() })
+    }
+    true
+}
+
+/// Takes the worker's answer, unless something else has been typed since.
+pub fn App.hunt_done(mut s: app.App, move caught: app.Caught) {
+    if caught.serial != s.hunt.serial || !s.hunt.waiting { return }
+    s.hunt.waiting = false
+    match caught.result {
+        .Ok(hits) => list_hits(mut s, hits)
+        .Err(why) => {
+            list_hits(mut s, [])
+            s.hunt.error = why.clone()
+        }
+    }
+}
+
+// The places in the open notes, as they are now.
+priv fn open_hits(s: app.App) -> Vec<app.Hit> {
+    let out: Vec<app.Hit> = []
+    if s.hunt.query.len() < HUNT_SHORTEST || core.trim(s.hunt.query).is_empty() { return out }
+    let find = finder_of(s.hunt.query)
+    for tab in s.tabs {
+        let text = tab.ed.text()
+        let path: str = ""
+        if tab.doc.path is .Some(p) { path = p.clone() }
+        find.refresh(text)
+        let line: u64 = 0
+        let start: u64 = 0
+        let lines: u64 = 0
+        let last: Option<(u64, u64)> = .None
+        for m in find.matches() {
+            loop {
+                let end = std.text.find_byte_in(text, start, text.len(), '\n')
+                if m.start <= end { break }
+                start = end + 1
+                line += 1
+            }
+            // In a long line, only places that the row before does not show, as ripgrep does.
+            if last is .Some((l, at)) && l == line && m.start < at + AFTER { continue }
+            if last is .Some((l, _)) && l == line {} else { lines += 1 }
+            last = .Some((line, m.end))
+            if lines > HUNT_EACH { break }
+            let end = std.text.find_byte_in(text, start, text.len(), '\n')
+            let stop = text.floor_char_boundary(std.num.min(m.end + AFTER, end))
+            out.push(app.Hit { path: path.clone(), tab: .Some(tab.doc.id), line, col: m.start - start, shown: shorten(text[start..stop], m.start - start) })
+        }
+    }
+    out
+}
+
+// Puts the open notes first, then the files by their path.
+priv fn list_hits(mut s: app.App, found: Vec<app.Hit>) {
+    let open: Set<str> = []
+    for tab in s.tabs {
+        if tab.doc.path is .Some(p) { open.insert(vault.util.path_key(p)) }
+    }
+    let hits = open_hits(s)
+    let rest: Vec<app.Hit> = []
+    for hit in found {
+        if !open.contains(vault.util.path_key(hit.path)) { rest.push(hit.clone()) }
+    }
+    // ripgrep reads many files at once, so their order is by chance.
+    rest.sort_by({ a, b =>
+        let by_path = vault.util.compare_paths(a.path, b.path)
+        if by_path != .Equal { return by_path }
+        if a.line != b.line { return if a.line < b.line { .Less } else { .Greater } }
+        if a.col < b.col { .Less } else if a.col > b.col { .Greater } else { .Equal }
+    })
+    for hit in rest { hits.push(hit.clone()) }
+    s.hunt.cut = hits.len() > HUNT_MOST
+    if s.hunt.cut { hits.truncate(HUNT_MOST) }
+    s.hunt.rows.clear()
+    s.hunt.notes = 0
+    for i in 0..hits.len() {
+        if i == 0 || hits[i].path != hits[i - 1].path || hits[i].tab != hits[i - 1].tab {
+            let name: str = vault.util.file_name(hits[i].path) ?? ""
+            if hits[i].tab is .Some(id) && s.index_of(id) is .Some(t) { name = s.tabs[t].doc.name() }
+            s.hunt.rows.push(app.HuntRow { name, hit: i, head: true })
+            s.hunt.notes += 1
+        }
+        s.hunt.rows.push(app.HuntRow { name: "", hit: i, head: false })
+    }
+    s.hunt.hits = move hits
+    s.hunt.first = 0
+    s.hunt.selected = .None
+}
+
+pub fn App.scroll_hunt(mut s: app.App, rows: i64) {
+    let count = s.hunt.rows.len()
+    let room = hunt_room(s)
+    let most = if count > room { count - room } else { 0 }
+    s.hunt.first = std.num.min(std.num.max(s.hunt.first.to_i64() + rows, 0i64).to_u64(), most)
+}
+
+/// The arrow keys in the box go through the places, past the names of the notes.
+pub fn App.hunt_step(mut s: app.App, down: bool) {
+    let count = s.hunt.rows.len()
+    if count == 0 { return }
+    let at: u64 = if s.hunt.selected is .Some(i) { i } else if down { 0 } else { count }
+    loop {
+        if down {
+            if at + 1 >= count { return }
+            at += 1
+        } else {
+            if at <= 1 { return }
+            at -= 1
+        }
+        if !s.hunt.rows[at].head { break }
+    }
+    s.hunt.selected = .Some(at)
+    let room = hunt_room(s)
+    if at < s.hunt.first { s.hunt.first = at }
+    if at >= s.hunt.first + room { s.hunt.first = at + 1 - room }
+}
+
+/// Enter opens the selected place, or the first one.
+pub fn App.hunt_enter(mut s: app.App) needs { std.sys.Fs, editor.Measure } {
+    if s.hunt.rows.len() == 0 { return }
+    s.open_hit(s.hunt.selected ?? 1)
+}
+
+// Where the words are now, near the line and column where they were found.
+priv fn place_in(text: str, query: str, line: u64, col: u64) -> core.TextRange {
+    let start: u64 = 0
+    for _ in 0..line {
+        let end = std.text.find_byte_in(text, start, text.len(), '\n')
+        if end >= text.len() { break }
+        start = end + 1
+    }
+    let end = std.text.find_byte_in(text, start, text.len(), '\n')
+    let find = finder_of(query)
+    find.refresh(text[start..end].clone())
+    let best = core.TextRange { start, end: start }
+    let far: u64 = std.u64.MAX
+    for m in find.matches() {
+        let away = if m.start > col { m.start - col } else { col - m.start }
+        if away < far {
+            far = away
+            best = core.TextRange { start: start + m.start, end: start + m.end }
+        }
+    }
+    best
+}
+
+/// Opens the note of a row and selects the words there.
+pub fn App.open_hit(mut s: app.App, row: u64) needs { std.sys.Fs, editor.Measure } {
+    if row >= s.hunt.rows.len() { return }
+    let hit = s.hunt.hits[s.hunt.rows[row].hit].clone()
+    s.hunt.selected = .Some(row)
+    let tab: Option<u64> = .None
+    if hit.tab is .Some(id) { tab = s.index_of(id) }
+    if tab is .Some(i) {
+        if i != s.active { s.select(i) }
+    } else if hit.path.is_empty() {
+        s.notify("This note has been closed")
+        return
+    } else {
+        s.open_path(hit.path)
+        if s.dialog.is_some() { return }
+    }
+    s.focus = .Some(.Editor)
+    let place = place_in(s.tabs[s.active].ed.text(), s.hunt.query, hit.line, hit.col)
+    s.tabs[s.active].ed.select(place)
+    s.follow_caret = true
+}
+
+priv fn hunt_status(s: app.App) -> str {
+    let h = s.hunt
+    if !h.error.is_empty() { return h.error.clone() }
+    if h.waiting && h.hits.len() == 0 { return "Searching…" }
+    let found = h.hits.len()
+    if found == 0 {
+        if h.due > 0 || h.query.len() < HUNT_SHORTEST {
+            if h.folder.is_empty() { return "Only open notes, as none has a file" }
+            return "In ${vault.util.file_name(h.folder) ?? h.folder.clone()}"
+        }
+        return "Nothing found"
+    }
+    if h.cut { return "The first $found places" }
+    let places = if found == 1 { "1 place" } else { "$found places" }
+    if h.notes == 1 { "$places in 1 note" } else { "$places in ${h.notes} notes" }
+}
+
+pub fn hunt_items(s: app.App, mut out: Vec<app.Item>) {
+    if !s.hunt_shown() { return }
+    let p = s.theme.palette()
+    let at = s.tree_area()
+    let paper = if p.paper.a > 0.0 { p.paper } else { p.surface }
+    out.push(Item.Panel { at, fill: paper, radius: 14.0, shadow: 10.0, edge: 1.0 })
+    out.push(Item.HuntList { at })
+    out.push(Item.Words { at: rect(at.x + 12.0, at.y + 9.0, at.w - 52.0, 18.0), text: "Search notes", size: 13.0, ink: .Muted, align: 0u8, bold: true, face: 0u8 })
+    out.push(Item.Press { button: app.Btn { at: rect(at.x + at.w - 34.0, at.y + 5.0, 26.0, 26.0), label: "Close search across notes", icon: ICON_CLOSE, tip: "Close (Esc)", command: .Some(.CloseHunt) } })
+    out.push(Item.Field { entry: .Hunt, at: rect(at.x + 8.0, at.y + 34.0, at.w - 16.0, 28.0), value: s.hunt.query.clone(), hint: "Words in any note", label: "Words in any note" })
+    let long = !s.hunt.error.is_empty()
+    out.push(Item.Words { at: rect(at.x + 12.0, at.y + 68.0, at.w - 24.0, if long { 60.0 } else { 18.0 }), text: hunt_status(s), size: 12.5, ink: if long { .Alert } else { .Muted }, align: if long { 3u8 } else { 0u8 }, bold: false, face: 0u8 })
+    let last = std.num.min(s.hunt.rows.len(), s.hunt.first + hunt_room(s))
+    for i in s.hunt.first..last {
+        let row = s.hunt.rows[i]
+        let hit = s.hunt.hits[row.hit]
+        let y = at.y + HUNT_TOP + (i - s.hunt.first).to_f64().to_f32() * HUNT_ROW
+        let indent: f32 = if row.head { 0.0 } else { 12.0 }
+        let text = if row.head { row.name.clone() } else { hit.shown.clone() }
+        out.push(Item.Press { button: app.Btn {
+            at: rect(at.x + 4.0 + indent, y, at.w - 8.0 - indent, HUNT_ROW), label: text.clone(), text,
+            tip: if row.head { hit.path.clone() } else { "" }, command: .Some(.OpenHit { row: i }), style: .TreeRow,
+            on: s.hunt.selected == .Some(i), accent: row.head,
+        } })
+    }
+    out.push(Item.Edge { at: rect(at.x + at.w, at.y, GAP, at.h) })
+}

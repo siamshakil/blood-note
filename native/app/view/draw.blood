@@ -321,6 +321,7 @@ priv fn entry_key(entry: app.Entry) -> str {
         .Length => "length",
         .Version => "version",
         .Picture => "picture",
+        .Hunt => "hunt",
     }
 }
 
@@ -345,6 +346,7 @@ priv fn field_of(s: app.App, entry: app.Entry) -> ui.TextField {
         .Length => s.fields.length.clone(),
         .Version => s.fields.version.clone(),
         .Picture => s.fields.picture.clone(),
+        .Hunt => s.fields.hunt.clone(),
     }
 }
 
@@ -368,13 +370,18 @@ priv fn field(s: app.App, mut v: ui.View<app.Msg>, entry: app.Entry, at: ui.Rect
             .Rename => .RenameCommit,
             .Version => .NameVersion,
             .Picture => .NamePicture,
+            .Hunt => .HuntEnter,
             _ => .Escape,
         }
-        if entry == .Find || entry == .Replace || entry == .Rename || entry == .Version || entry == .Picture {
+        if entry == .Find || entry == .Replace || entry == .Rename || entry == .Version || entry == .Picture || entry == .Hunt {
             v.on_key(.Enter, ui.Mods {}, .Do { command: enter })
         }
         if entry == .Find { v.on_key(.Enter, ui.Mods { shift: true }, .Do { command: .FindPrevious }) }
-        v.on_key(.Escape, ui.Mods {}, .Do { command: .Escape })
+        if entry == .Hunt {
+            v.on_key(.Down, ui.Mods {}, .Do { command: .HuntStep { down: true } })
+            v.on_key(.Up, ui.Mods {}, .Do { command: .HuntStep { down: false } })
+        }
+        v.on_key(.Escape, ui.Mods {}, .Do { command: if entry == .Hunt { .CloseHunt } else { .Escape } })
     })
 }
 
@@ -551,6 +558,23 @@ priv fn tree_back(mut v: ui.View<app.Msg>, at: ui.Rect) {
     })
 }
 
+priv fn hunt_wheel(mut v: ui.View<app.Msg>) {
+    v.on_input({ move e =>
+        match move e.kind {
+            .Wheel { dx: _, dy, precise: _ } => .Send(.ScrollHunt { rows: if dy > 0.0 { 3i64 } else { -3i64 } })
+            _ => .Pass
+        }
+    })
+}
+
+priv fn hunt_back(mut v: ui.View<app.Msg>, at: ui.Rect) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) })
+    v.col("huntlist", layer(at), { mut v =>
+        v.button_box("back", "Found in notes", ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, clear, .Ignore)
+        hunt_wheel(mut v)
+    })
+}
+
 priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips: Vec<app.Btn>) {
     let p = s.theme.palette()
     match it {
@@ -578,6 +602,7 @@ priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips
                     }
                 })
             }
+            if b.command is .Some(command) && command is .OpenHit { row: _ } { hunt_wheel(mut v) }
             if b.command is .Some(command) && command is .SelectVersion { id: _ } {
                 v.on_input({ move e =>
                     match move e.kind {
@@ -605,6 +630,7 @@ priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips
         .Text { tab: _, at: _ } => {}
         .Divider { at, stacked } => v.col_at("div", i, layer(at), { mut v => divider(s, mut v, at, stacked) })
         .Tree { at: _ } => {}
+        .HuntList { at: _ } => {}
         .VersionTree { at: _ } => {}
         .Picture { clip: _, place: _, image: _ } => {}
         .PictureArea { at: _, label: _ } => {}
@@ -648,6 +674,7 @@ pub fn draw(s: app.App, mut v: ui.View<app.Msg>) {
             }
             .PictureArea { at, label } => v.col("picturearea", layer(at), { mut v => picture_back(mut v, at, label) })
             .Tree { at } => tree_back(mut v, at)
+            .HuntList { at } => hunt_back(mut v, at)
             .VersionTree { at } => version_back(mut v, at)
             .Version { at } => {
                 if s.versions is .Some(pane) {

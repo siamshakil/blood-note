@@ -21,6 +21,9 @@ It will help if you are preparing for competency exams like IELTS or GRE. It als
 - **Split view:** two notes side by side (Alt+V) or stacked (Alt+H).
 - **Pin on top (Alt+P):** a small window that stays above all others, for taking notes while you read or watch something.
 - **Find and replace:** plain, wildcard or regex, with live highlights.
+- **Search notes (Ctrl+Shift+F):** find words in all notes of your vault or folder.
+- **Headings:** `#`, `##` and `###` are bold and larger in `.md` files, and `---` is a line across the page.
+- **Autosave:** if you turn it on. It never overwrites what another program changed.
 - **Calc:** define a value once in a `table` block and use it anywhere, also from other notes. F9 calculates. You can also set variables in the note's text.
 - **Links:** `[[note]]` opens with Ctrl+click. A box suggests notes, images and variables while you type.
 - **Images:** a preview when the mouse rests on a link. Click to view it in a pane with zoom.
@@ -33,7 +36,7 @@ It will help if you are preparing for competency exams like IELTS or GRE. It als
 
 **[How to use](HOW_TO_USE.md)** explains every feature step by step.
 
-It opens and saves `.txt` and `.md` files. Markdown is shown as plain text. TempoWriter's [product document](https://github.com/siamshakil/tempo-writer/blob/main/PRD.md) describes the functions and rules in detail.
+It opens and saves `.txt` and `.md` files. Apart from headings and `---`, Markdown is shown as plain text. TempoWriter's [product document](https://github.com/siamshakil/tempo-writer/blob/main/PRD.md) describes the functions and rules in detail.
 
 ## Install
 
@@ -64,6 +67,12 @@ blood test
 blood build app.main -o out/BloodNote.exe
 ```
 
+Searching notes needs ripgrep beside the program:
+
+```powershell
+Copy-Item tools/ripgrep/* out/
+```
+
 | Folder | Holds |
 |---|---|
 | `native/core` | search, comparing texts, documents, timer, recovery |
@@ -71,6 +80,7 @@ blood build app.main -o out/BloodNote.exe
 | `native/editor` | the text widget |
 | `native/win` | Windows functions: dialogs, clipboard, fonts, title bar |
 | `native/app` | the window and everything on it |
+| `native/tools/ripgrep` | ripgrep 15.2.0 for searching notes, with its licences |
 | `writer` | an earlier attempt with Windows' own edit control, no longer developed |
 
 All code here is Blood. Its UI toolkit brings a layer in C for Windows.
@@ -85,6 +95,7 @@ All code here is Blood. Its UI toolkit brings a layer in C for Windows.
 | Ctrl+P | Log time |
 | Ctrl+; | Today's date |
 | Ctrl+F, F3 / Shift+F3 | Open or close find and replace, next / previous match |
+| Ctrl+Shift+F | Search all notes |
 | F9 | Calculate the note |
 | Ctrl+E | File tree |
 | F6, F8 / Shift+F8 | Versions, next / previous change |
@@ -96,4 +107,4 @@ All code here is Blood. Its UI toolkit brings a layer in C for Windows.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Blood and its packages are also under the MIT licence, © 2026 Anomaly.
+MIT, see [LICENSE](LICENSE). Blood and its packages are also under the MIT licence, © 2026 Anomaly. [ripgrep](https://github.com/BurntSushi/ripgrep) by Andrew Gallant is included under the MIT licence or the Unlicense, see `native/tools/ripgrep`.

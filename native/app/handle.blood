@@ -153,9 +153,13 @@ pub fn App.handle(mut s: app.App, move msg: app.Msg) needs { std.sys.Fs, win.Des
             s.font_first = std.num.min(std.num.max(at, 0i64).to_u64(), if found > 0 { found - 1 } else { 0 })
         }
         .ScrollTree { rows } => s.scroll_tree(rows)
+        .ScrollHunt { rows } => s.scroll_hunt(rows)
         .TreeEdge { x, press } => {
             if press == .Down { s.grab = .Some(.Edge) }
-            if s.grab == .Some(.Edge) && press == .Move { s.tree_wanted = std.f32.clamp(x - GAP, TREE_MIN, TREE_MAX) }
+            if s.grab == .Some(.Edge) && press == .Move {
+                let w = std.f32.clamp(x - GAP, TREE_MIN, TREE_MAX)
+                if s.hunt_shown() { s.hunt.wanted = w } else { s.tree_wanted = w }
+            }
             if press == .Up { s.grab = .None }
         }
         .ScrollVersions { rows } => s.scroll_versions(rows)
@@ -198,6 +202,7 @@ pub fn App.tick(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop, editor.
         }
     }
     if s.autosave() { changed = true }
+    if s.hunt_tick() { changed = true }
     if s.timer.tick(s.now_ns) {
         s.time_up()
         changed = true

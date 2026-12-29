@@ -56,6 +56,8 @@ pub enum Item {
     Divider { at: ui.Rect, stacked: bool }
     /// The file tree as a whole, which takes its keys and the wheel.
     Tree { at: ui.Rect }
+    /// What was found in all notes, which takes the wheel.
+    HuntList { at: ui.Rect }
     /// The tree of versions as a whole, which takes the arrow keys.
     VersionTree { at: ui.Rect }
     /// The text of the selected version.

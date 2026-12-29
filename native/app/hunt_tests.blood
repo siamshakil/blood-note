@@ -1,0 +1,118 @@
+namespace app
+
+// The files are read by ripgrep in the running app; here its answer is given by hand.
+priv fn told_by_rg(mut s: app.App, out: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    s.hunt_done(app.Caught { serial: s.hunt.serial, result: .Ok(parse_hits(out, s.hunt.query)) })
+    s.settle()
+}
+
+priv fn hunt_for(mut s: app.App, words: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    key(mut s, ui.KeyIn.Char { ch: 'f' }, ui.Mods { cmd: true, shift: true })
+    entry(mut s, .Hunt, words)
+    s.now_ns += HUNT_PAUSE_NS
+    let _ = s.tick()
+}
+
+test "what ripgrep writes is read" {
+    let hits = parse_hits("C:\\n\\a.md\u{0}3:5:the Harbour: at 10:30\r\nbad line\n/n/b.txt\u{0}1:1:বাংলা harbour\n", "harbour")
+    assert hits.len() == 2
+    assert hits[0].path == "C:\\n\\a.md" && hits[0].line == 2 && hits[0].col == 8
+    assert hits[0].shown == "the Harbour: at 10:30"
+    assert hits[1].path == "/n/b.txt" && hits[1].line == 0 && hits[1].shown == "বাংলা harbour"
+    assert parse_hits("", "x").len() == 0
+    let far = parse_hits("/a.md\u{0}1:9:one two three four five harbour six\n", "harbour")
+    assert far[0].shown == "…four five harbour six" && far[0].col == 32
+}
+
+test "the words are no pattern" {
+    let args = hunt_arguments("/v", "a.b (c)")
+    assert args[args.len() - 1] == "/v" && args[args.len() - 2] == "--"
+    assert args[args.len() - 3].contains(r"a\.b \(c\)")
+}
+
+test "search across notes finds, lists and opens" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/.obsidian/app.json", "{}")
+        put("/vault/a/one.md", "first\nthe harbour\nlast harbour")
+        put("/vault/two.md", "nothing\nold harbour here")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/vault/a/one.md")
+        s.settle()
+        // What is not saved yet counts, not the file.
+        typed(mut s, "harbour new ")
+        let wide = pane_text_left(s)
+        hunt_for(mut s, "harbour")
+        assert s.focus == .Some(.Hunt) && pane_text_left(s) > wide
+        assert s.hunt.jobs.len() == 1 && s.hunt.jobs[0].folder == "/vault" && s.hunt.jobs[0].query == "harbour"
+        assert shows(s, "Searching…")
+        told_by_rg(mut s, "/vault/two.md\u{0}2:1:old harbour here\n/vault/a/one.md\u{0}2:1:the harbour\n")
+        assert shows(s, "4 places in 2 notes")
+        // The first place of the other note.
+        click(mut s, "old harbour here")
+        assert text_of(s).starts_with("nothing") && s.focus == .Some(.Editor)
+        assert s.tabs[s.active].ed.slice(s.tabs[s.active].ed.selection()) == "harbour"
+        assert s.tabs[s.active].ed.selection().start == 12
+        // The keyboard goes past the names, and back to the open note without another tab.
+        send(mut s, .HuntStep { down: true })
+        send(mut s, .HuntStep { down: true })
+        send(mut s, .HuntStep { down: false })
+        send(mut s, .HuntStep { down: false })
+        send(mut s, .HuntStep { down: false })
+        assert s.hunt.selected == .Some(1)
+        send(mut s, .HuntEnter)
+        assert s.tabs.len() == 2 && s.tabs[s.active].ed.selection().start == 0
+        send(mut s, .Escape)
+        assert !s.hunt.open && pane_text_left(s) == wide
+    }
+}
+
+test "late and failed answers" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "a")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        hunt_for(mut s, "one")
+        let old = s.hunt.serial
+        hunt_for(mut s, "two")
+        s.hunt_done(app.Caught { serial: old, result: .Ok(parse_hits("/n/b.md\u{0}1:1:one\n", "one")) })
+        assert s.hunt.hits.len() == 0 && s.hunt.waiting
+        s.hunt_done(app.Caught { serial: s.hunt.serial, result: .Err("rg.exe is missing.") })
+        assert shows(s, "rg.exe is missing.")
+        hunt_for(mut s, "three")
+        told_by_rg(mut s, "")
+        assert shows(s, "Nothing found")
+        // One letter starts nothing.
+        let jobs = s.hunt.jobs.len()
+        hunt_for(mut s, "o")
+        assert s.hunt.jobs.len() == jobs && !s.hunt.waiting
+        // A note that has gone since says so.
+        hunt_for(mut s, "one")
+        told_by_rg(mut s, "/n/gone.md\u{0}1:1:one\n")
+        click(mut s, "one")
+        assert error_of(s).contains("gone.md")
+    }
+}
+
+test "search without files looks in the open notes" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        s.now_ns = 1000000000
+        typed(mut s, "a draft\nof words")
+        hunt_for(mut s, "WORDS")
+        assert s.hunt.jobs.len() == 0 && shows(s, "1 place in 1 note")
+        send(mut s, .HuntEnter)
+        assert s.tabs[0].ed.selection().start == 11
+        // The file tree and the search take turns.
+        hit_ctrl(mut s, 'e')
+        assert !s.hunt.open && s.tree_open
+        send(mut s, .Hunt)
+        assert s.hunt_shown() && !s.tree_shown()
+        s.close_hunt()
+        assert s.tree_shown()
+        send(mut s, .Zen)
+        send(mut s, .Hunt)
+        assert !s.hunt.open
+    }
+}

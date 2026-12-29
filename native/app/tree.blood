@@ -9,12 +9,12 @@ pub const TREE_MIN: f32 = 160.0
 pub const TREE_MAX: f32 = 420.0
 const HINT: str = "Open or save a note to see the files around it."
 
-pub fn App.tree_shown(s: app.App) -> bool { s.tree_open && !s.zen }
+pub fn App.tree_shown(s: app.App) -> bool { s.tree_open && !s.zen && !s.hunt.open }
 
-/// The width of the tree, which leaves room for the text in a narrow window.
+/// The width of the tree or of the search in its place, which leaves room for the text in a narrow window.
 pub fn App.tree_width(s: app.App) -> f32 {
     let most = std.f32.clamp(s.width - 260.0, TREE_MIN, TREE_MAX)
-    std.f32.clamp(s.tree_wanted, TREE_MIN, most)
+    std.f32.clamp(if s.hunt_shown() { s.hunt.wanted } else { s.tree_wanted }, TREE_MIN, most)
 }
 
 /// Where the tree is. The sheets start after it.
@@ -61,7 +61,9 @@ pub fn App.toggle_tree(mut s: app.App) {
         s.notify("There is no file tree in zen mode")
         return
     }
-    s.tree_open = !s.tree_open
+    // It takes the place of the search.
+    s.tree_open = s.hunt.open || !s.tree_open
+    s.hunt.open = false
     s.tree.forget()
     s.look_stale = true
     if s.tree_open {

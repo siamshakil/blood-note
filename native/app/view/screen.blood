@@ -31,6 +31,7 @@ pub fn App.screen(s: app.App) -> app.Screen {
     let screen = app.Screen {}
     pane_items(s, mut screen.base)
     tree_items(s, mut screen.base)
+    hunt_items(s, mut screen.base)
     side_items(s, mut screen.base)
     bar_items(s, mut screen.base)
     suggestion_items(s, mut screen.base)

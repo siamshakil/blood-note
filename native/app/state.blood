@@ -94,6 +94,7 @@ pub enum Entry {
     Length
     Version
     Picture
+    Hunt
 }
 
 @derive(Copy, Eq)
@@ -114,6 +115,7 @@ pub enum Focus {
     Editor
     Find
     Rename
+    Hunt
 }
 
 /// Everything the user can ask for.
@@ -172,6 +174,12 @@ pub enum Command {
     DefaultMotion
     EqualPanes
     ToggleTree
+    /// Search across notes.
+    Hunt
+    CloseHunt
+    HuntStep { down: bool }
+    HuntEnter
+    OpenHit { row: u64 }
     TreeClick { path: str }
     TreeKey { key: app.TreeKey }
     AcceptSuggestion { index: u64 }
@@ -207,6 +215,7 @@ pub struct Fields {
     pub length: ui.TextField = ui.TextField {}
     pub version: ui.TextField = ui.TextField {}
     pub picture: ui.TextField = ui.TextField {}
+    pub hunt: ui.TextField = ui.TextField {}
 }
 
 /// Where a drag that began on a control is.
@@ -238,6 +247,7 @@ pub enum Msg {
     Field { entry: app.Entry, change: ui.FieldChange }
     ScrollFonts { rows: i64 }
     ScrollTree { rows: i64 }
+    ScrollHunt { rows: i64 }
     ScrollVersions { rows: i64 }
     /// What the mouse and keyboard do in a version's text.
     Version { input: editor.Input }
@@ -349,6 +359,7 @@ pub struct App {
     pub tree_first: u64 = 0
     /// Whether the tree has the keyboard.
     pub in_tree: bool = false
+    pub hunt: app.Hunting = app.Hunting {}
     pub hover: Option<(u64, u64)> = .None
     pub mouse_x: f32 = 0.0
     pub mouse_y: f32 = 0.0

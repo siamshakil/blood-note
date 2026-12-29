@@ -19,7 +19,7 @@ These are not part of this install. Other programs may need them, so don't remov
 
 - Visual Studio Build Tools 2022, with MSVC 14.44.35207
 - Windows SDK 10.0.26100.0
-- ripgrep 15.2.0 (winget)
+- ripgrep 15.2.0 (winget). A copy of its `rg.exe` with the licences is in `native/tools/ripgrep`, so Blood Note does not need the installed one.
 
 ## Build and test
 
@@ -36,6 +36,12 @@ blood test
 ```powershell
 blood build app.main -o out/BloodNote.exe
 ```
+
+```powershell
+Copy-Item tools/ripgrep/* out/
+```
+
+The last one puts `rg.exe` beside the program. Without it, searching all notes says that it is missing; everything else works.
 
 `blood pkg fetch` is only needed once in a fresh clone. Without it, the tests stop with "missing or invalid package provenance receipt".
 
