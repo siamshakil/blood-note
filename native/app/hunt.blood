@@ -543,7 +543,7 @@ pub fn hunt_items(s: app.App, mut out: Vec<app.Item>) {
         let text = if row.head { row.name.clone() } else { hit.shown.clone() }
         out.push(Item.Press { button: app.Btn {
             at: rect(at.x + 4.0 + indent, y, at.w - 8.0 - indent, HUNT_ROW), label: text.clone(), text,
-            icon: if hit.named { ICON_NEW } else { "" }, hint: if hit.named { folder_name(hit.path) } else { "" },
+            icon: if hit.named { ICON_NEW } else { "" }, hint: if hit.named { folder_name(hit.path) } else { "" }, hint_w: 90.0,
             tip: if row.head || hit.named { hit.path.clone() } else { "" }, command: .Some(.OpenHit { row: i }), style: .TreeRow,
             on: s.hunt.selected == .Some(i), accent: row.head,
         } })

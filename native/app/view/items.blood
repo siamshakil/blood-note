@@ -34,6 +34,8 @@ pub struct Btn {
     pub accent: bool = false
     /// Right hand words in a menu row.
     pub hint: str = ""
+    /// The room for the hint of a tree row. The text ends before it.
+    pub hint_w: f32 = 122.0
 }
 
 @derive(Copy, Eq)

@@ -189,12 +189,12 @@ priv fn face(s: app.App, mut v: ui.View<app.Msg>, b: app.Btn) {
     let top = std.f32.round((h - 18.0) / 2.0)
     if b.style == .TreeRow {
         if !b.hint.is_empty() {
-            v.col_at("hint", 0, layer(rect(w - 130.0, top + 1.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.hint, 122.0, 17.0, font(12.0, ui.FACE_REGULAR, .Right), p.muted.color()) })
+            v.col_at("hint", 0, layer(rect(w - 8.0 - b.hint_w, top + 1.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.hint, b.hint_w, 17.0, font(12.0, ui.FACE_REGULAR, .Right), p.muted.color()) })
         }
         if !b.icon.is_empty() {
             v.col_at("icon", 0, layer(rect(4.0, top + 4.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.icon, 14.0, 12.0, font(9.0, ICON_FACE, .Center), p.muted.color()) })
         }
-        v.col_at("text", 0, layer(rect(22.0, top, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.text, std.f32.max(w - 26.0 - if b.hint.is_empty() { 0.0 } else { 100.0 }, 4.0), 18.0, font(13.5, ui.FACE_REGULAR, .Left), ink) })
+        v.col_at("text", 0, layer(rect(22.0, top, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.text, std.f32.max(w - 26.0 - if b.hint.is_empty() { 0.0 } else { b.hint_w + 10.0 }, 4.0), 18.0, font(13.5, ui.FACE_REGULAR, .Left), ink) })
         return
     }
     let row = b.style == .MenuRow

@@ -115,7 +115,7 @@ pub fn suggestion_items(s: app.App, mut out: Vec<app.Item>) {
         let item = found.items[i]
         let y = at.y + 5.0 + i.to_f64().to_f32() * SUGGEST_ROW
         out.push(Item.Press { button: app.Btn {
-            at: rect(at.x + 5.0, y, at.w - 10.0, SUGGEST_ROW), label: "${item.label} ${item.detail}", text: item.label.clone(), hint: item.detail.clone(),
+            at: rect(at.x + 5.0, y, at.w - 10.0, SUGGEST_ROW), label: "${item.label} ${item.detail}", text: item.label.clone(), hint: item.detail.clone(), hint_w: 90.0,
             command: .Some(.AcceptSuggestion { index: i }), style: .TreeRow, on: i == found.selected,
         } })
     }
