@@ -32,9 +32,12 @@ Still to do, in this order:
 2. **Known limits**, only to be changed if the user asks: merging works by whole lines, so two
    changes in one long paragraph are a conflict. The outline has levels 1 to 3, like the editor.
    The version name in the bottom bar is hidden in a narrow window.
-3. **Manual:** `HOW_TO_USE.md` has the new versions section. Add the buttons, decimal places,
+3. **Documentation, pending** (set aside by the user on 2026-12-30, to go on with next): `HOW_TO_USE.md` has the new versions section. Add the buttons, decimal places,
    scratchpad, outline, code blocks and choosing shortcuts, and `PRD.md`.
 4. **Task 11.**
+
+After each new build that passes the tests, copy `native/out/BloodNote.exe` to the user's Apps
+folder as `BloodNote_latest.exe`. Ask where that is if you don't know.
 
 ## Rules for every task
 
