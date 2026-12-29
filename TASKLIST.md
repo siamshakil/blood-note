@@ -28,15 +28,14 @@ choosing shortcuts, a window 500 px wide, and scrolling a code block of 5000 lin
 
 1.2.0 was released on 2026-12-30, and the user guide, README and PRD are up to date with it.
 
-Still open:
+The user has tried Ctrl+click on versions with a real mouse, and it works. Nothing is open.
 
-1. **By the user:** Ctrl+click on versions with a real mouse.
-2. **Known limits**, only to be changed if the user asks: merging works by whole lines, so two
-   changes in one long paragraph are a conflict. The outline has levels 1 to 3, like the editor.
-   The version name in the bottom bar is hidden in a narrow window.
+**Known limits**, only to be changed if the user asks: merging works by whole lines, so two
+changes in one long paragraph are a conflict. The outline has levels 1 to 3, like the editor.
+The version name in the bottom bar is hidden in a narrow window.
 
 After each new build that passes the tests, copy `native/out/BloodNote.exe` to the user's Apps
-folder as `BloodNote_latest.exe`. Ask where that is if you don't know.
+folder as `BloodNote_<version>.exe`. Ask where that is if you don't know.
 
 ## Rules for every task
 
