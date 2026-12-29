@@ -83,6 +83,7 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         return
     }
     if s.renaming.is_some() && !(command is .Escape) && !(command is .RenameCommit) { s.rename_commit() }
+    if !(command is .SelectVersion) { s.version_clicked = .None }
     match move command {
         .New => {
             s.menu = .None
@@ -305,21 +306,18 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         }
         .ToggleVersions => s.toggle_versions()
         .CloseSide => s.close_side_pane()
-        .SaveVersion => s.ask_version_name(.None)
+        .SaveVersion => s.start_version()
         .NameVersion => s.name_version()
-        .SelectVersion { id } => {
-            s.select_version(.Some(id))
-            s.focus = .Some(.VersionTree)
-            s.in_versions = true
-        }
+        .SelectVersion { id } => s.click_version(id)
+        .MergeVersions => s.merge_versions()
         .VersionStep { down } => s.version_step(down)
-        .Continue => s.ask_to_continue()
+        .Continue => s.open_selected_version()
         .CompareWith => s.compare_with()
         .RenameVersion => {
             if s.versions is .Some(pane) && pane.selected is .Some(id) { s.ask_version_name(.Some(id)) }
         }
         .DeleteVersion => {
-            if s.versions is .Some(pane) && pane.selected is .Some(id) { s.dialog = .Some(.DeleteVersion { id }) }
+            s.ask_to_delete_version()
         }
         .Zip => s.ask_to_zip()
         .ZipPart { part } => s.toggle_part(part)

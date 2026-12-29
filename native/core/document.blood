@@ -503,6 +503,12 @@ priv fn write_safely(path: str, bytes: [u8], replace: |str, str| -> bool) needs 
 }
 
 // Leaves out `table` blocks, and counts each `{name = value}` as one word.
+/// The words of a text, counted as in a document.
+pub fn words_in_text(text: str) -> u64 {
+    if !core.counting.has_syntax(text) { return count_words(text) }
+    count_words(core.counting.Counter.new().for_counting(text, core.TextRange { start: 0, end: text.len() }))
+}
+
 priv fn count_part(d: Document, part: core.TextRange) -> u64 {
     if !core.counting.has_syntax(d.text) { return count_words(d.text[part.start..part.end]) }
     if d.counter is .Some(counter) { return count_words(counter.for_counting(d.text, part)) }

@@ -3,7 +3,7 @@ namespace app
 // What the mouse is over, and the cursor that says so.
 
 /// Reads where the mouse is and whether Ctrl is held. True if a bar of zen mode came or went.
-pub fn App.watch_pointer(mut s: app.App) -> bool needs { win.Desktop, std.sys.Fs } {
+pub fn App.watch_pointer(mut s: app.App) -> bool needs { win.Desktop, std.sys.Fs, std.sys.Clock } {
     let .Some(window) = s.window else { return false }
     let .Some(at) = win.Desktop.pointer(window) else { return false }
     let top = s.zen_top

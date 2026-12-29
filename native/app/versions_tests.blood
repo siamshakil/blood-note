@@ -5,7 +5,7 @@ priv fn save_as(mut s: app.App, name: str) needs { std.sys.Fs, win.Desktop, edit
     assert s.dialog.is_some()
     entry(mut s, .Version, name)
     send(mut s, .NameVersion)
-    assert s.notice == "Saved as $name"
+    assert s.notice == "Now writing in $name"
 }
 
 priv fn selected_of(s: app.App) -> Option<u32> {
@@ -22,61 +22,226 @@ priv fn answer(mut s: app.App, label: str) needs { std.sys.Fs, win.Desktop, edit
     click(mut s, label)
 }
 
-test "versions_are_saved_compared_and_continued" {
+// The text of a version, or what went wrong.
+priv fn text_in(s: app.App, id: u32) -> str needs { std.sys.Fs } {
+    let .Some(pane) = s.versions else { return "no pane" }
+    let .Some(history) = pane.history else { return "no history" }
+    try {
+        return history.text(id)?
+    } catch {
+        std.sys.IoError {..} => return "not found"
+        std.Malformed {..} => return "damaged"
+    }
+}
+
+priv fn open_id(s: app.App) -> Option<u32> {
+    if s.versions is .Some(pane) && pane.history is .Some(history) { return history.current() }
+    .None
+}
+
+priv fn open_named(mut s: app.App, name: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    click(mut s, name)
+    click(mut s, "Continue from here")
+}
+
+test "each_version_keeps_what_is_saved_in_it" {
     provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
-        put("/vault/essay.md", "The harbour was very quiet.\n")
+        put("/vault/essay.md", "One.\n")
         let s = start()
         s.open_path("/vault/essay.md")
         s.settle()
+        // Saving alone makes no versions.
+        s.tabs[s.active].ed.set_selection(0, 0)
+        typed(mut s, "Zero. ")
+        hit_ctrl(mut s, 's')
         press_key(mut s, .F { n: 6u8 })
         assert !std.sys.Fs.exists("/vault/.versions")?
-        save_as(mut s, "Base")
+
+        // What is not saved yet goes to Base, and A starts as a copy.
+        typed(mut s, "Half. ")
+        save_as(mut s, "A")
+        assert file("/vault/essay.md") == "Zero. Half. One.\n"
+        assert text_in(s, 1u32) == "Zero. Half. One.\n"
+        assert open_id(s) == .Some(2u32) && selected_of(s) == .Some(2u32)
+        typed(mut s, "In A. ")
+        assert text_in(s, 2u32) == "Zero. Half. One.\n"
+        hit_ctrl(mut s, 's')
+        assert text_in(s, 2u32) == "Zero. Half. In A. One.\n"
+        assert text_in(s, 1u32) == "Zero. Half. One.\n"
+        assert file("/vault/essay.md") == text_in(s, 2u32)
         assert shows(s, "No changes")
 
-        // The comparison follows the typing.
-        s.tabs[s.active].ed.set_selection(0, 0)
-        typed(mut s, "Listen! ")
-        assert shows(s, "1 change")
-        assert shows(s, "+1")
-        save_as(mut s, "Flow A")
-        assert shows(s, "No changes")
-        click(mut s, "Base")
-        assert shows(s, "1 change")
-
-        // The text is in a version, so there is no question. It is one undo step.
-        click(mut s, "Continue from here")
+        // B follows from A. Changing versions saves the one that is left, without a question.
+        save_as(mut s, "B")
+        typed(mut s, "In B. ")
+        open_named(mut s, "Base")
         assert s.dialog.is_none()
-        assert text_of(s) == "The harbour was very quiet.\n"
+        assert text_in(s, 3u32) == "Zero. Half. In A. In B. One.\n"
+        assert text_of(s) == "Zero. Half. One.\n"
+        assert file("/vault/essay.md") == text_of(s)
+        assert !s.tabs[s.active].dirty()
+        // Undo stays inside the version.
         hit_ctrl(mut s, 'z')
-        assert text_of(s) == "Listen! The harbour was very quiet.\n"
-        hit_ctrl(mut s, 'y')
+        assert text_of(s) == "Zero. Half. One.\n"
 
-        // Text that would be lost is asked about, and saved as a branch.
-        typed(mut s, "New ")
-        let new: str = text_of(s)
-        click(mut s, "Flow A")
-        click(mut s, "Continue from here")
-        answer(mut s, "Cancel")
-        assert text_of(s) == new
-        click(mut s, "Continue from here")
-        answer(mut s, "Save version first")
-        assert text_of(s) == "Listen! The harbour was very quiet.\n"
-        assert s.versions.is_some()
+        // C branches from Base.
+        save_as(mut s, "C")
         if s.versions is .Some(pane) && pane.history is .Some(history) {
-            try {
-                assert history.text(3u32)? == new
-            } catch {
-                std.sys.IoError {..} => { assert false }
-                std.Malformed {..} => { assert false }
-            }
-            let third = history.get(3u32)
-            assert third.is_some()
-            if third is .Some(v) { assert v.parent == .Some(1u32) }
-            assert history.current() == .Some(2u32)
+            assert history.get(4u32).is_some()
+            if history.get(4u32) is .Some(v) { assert v.parent == .Some(1u32) }
+            if history.get(3u32) is .Some(v) { assert v.parent == .Some(2u32) }
         }
-        assert selected_of(s) == .Some(2u32)
-        // The file itself is only written by saving.
-        assert file("/vault/essay.md") == "The harbour was very quiet.\n"
+        s.tabs[s.active].ed.set_selection(0, 0)
+        typed(mut s, "In C. ")
+        hit_ctrl(mut s, 's')
+
+        // After a restart, C is open and still written to, with the pane closed.
+        let again = start()
+        again.open_path("/vault/essay.md")
+        again.settle()
+        assert text_of(again) == "In C. Zero. Half. One.\n"
+        again.tabs[again.active].ed.set_selection(0, 0)
+        typed(mut again, "More ")
+        hit_ctrl(mut again, 's')
+        press_key(mut again, .F { n: 6u8 })
+        assert open_id(again) == .Some(4u32)
+        assert text_in(again, 4u32) == "More In C. Zero. Half. One.\n"
+        assert text_in(again, 1u32) == "Zero. Half. One.\n"
+    }
+}
+
+priv fn pick(mut s: app.App, name: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    s.ctrl = true
+    click(mut s, name)
+    s.ctrl = false
+}
+
+priv fn write(mut s: app.App, old: str, new: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock, std.test.Asserts } {
+    let at: Option<u64> = try text_of(s).find(old)
+    assert at.is_some()
+    if at is .Some(from) {
+        s.tabs[s.active].ed.set_selection(from, from + old.len())
+        typed(mut s, new)
+    }
+    hit_ctrl(mut s, 's')
+}
+
+test "picked_versions_are_merged_into_a_new_one" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "one\n\ntwo\n\nthree\n\nfour\n")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "A")
+        write(mut s, "one", "ONE")
+        open_named(mut s, "Base")
+        // Base changes after A branched. C has that change too.
+        write(mut s, "four", "FOUR")
+        save_as(mut s, "C")
+        write(mut s, "three", "THREE")
+
+        click(mut s, "A")
+        pick(mut s, "C")
+        click(mut s, "Merge 2 versions")
+        assert s.dialog.is_none()
+        assert text_of(s) == "ONE\n\ntwo\n\nTHREE\n\nFOUR\n"
+        assert file("/vault/a.md") == text_of(s)
+        assert labelled(s, "Merge C + A").is_some()
+        assert open_id(s) == .Some(4u32)
+        assert text_in(s, 1u32) == "one\n\ntwo\n\nthree\n\nFOUR\n"
+        assert text_in(s, 2u32) == "ONE\n\ntwo\n\nthree\n\nfour\n"
+        assert text_in(s, 3u32) == "one\n\ntwo\n\nTHREE\n\nFOUR\n"
+        assert s.notice == "Merged. There are no conflicts"
+
+        // The same line in two of three: both are kept.
+        open_named(mut s, "Base")
+        save_as(mut s, "D")
+        write(mut s, "one", "1")
+        click(mut s, "D")
+        pick(mut s, "A")
+        pick(mut s, "C")
+        click(mut s, "Merge 3 versions")
+        assert text_of(s).contains("<<<<<<< D\n1\n=======\nONE\n>>>>>>> A\n")
+        assert text_of(s).ends_with("two\n\nTHREE\n\nFOUR\n")
+        assert s.notice.contains("1 conflict to settle")
+    }
+}
+
+test "a_double_click_opens_a_version" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "text")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "A")
+        write(mut s, "text", "new")
+        send(mut s, .SelectVersion { id: 1u32 })
+        s.now_ns += 600000000
+        send(mut s, .SelectVersion { id: 1u32 })
+        assert open_id(s) == .Some(2u32) && text_of(s) == "new"
+        send(mut s, .SelectVersion { id: 1u32 })
+        assert open_id(s) == .Some(1u32) && text_of(s) == "text"
+    }
+}
+
+test "autosave_writes_the_open_version" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "text")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "A")
+        s.settings.autosave = true
+        s.tabs[s.active].ed.set_selection(0, 0)
+        typed(mut s, "new ")
+        s.sync_all()
+        s.autosave_all()
+        assert file("/vault/a.md") == "new text"
+        assert text_in(s, 2u32) == "new text" && text_in(s, 1u32) == "text"
+    }
+}
+
+test "another_program_changed_the_note_before_another_version_is_opened" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "text")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "A")
+        put("/vault/a.md", "changed by another program")
+        open_named(mut s, "Base")
+        assert s.dialog.is_some()
+        answer(mut s, "Cancel")
+        assert file("/vault/a.md") == "changed by another program"
+        assert open_id(s) == .Some(2u32)
+        assert text_in(s, 1u32) == "text" && text_in(s, 2u32) == "text"
+    }
+}
+
+test "the_open_version_is_not_deleted" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "text")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "A")
+        click(mut s, "Delete version")
+        assert s.dialog.is_none()
+        assert s.notice.starts_with("This version is open")
+        click(mut s, "Base")
+        click(mut s, "Delete version")
+        answer(mut s, "Delete")
+        // The last one can go. The note stays.
+        click(mut s, "A")
+        click(mut s, "Delete version")
+        answer(mut s, "Delete")
+        assert labelled(s, "A").is_none()
+        assert file("/vault/a.md") == "text"
     }
 }
 
@@ -90,11 +255,14 @@ test "two_versions_are_compared_renamed_and_deleted" {
         s.settle()
         click(mut s, "a.md")
         press_key(mut s, .F { n: 6u8 })
-        save_as(mut s, "First")
+        save_as(mut s, "Second")
         s.tabs[s.active].ed.set_selection(0, 0)
         typed(mut s, "zero ")
-        save_as(mut s, "Second")
-        typed(mut s, "more ")
+        hit_ctrl(mut s, 's')
+        click(mut s, "Base")
+        click(mut s, "Rename version")
+        entry(mut s, .Version, "First")
+        click(mut s, "Save")
         assert labelled(s, "First").is_some()
         click(mut s, "First")
         assert labelled(s, "Compare with…").is_some()
@@ -111,7 +279,10 @@ test "two_versions_are_compared_renamed_and_deleted" {
         press_key(mut s, .F { n: 8u8 })
         assert labelled(s, "Compare with…").is_some()
         click(mut s, "Compare with…")
+        assert shows(s, "No changes")
+        click(mut s, "First")
         assert shows(s, "+1")
+        click(mut s, "Second")
 
         assert labelled(s, "Rename version").is_some()
         click(mut s, "Rename version")
@@ -119,6 +290,8 @@ test "two_versions_are_compared_renamed_and_deleted" {
         assert labelled(s, "Save").is_some()
         click(mut s, "Save")
         assert labelled(s, "Better").is_some()
+        open_named(mut s, "First")
+        click(mut s, "Better")
         assert labelled(s, "Delete version").is_some()
         click(mut s, "Delete version")
         assert labelled(s, "Cancel").is_some()
@@ -136,9 +309,9 @@ test "two_versions_are_compared_renamed_and_deleted" {
         click(mut s, "b.md")
         assert selected_of(s).is_none()
         assert s.versions.is_some()
-        if s.versions is .Some(pane) && pane.content is .Hint { text } { assert text.starts_with("Save a version when you like") }
-        assert labelled(s, "a.md*").is_some()
-        click(mut s, "a.md*")
+        if s.versions is .Some(pane) && pane.content is .Hint { text } { assert text.starts_with("Make a version to try something") }
+        assert labelled(s, "a.md").is_some()
+        click(mut s, "a.md")
         send(mut s, .RenameActive)
         entry(mut s, .Rename, "c")
         send(mut s, .RenameCommit)
@@ -182,7 +355,8 @@ test "note_and_version_scroll_together" {
         s.open_path("/vault/a.md")
         s.settle()
         press_key(mut s, .F { n: 6u8 })
-        save_as(mut s, "Base")
+        save_as(mut s, "A")
+        click(mut s, "Base")
         // Thirty lines are added at the start of the note, and one is changed further down.
         let added = ""
         for i in 0..30u64 { added.push("Added $i\n") }
@@ -267,7 +441,7 @@ test "a_note_is_zipped_with_what_it_needs" {
         s.open_path("/vault/work/main.md")
         s.settle()
         press_key(mut s, .F { n: 6u8 })
-        save_as(mut s, "Base")
+        save_as(mut s, "A")
         s.tabs[s.active].ed.set_selection(0, 0)
         typed(mut s, "New ")
         let text: str = text_of(s)
@@ -299,7 +473,8 @@ test "a_note_is_zipped_with_what_it_needs" {
         let kept = zip_names("/vault/work/$second")
         let versions: u64 = 0
         for n in kept { if n.contains(".versions/main.md/") && !n.ends_with("/") { versions += 1 } }
-        assert versions == 2
+        // The list, two versions, and the text the second started from.
+        assert versions == 4
         assert kept.contains("${second[0..second.len() - 4]}/work/main.md")
         for n in kept { assert !n.ends_with("png") }
     }

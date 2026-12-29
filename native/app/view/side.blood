@@ -100,7 +100,7 @@ priv fn tree(s: app.App, mut out: Vec<app.Item>, pane: app.Versions, body: ui.Re
         let about_w = std.f32.clamp(wide * 0.55, 122.0, 190.0)
         out.push(Item.Press { button: app.Btn {
             at: rect(x + 9.0, y, wide, VERSION_ROW), label: version.name.clone(), text: version.name.clone(), hint: about, hint_w: about_w,
-            command: .Some(.SelectVersion { id: row.id }), style: .TreeRow, on: pane.selected == .Some(row.id),
+            command: .Some(.SelectVersion { id: row.id }), style: .TreeRow, on: if pane.picked.is_empty() { pane.selected == .Some(row.id) } else { pane.picked.contains(row.id) },
         } })
         out.push(Item.Panel { at: rect(x - 6.0, branch_y(top, first, i) - 6.0, 12.0, 12.0), fill: p.accent, radius: 6.0, shadow: 0.0, edge: 0.0 })
         if !current {
@@ -117,7 +117,9 @@ priv fn counted_changes(n: u64) -> str {
 priv fn version_tools(s: app.App, mut out: Vec<app.Item>, pane: app.Versions, body: ui.Rect) {
     let p = s.theme.palette()
     let y = tools_top(s)
-    if pane.selected is .Some(_) {
+    if pane.picked.len() >= 2 {
+        text_button(mut out, rect(body.x + 4.0, y + 2.0, std.f32.min(body.w - 8.0, 180.0), 26.0), "Merge ${pane.picked.len()} versions", "Put their changes together in a new version", .MergeVersions, false)
+    } else if pane.selected is .Some(_) {
         // Shorter words where the pane is narrow, with the whole ones in the tooltips.
         let long = body.w >= 320.0
         let room = std.f32.max(body.w - 78.0, 0.0)

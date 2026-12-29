@@ -1,0 +1,114 @@
+/// Merging two texts that began as the same one, line by line.
+namespace core.merge
+
+/// More cells than this are not compared; what is between is then taken as one change.
+const MOST_CELLS: u64 = 9000000
+
+pub struct Merged {
+    pub text: str
+    /// Places where both changed the same lines. Both are kept, between marks.
+    pub conflicts: u64
+}
+
+// For each line of `base`, the line of `other` it stayed the same as.
+priv fn same_lines(base: [str], other: [str]) -> Vec<Option<u64>> {
+    let n: u64 = base.len()
+    let m: u64 = other.len()
+    let out: Vec<Option<u64>> = []
+    for _ in 0..n { out.push(.None) }
+    let head: u64 = 0
+    while head < n && head < m && base[head] == other[head] {
+        out[head] = .Some(head)
+        head += 1
+    }
+    let tail: u64 = 0
+    while tail < n - head && tail < m - head && base[n - 1 - tail] == other[m - 1 - tail] {
+        out[n - 1 - tail] = .Some(m - 1 - tail)
+        tail += 1
+    }
+    let rows: u64 = n - head - tail
+    let columns: u64 = m - head - tail
+    if rows == 0 || columns == 0 || rows * columns > MOST_CELLS { return out }
+    // The longest row of equal lines from each pair of places to the end.
+    let wide: u64 = columns + 1
+    let best: Vec<u32> = []
+    for _ in 0..(rows + 1) * wide { best.push(0u32) }
+    for r in 0..rows {
+        let i: u64 = rows - 1 - r
+        for c in 0..columns {
+            let j: u64 = columns - 1 - c
+            best[i * wide + j] = if base[head + i] == other[head + j] {
+                best[(i + 1) * wide + j + 1] + 1
+            } else {
+                std.num.max(best[(i + 1) * wide + j], best[i * wide + j + 1])
+            }
+        }
+    }
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < rows && j < columns {
+        if base[head + i] == other[head + j] {
+            out[head + i] = .Some(head + j)
+            i += 1
+            j += 1
+        } else if best[(i + 1) * wide + j] >= best[i * wide + j + 1] {
+            i += 1
+        } else {
+            j += 1
+        }
+    }
+    out
+}
+
+priv fn part(lines: [str], from: u64, to: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in from..to { out.push(lines[i].clone()) }
+    out
+}
+
+/// Puts the changes from `base` to `a` and from `base` to `b` into one text.
+pub fn three_way(base: str, a: str, b: str, name_a: str, name_b: str) -> Merged {
+    let old: Vec<str> = base.split("\n")
+    let left: Vec<str> = a.split("\n")
+    let right: Vec<str> = b.split("\n")
+    let in_left: Vec<Option<u64>> = same_lines(old, left)
+    let in_right: Vec<Option<u64>> = same_lines(old, right)
+    let out: Vec<str> = []
+    let conflicts: u64 = 0
+    let i: u64 = 0
+    let i_left: u64 = 0
+    let i_right: u64 = 0
+    let done: bool = false
+    while !done {
+        // The next line that is the same in all three, or the end.
+        let k: u64 = i
+        while k < old.len() && (in_left[k].is_none() || in_right[k].is_none()) { k += 1 }
+        done = k >= old.len()
+        let to_left: u64 = left.len()
+        let to_right: u64 = right.len()
+        if !done {
+            to_left = in_left[k] ?? to_left
+            to_right = in_right[k] ?? to_right
+        }
+        let was: Vec<str> = part(old, i, k)
+        let mine: Vec<str> = part(left, i_left, to_left)
+        let theirs: Vec<str> = part(right, i_right, to_right)
+        if mine == theirs || theirs == was {
+            for line in mine { out.push(line.clone()) }
+        } else if mine == was {
+            for line in theirs { out.push(line.clone()) }
+        } else {
+            conflicts += 1
+            out.push("<<<<<<< $name_a")
+            for line in mine { out.push(line.clone()) }
+            out.push("=======")
+            for line in theirs { out.push(line.clone()) }
+            out.push(">>>>>>> $name_b")
+        }
+        if !done { out.push(old[k].clone()) }
+        i = k + 1
+        i_left = to_left + 1
+        i_right = to_right + 1
+    }
+    Merged { text: std.text.join(out, "\n"), conflicts }
+}

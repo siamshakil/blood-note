@@ -47,7 +47,6 @@ pub enum Dialog {
     Changed { id: u64, after: app.After }
     Zip
     NameVersion
-    ContinueFrom { id: u32 }
     DeleteVersion { id: u32 }
     NameImage
 }
@@ -191,6 +190,7 @@ pub enum Command {
     VersionStep { down: bool }
     Continue
     CompareWith
+    MergeVersions
     RenameVersion
     DeleteVersion
     NextChange
@@ -334,6 +334,8 @@ pub struct App {
     pub naming: Option<u32> = .None
     pub name_error: str = ""
     pub in_versions: bool = false
+    /// The version that was clicked last, and when.
+    pub version_clicked: Option<(u32, u64)> = .None
     /// Bring the cursor into view once the text is laid out again.
     pub follow_caret: bool = false
     pub pictures: Vec<app.Slot> = []

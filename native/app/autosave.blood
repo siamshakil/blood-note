@@ -45,7 +45,7 @@ pub fn App.autosave_due(s: app.App) -> Option<u64> {
 }
 
 /// Saves the notes whose time has come. True if something on screen changed.
-pub fn App.autosave(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop } {
+pub fn App.autosave(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
     let changed = false
     for i in 0..s.tabs.len() {
         // Saved in the usual way, or undone: everything starts anew.
@@ -71,14 +71,14 @@ pub fn App.autosave(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop } {
 }
 
 /// Saves every note that autosave may save, such as when the window is left.
-pub fn App.autosave_all(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
+pub fn App.autosave_all(mut s: app.App) needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
     for i in 0..s.tabs.len() {
         if autosaves(s, i) { let _ = s.autosave_now(i) }
     }
 }
 
 /// Saves one note without asking anything. False if it is still unsaved.
-pub fn App.autosave_now(mut s: app.App, i: u64) -> bool needs { std.sys.Fs, win.Desktop } {
+pub fn App.autosave_now(mut s: app.App, i: u64) -> bool needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
     if !autosaves(s, i) { return false }
     s.sync(i)
     if !s.tabs[i].doc.is_dirty() { return true }

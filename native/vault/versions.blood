@@ -1,5 +1,6 @@
 /// Named versions of a note, and how they follow from each other. They are kept as plain text
 /// files in `.versions/<note>/` next to the note, with a list of them in `versions.json`.
+/// The note always has the text of the current version, and saving it writes both.
 namespace vault.versions
 
 priv const FOLDER: str = ".versions"
@@ -17,6 +18,9 @@ pub struct Version {
     pub saved: str
     pub words: u64
     priv file: str
+    // The number of the file with the text it started from. A later number branched later.
+    @std.Json(omit_empty)
+    priv fork: Option<u32> = .None
 }
 
 // The part of `saved` between separators, as a number.
@@ -52,6 +56,10 @@ priv struct List {
     // The version that the note's text follows from.
     current: Option<u32> = .None
     versions: Vec<Version>
+    // Whether saving the note also writes the current version. Before 1.2, versions never
+    // changed, and the note could have a text that was in none of them.
+    @std.Json(omit_empty)
+    live: Option<bool> = .None
 }
 
 /// A line of the tree.
@@ -163,8 +171,136 @@ priv fn create_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.Io
     if written is .Err(e) { fail e.clone() }
 }
 
+priv fn fork_file(h: History, number: u32) -> str { vault.util.join(h.folder, "fork $number.md") }
+
+// Replaces a file in one step.
+priv fn replace(h: History, path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let new: str = vault.util.join(h.folder, "text.new")
+    std.sys.write_text(new, text)?
+    std.sys.Fs.rename(new, path)?
+}
+
 /// Saves a text as a new version, following from the current one.
 pub fn History.add(mut h: History, name: str, text: str, words: u64, now: std.time.DateTime) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent: Option<u32> = h.list.current
+    insert(mut h, name, text, words, now, parent, .None, true)?
+}
+
+/// Makes a new version that starts as a copy of the note's text, and is the current one.
+/// The text also stays in the version that was current, or in `Base` if there was none.
+pub fn History.create(mut h: History, name: str, text: str, words: u64, now: std.time.DateTime) -> u32 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if h.is_empty() {
+        let _ = h.add("Base", text, words, now)?
+        set_live(mut h)?
+    } else {
+        let _ = h.write_current(text, words, now)?
+    }
+    let id: u32 = next_id(h)
+    replace(h, fork_file(h, id), text)?
+    let parent: Option<u32> = h.list.current
+    insert(mut h, name, text, words, now, parent, .Some(id), true)?
+}
+
+/// Adds a version with a merged text, following from `parent`. The current one stays.
+pub fn History.add_merged(mut h: History, name: str, text: str, words: u64, now: std.time.DateTime, parent: u32) -> u32 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let id: u32 = next_id(h)
+    replace(h, fork_file(h, id), h.text(parent)?)?
+    insert(mut h, name, text, words, now, .Some(parent), .Some(id), false)?
+}
+
+// A version and all it was made from, up to the first.
+priv fn line_of(h: History, id: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let at: Option<u32> = .Some(id)
+    while at is .Some(here) {
+        // A damaged list could go in a circle.
+        if out.contains(here) { break }
+        let .Some(v) = h.get(here) else { break }
+        out.push(here)
+        at = v.parent
+    }
+    out
+}
+
+/// The text that both versions still had when the first of them branched, or none if they
+/// have no version in common. A version can change after others branched from it, so its own
+/// text can't be used.
+pub fn History.common_text(h: History, a: u32, b: u32) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let from_a: Vec<u32> = line_of(h, a)
+    let from_b: Vec<u32> = line_of(h, b)
+    for i in 0..from_a.len() {
+        for j in 0..from_b.len() {
+            if from_a[i] != from_b[j] { continue }
+            let first: Option<u32> = .None
+            let branches: Vec<u32> = []
+            if i > 0 { branches.push(from_a[i - 1]) }
+            if j > 0 { branches.push(from_b[j - 1]) }
+            for id in branches {
+                let .Some(v) = h.get(id) else { continue }
+                let .Some(n) = v.fork else { continue }
+                if first is .Some(f) && f <= n { continue }
+                first = .Some(n)
+            }
+            let .Some(n) = first else { return .Some(h.text(from_a[i])?) }
+            return .Some(std.sys.Fs.read_text(fork_file(h, n))?)
+        }
+    }
+    .None
+}
+
+priv fn set_live(mut h: History) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let list: List = h.list.clone()
+    list.live = .Some(true)
+    store(mut h, move list)?
+}
+
+// Takes over a list from before 1.2. A text of the note that is not the current version's
+// becomes a version of its own, so that no old version is written over.
+priv fn adopt(mut h: History, text: str, words: u64, now: std.time.DateTime) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if h.list.live == .Some(true) { return }
+    let known: bool = false
+    if h.list.current is .Some(id) && h.get(id).is_some() { known = h.text(id)? == text }
+    if !known { let _ = h.add("Working copy", text, words, now)? }
+    // Nothing has been changed since they were made, so each started from its parent's text.
+    let list: List = h.list.clone()
+    for i in 0..list.versions.len() {
+        let .Some(parent) = list.versions[i].parent else { continue }
+        if h.get(parent).is_none() { continue }
+        let id: u32 = list.versions[i].id
+        replace(h, fork_file(h, id), h.text(parent)?)?
+        list.versions[i].fork = .Some(id)
+    }
+    list.live = .Some(true)
+    store(mut h, move list)?
+}
+
+/// Writes the note's text to the current version. False if there was nothing to write.
+pub fn History.write_current(mut h: History, text: str, words: u64, now: std.time.DateTime) -> bool needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    if h.is_empty() { return false }
+    if h.list.live != .Some(true) {
+        adopt(mut h, text, words, now)?
+        return true
+    }
+    let .Some(id) = h.list.current else {
+        let _ = h.add("Working copy", text, words, now)?
+        return true
+    }
+    let .Some(version) = h.get(id) else { return false }
+    let old: Option<str> = try h.text(id)
+    if old is .Some(o) && o == text { return false }
+    replace(h, vault.util.join(h.folder, version.file), text)?
+    let list: List = h.list.clone()
+    for i in 0..list.versions.len() {
+        if list.versions[i].id == id {
+            list.versions[i].words = words
+            list.versions[i].saved = std.time.format_civil(now, TIME)
+        }
+    }
+    store(mut h, move list)?
+    true
+}
+
+priv fn insert(mut h: History, name: str, text: str, words: u64, now: std.time.DateTime, parent: Option<u32>, fork: Option<u32>, open: bool) -> u32 needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all(h.folder)?
     let id: u32 = next_id(h)
     let file: str = file_name(id, name)
@@ -174,12 +310,13 @@ pub fn History.add(mut h: History, name: str, text: str, words: u64, now: std.ti
     list.versions.push(Version {
         id,
         name: name.clone(),
-        parent: list.current,
+        parent,
         saved: std.time.format_civil(now, TIME),
         words,
         file,
+        fork,
     })
-    list.current = .Some(id)
+    if open { list.current = .Some(id) }
     match try store(mut h, move list) {
         .Ok(_) => {},
         .Err(e) => {
@@ -213,12 +350,17 @@ pub fn History.rename(mut h: History, id: u32, name: str) needs { std.sys.Fs } f
 /// Deletes a version. Those made from it then follow from its parent.
 pub fn History.delete(mut h: History, id: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
     let .Some(version) = h.get(id) else { return }
-    let list = List { current: h.list.current, versions: [] }
+    let list = List { current: h.list.current, versions: [], live: h.list.live }
+    let unused: Vec<u32> = []
+    if version.fork is .Some(n) { unused.push(n) }
     for v in h.list.versions {
         if v.id == id { continue }
         let kept: Version = v.clone()
         if kept.parent == .Some(id) {
             kept.parent = version.parent
+            // It now branches where the deleted one did.
+            if kept.fork is .Some(n) { unused.push(n) }
+            kept.fork = version.fork
         }
         list.versions.push(kept)
     }
@@ -227,6 +369,12 @@ pub fn History.delete(mut h: History, id: u32) needs { std.sys.Fs } fails { std.
     }
     store(mut h, move list)?
     std.sys.Fs.remove(vault.util.join(h.folder, version.file))?
+    for n in unused {
+        let used: bool = false
+        for v in h.list.versions { if v.fork == .Some(n) { used = true } }
+        // One that stays behind does no harm.
+        if !used { let _ = try std.sys.Fs.remove(fork_file(h, n)) }
+    }
 }
 
 // Replaces the list in one step, so there is a complete one at any moment.

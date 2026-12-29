@@ -36,6 +36,59 @@ test "versions: branch and come back" {
     }
 }
 
+test "versions: the current one is written, and the others stay" {
+    provide { std.sys.MemFs } {
+        let file: str = note("live")?
+        let history = History.open(file)?
+        assert(!history.write_current("text", 1, now())?)
+        assert(!std.sys.Fs.exists("/tmp/tempo-versions-live/.versions")?)
+        let a: u32 = history.create("A", "base", 1, now())?
+        std.test.assert_eq("base is made", history.get(1).is_some() && a == 2, true)
+        assert(!history.write_current("base", 1, now())?)
+        assert(history.write_current("base, a", 2, now())?)
+        let b: u32 = history.create("B", "base, a!", 2, now())?
+        assert(history.write_current("base, a!, b", 3, now())?)
+        let again = History.open(file)?
+        std.test.assert_eq("base", again.text(1)?, "base")
+        std.test.assert_eq("a", again.text(a)?, "base, a!")
+        std.test.assert_eq("b", again.text(b)?, "base, a!, b")
+        if again.get(b) is .Some(v) { std.test.assert_eq("words", v.words, 3) }
+        // Deleting A: B then branches where A did.
+        again.delete(a)?
+        std.test.assert_eq("fork", std.sys.Fs.read_text("/tmp/tempo-versions-live/.versions/essay.md/fork 2.md")?, "base")
+        assert(!std.sys.Fs.exists("/tmp/tempo-versions-live/.versions/essay.md/fork 3.md")?)
+        again.delete(b)?
+        assert(!std.sys.Fs.exists("/tmp/tempo-versions-live/.versions/essay.md/fork 2.md")?)
+    }
+}
+
+test "versions: a list from before 1.2 loses nothing" {
+    provide { std.sys.MemFs } {
+        let file: str = note("old")?
+        let history = History.open(file)?
+        let one: u32 = history.add("one", "1", 1, now())?
+        let two: u32 = history.add("two", "1 2", 2, now())?
+        // The note went on after version two.
+        assert(history.write_current("1 2 3", 3, now())?)
+        std.test.assert_eq("one", history.text(one)?, "1")
+        std.test.assert_eq("two", history.text(two)?, "1 2")
+        std.test.assert_eq("current", history.current(), .Some(3))
+        std.test.assert_eq("copy", history.text(3)?, "1 2 3")
+        std.test.assert_eq("fork", std.sys.Fs.read_text("/tmp/tempo-versions-old/.versions/essay.md/fork 3.md")?, "1 2")
+        // From now on it is written to.
+        assert(history.write_current("1 2 3 4", 4, now())?)
+        std.test.assert_eq("count", History.open(file)?.rows().len(), 3)
+
+        // The same text needs no copy.
+        let other: str = note("old-same")?
+        let same = History.open(other)?
+        let _ = same.add("one", "1", 1, now())?
+        let _ = same.write_current("1", 1, now())?
+        assert(same.write_current("1!", 1, now())?)
+        std.test.assert_eq("rows", same.rows().len(), 1)
+    }
+}
+
 test "versions: deleting keeps what followed" {
     provide { std.sys.MemFs } {
         let file: str = note("delete")?

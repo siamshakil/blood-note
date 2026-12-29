@@ -60,7 +60,7 @@ pub fn file_time(t: win.LocalTime) -> str {
 }
 
 /// Saves the note, writes the zip file next to it and shows it.
-pub fn App.zip_now(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
+pub fn App.zip_now(mut s: app.App) needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
     let .Some(z) = std.mem.take(mut s.zipping) else { return }
     s.dialog = .None
     s.focus = .Some(.Editor)

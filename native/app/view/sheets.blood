@@ -261,7 +261,6 @@ priv fn question(s: app.App, dialog: app.Dialog) -> Ask {
         .CloseTab { id } => Ask { title: "Save your changes?", message: "${tab_name(s, id)} has changes that are not saved.", buttons: ["Save", "Don't save", "Cancel"], answers: [.Save, .Discard, .Cancel] },
         .Quit => Ask { title: "Save before closing?", message: "Not saved yet:\n${s.quit_names()}", buttons: ["Save", "Don't save", "Cancel"], answers: [.Save, .Discard, .Cancel] },
         .DeleteVersion { id } => Ask { title: "Delete this version?", message: "${s.version_name(id)} is deleted for good. The note and other versions stay as they are.", buttons: ["Delete", "Cancel"], answers: [.Discard, .Cancel] },
-        .ContinueFrom { id } => Ask { title: "Keep the text you have now?", message: "${s.version_name(id)} replaces the text of the note, which is not saved as a version yet.", buttons: ["Save version first", "Replace", "Cancel"], answers: [.Save, .Discard, .Cancel] },
         // These three have dialogs of their own.
         .Zip | .NameVersion | .NameImage => Ask { title: "", message: "", buttons: [], answers: [] },
         .Changed { id, after: _ } => Ask { title: "The file has changed", message: "Another program changed ${tab_name(s, id)} after you opened it. Overwriting it loses those changes.", buttons: ["Save as…", "Overwrite", "Cancel"], answers: [.SaveAs, .Save, .Cancel] },

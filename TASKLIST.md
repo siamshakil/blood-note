@@ -6,8 +6,8 @@ impossible, write that under the task and stop; do not guess.
 
 | # | Task | Depends on | State |
 |---|---|---|---|
-| 1 | Versioning core | – | [ ] |
-| 3 | Merge versions | 1 | [ ] |
+| 1 | Versioning core | – | [x] |
+| 3 | Merge versions | 1 | [x] |
 | 2 | Versioning UI | 1 | [ ] |
 | 4 | Detach a version | 1, 2 | [ ] |
 | 5 | Lower bar buttons | – | [ ] |

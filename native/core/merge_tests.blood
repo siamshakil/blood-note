@@ -1,0 +1,35 @@
+namespace core.merge
+
+priv fn check(base: str, a: str, b: str, want: str, conflicts: u64) needs { std.test.Asserts } {
+    let m = three_way(base, a, b, "A", "B")
+    std.test.assert_eq("text", m.text, want)
+    std.test.assert_eq("conflicts", m.conflicts, conflicts)
+}
+
+test "merge: changes in other places are both kept" {
+    check("1\n2\n3\n4\n5\n", "one\n2\n3\n4\n5\n", "1\n2\n3\n4\nfive\n", "one\n2\n3\n4\nfive\n", 0)
+    // At the start and the end, and lines taken out.
+    check("1\n2\n3\n", "0\n1\n2\n3\n", "1\n2\n3\n4\n", "0\n1\n2\n3\n4\n", 0)
+    check("1\n2\n3\n4\n", "1\n3\n4\n", "1\n2\n3\nfour\n", "1\n3\nfour\n", 0)
+}
+
+test "merge: one side or the same change" {
+    check("1\n2\n", "1\n2\n", "1\nb\n", "1\nb\n", 0)
+    check("1\n2\n", "a\n2\n", "1\n2\n", "a\n2\n", 0)
+    check("1\n2\n3\n", "1\nx\n3\n", "1\nx\n3\n", "1\nx\n3\n", 0)
+    check("same", "same", "same", "same", 0)
+    check("", "", "", "", 0)
+}
+
+test "merge: a conflict keeps both" {
+    check("1\n2\n3\n", "1\na\n3\n", "1\nb\n3\n", "1\n<<<<<<< A\na\n=======\nb\n>>>>>>> B\n3\n", 1)
+    check("", "a", "b", "<<<<<<< A\na\n=======\nb\n>>>>>>> B", 1)
+    check("1\n2\n3\n4\n5", "a\n2\n3\n4\na", "b\n2\n3\n4\nb", "<<<<<<< A\na\n=======\nb\n>>>>>>> B\n2\n3\n4\n<<<<<<< A\na\n=======\nb\n>>>>>>> B", 2)
+    // Taken out here and changed there.
+    check("1\n2\n3\n", "1\n3\n", "1\nb\n3\n", "1\n<<<<<<< A\n=======\nb\n>>>>>>> B\n3\n", 1)
+}
+
+test "merge: without a last new line" {
+    check("x", "x\ny", "x", "x\ny", 0)
+    check("x\ny", "0\nx\ny", "x\ny\nz", "0\nx\ny\nz", 0)
+}

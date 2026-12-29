@@ -6,7 +6,7 @@ pub const VERSION_ROW: f32 = 26.0
 /// Both texts have the same place at this part of their height.
 pub const ANCHOR: f32 = 0.33333334
 const NEEDS_FILE: str = "Save this note first to keep versions of it."
-const NO_VERSIONS: str = "Save a version when you like how the note is. You can then change anything, compare, and come back."
+const NO_VERSIONS: str = "Make a version to try something. The note as it is now stays as Base, and you can go back to it at any time."
 const CHOOSE: str = "Choose a version to compare it with the note."
 
 /// A part of the text of two versions: removed or added.
@@ -36,6 +36,8 @@ pub struct Versions {
     pub selected: Option<u32> = .None
     /// The selected version is compared with this one, and not with the note.
     pub base: Option<u32> = .None
+    /// Those picked with Ctrl to be merged.
+    pub picked: Vec<u32> = []
     pub content: app.Content
     /// Shows the version's text, which cannot be changed.
     pub reader: editor.Editor
@@ -255,6 +257,105 @@ pub fn App.select_version(mut s: app.App, id: Option<u32>) needs { std.sys.Fs, s
     s.follow_version_row()
 }
 
+/// A click in the tree: selects, picks with Ctrl held, and opens at the second click.
+pub fn App.click_version(mut s: app.App, id: u32) needs { std.sys.Fs, std.sys.Clock, win.Desktop, editor.Measure } {
+    if s.ctrl {
+        s.version_clicked = .None
+        if std.mem.take(mut s.versions) is .Some(pane) {
+            // The selected one is the first of them.
+            if pane.picked.is_empty() && pane.selected is .Some(first) && first != id { pane.picked.push(first) }
+            let kept: Vec<u32> = []
+            for p in pane.picked { if p != id { kept.push(p) } }
+            if kept.len() == pane.picked.len() { kept.push(id) }
+            pane.picked = kept
+            s.versions = .Some(move pane)
+        }
+        s.focus = .Some(.VersionTree)
+        s.in_versions = true
+        return
+    }
+    if std.mem.take(mut s.versions) is .Some(pane) {
+        pane.picked = []
+        s.versions = .Some(move pane)
+    }
+    if s.version_clicked is .Some(last) && last.0 == id && s.now_ns < last.1 + 400000000 {
+        s.version_clicked = .None
+        s.open_version(id)
+        return
+    }
+    s.version_clicked = .Some((id, s.now_ns))
+    s.select_version(.Some(id))
+    s.focus = .Some(.VersionTree)
+    s.in_versions = true
+}
+
+/// Makes a new version with the changes of all picked ones, and opens it. It follows from
+/// the newest of them. The picked ones stay as they are.
+pub fn App.merge_versions(mut s: app.App) needs { std.sys.Fs, std.sys.Clock, win.Desktop, editor.Measure } {
+    if !settled_on_disk(mut s) { return }
+    s.update_versions()
+    if s.keep_version(s.active) is .Err(e) {
+        s.dialog = .Some(.Error { message: "Could not save the version you are in, so nothing was merged:\n$e" })
+        return
+    }
+    let .Some(pane) = std.mem.take(mut s.versions) else { return }
+    let ids: Vec<u32> = pane.picked.clone()
+    ids.sort()
+    if ids.len() < 2 {
+        s.versions = .Some(move pane)
+        s.notify("Pick two or more versions with Ctrl and a click")
+        return
+    }
+    let newest = ids[ids.len() - 1]
+    let failed = ""
+    let conflicts: u64 = 0
+    let made: Option<u32> = .None
+    if std.mem.take(mut pane.history) is .Some(history) {
+        try {
+            let text = history.text(newest)?
+            let name = if history.get(newest) is .Some(v) { v.name.clone() } else { "" }
+            for i in 0..ids.len() - 1 {
+                let other = if history.get(ids[i]) is .Some(v) { v.name.clone() } else { "" }
+                let .Some(common) = history.common_text(newest, ids[i])? else {
+                    failed = "$name and $other do not come from the same version."
+                    break
+                }
+                let result = core.merge.three_way(common, text, history.text(ids[i])?, name, other)
+                text = result.text.clone()
+                conflicts += result.conflicts
+                name = "$name + $other"
+            }
+            if failed.is_empty() {
+                let words = core.document.words_in_text(text)
+                made = .Some(history.add_merged("Merge $name", text, words, local_now(), newest)?)
+            }
+        } catch {
+            std.sys.IoError { kind, .. } => { failed = "Could not read or write a version: $kind" }
+            std.Malformed {..} => { failed = "A version is damaged." }
+        }
+        pane.history = .Some(move history)
+    }
+    if failed.is_empty() { pane.picked = [] }
+    s.versions = .Some(move pane)
+    if !failed.is_empty() {
+        s.dialog = .Some(.Error { message: "Nothing was merged.\n$failed" })
+        return
+    }
+    let .Some(id) = made else { return }
+    s.open_version(id)
+    if s.dialog.is_some() { return }
+    if conflicts == 0 {
+        s.notify("Merged. There are no conflicts")
+        return
+    }
+    let i = s.active
+    let at = s.tabs[i].doc.text.find("<<<<<<< ") ?? 0
+    s.tabs[i].ed.set_selection(at, at)
+    s.reveal(i, at)
+    let counted = if conflicts == 1 { "1 conflict" } else { "$conflicts conflicts" }
+    s.notify("Merged, with $counted to settle. Look for <<<<<<<")
+}
+
 /// Compares the selected version with another one, or with the note again.
 pub fn App.compare_with(mut s: app.App) needs { std.sys.Fs, std.sys.Clock } {
     let .Some(pane) = std.mem.take(mut s.versions) else { return }
@@ -314,6 +415,52 @@ pub fn App.version_step(mut s: app.App, down: bool) needs { std.sys.Fs, std.sys.
     s.select_version(.Some(rows[to].id))
 }
 
+/// Starts a new version: saves the note, then asks for the name.
+pub fn App.start_version(mut s: app.App) needs { std.sys.Fs, std.sys.Clock, win.Desktop } {
+    s.menu = .None
+    if !settled_on_disk(mut s) { return }
+    if s.versions.is_none() { s.toggle_versions() }
+    s.update_versions()
+    s.ask_version_name(.None)
+}
+
+// Saves the active note if it has to be. False if that failed or asks something first.
+priv fn settled_on_disk(mut s: app.App) -> bool needs { std.sys.Fs, std.sys.Clock, win.Desktop } {
+    let i = s.active
+    s.sync(i)
+    if s.tabs[i].doc.path.is_some() && !s.tabs[i].dirty() && !s.tabs[i].doc.changed_on_disk() { return true }
+    s.save(i, .Normal, .Stay)
+}
+
+priv fn local_now() -> std.time.DateTime needs { std.sys.Clock } {
+    std.time.local(std.sys.Clock.wall()) catch { std.sys.IoError {..} => { std.time.utc(std.sys.Clock.wall()) } }
+}
+
+/// Writes a note's text to its current version too. Notes without versions stay without.
+pub fn App.keep_version(mut s: app.App, i: u64) -> Result<(), str> needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(found) = s.tabs[i].doc.path else { return .Ok(()) }
+    let path = found.clone()
+    let failed = ""
+    try {
+        let history = vault.versions.History.open(path)?
+        let wrote = history.write_current(s.tabs[i].doc.text, s.tabs[i].doc.words(), local_now())?
+        if wrote && std.mem.take(mut s.versions) is .Some(pane) {
+            if pane.note == path {
+                let current = history.current()
+                let shown = pane.selected == current || pane.base == current
+                pane.history = .Some(move history)
+                if shown && i == s.active { load(mut s, mut pane) }
+            }
+            s.versions = .Some(move pane)
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => { failed = "$kind" }
+        std.Malformed {..} => { failed = "the versions are damaged" }
+        std.json.Bad {..} => { failed = "the list of versions is damaged" }
+    }
+    if failed.is_empty() { .Ok(()) } else { .Err(failed) }
+}
+
 /// Asks for the name of a new version, or for another name for one.
 pub fn App.ask_version_name(mut s: app.App, id: Option<u32>) {
     let .Some(pane) = s.versions else { return }
@@ -327,7 +474,7 @@ pub fn App.ask_version_name(mut s: app.App, id: Option<u32>) {
     s.focus = .Some(.VersionName)
 }
 
-/// Keeps the note as it is now. Without a name, it gets a number.
+/// Makes a version from the note as it is now. Without a name, it gets a number.
 priv fn save_version(mut s: app.App, name: str) -> Result<(), str> needs { std.sys.Fs, std.sys.Clock } {
     s.sync(s.active)
     let .Some(pane) = std.mem.take(mut s.versions) else { return .Ok(()) }
@@ -336,19 +483,20 @@ priv fn save_version(mut s: app.App, name: str) -> Result<(), str> needs { std.s
         return .Ok(())
     }
     let chosen = if name.is_empty() { history.next_name() } else { name.clone() }
-    let at = std.time.local(std.sys.Clock.wall()) catch { std.sys.IoError {..} => { std.time.utc(std.sys.Clock.wall()) } }
+    let at = local_now()
     let failed = ""
     let id: u32 = 0
     try {
-        id = history.add(chosen, s.tabs[s.active].doc.text, s.tabs[s.active].doc.words(), at)?
+        id = history.create(chosen, s.tabs[s.active].doc.text, s.tabs[s.active].doc.words(), at)?
     } catch {
         std.sys.IoError { kind, .. } => { failed = "$kind" }
+        std.Malformed {..} => { failed = "the versions are damaged" }
     }
     pane.history = .Some(move history)
     pane.base = .None
     s.versions = .Some(move pane)
     if !failed.is_empty() { return .Err(failed) }
-    s.notify("Saved as $chosen")
+    s.notify("Now writing in $chosen")
     s.select_version(.Some(id))
     .Ok(())
 }
@@ -386,44 +534,10 @@ pub fn App.name_version(mut s: app.App) needs { std.sys.Fs, std.sys.Clock } {
     }
 }
 
-/// Makes a version the text of the note. Asks first if the text now is in no version.
-pub fn App.ask_to_continue(mut s: app.App) needs { std.sys.Fs, std.sys.Clock, editor.Measure } {
-    s.sync(s.active)
-    let .Some(pane) = s.versions else { return }
-    let .Some(id) = pane.selected else { return }
-    let .Some(history) = pane.history else { return }
-    let text: str = s.tabs[s.active].doc.text.clone()
-    if core.trim(text).is_empty() || history.has(text) {
-        s.continue_from(id)
-    } else {
-        s.dialog = .Some(.ContinueFrom { id })
-    }
-}
-
-/// `save_first` keeps the text of the note as a version before it is replaced.
-pub fn App.answer_continue(mut s: app.App, id: u32, save_first: bool) needs { std.sys.Fs, std.sys.Clock, editor.Measure } {
-    if save_first {
-        if save_version(mut s, "") is .Err(e) {
-            s.dialog = .Some(.Error { message: "Could not save a version, so nothing was changed:\n$e" })
-            return
-        }
-    }
-    s.continue_from(id)
-}
-
-pub fn App.continue_from(mut s: app.App, id: u32) needs { std.sys.Fs, std.sys.Clock, editor.Measure } {
-    s.sync(s.active)
-    let name = s.version_name(id)
-    let .Some(pane) = std.mem.take(mut s.versions) else { return }
-    let text = match move version_text_of(pane, id) {
-        .Ok(t) => t,
-        .Err(e) => {
-            s.versions = .Some(move pane)
-            s.dialog = .Some(.Error { message: e.clone() })
-            return
-        }
-    }
+// Makes another version the current one in the list. Returns what went wrong.
+priv fn point_to(mut s: app.App, id: u32) -> str needs { std.sys.Fs } {
     let failed = ""
+    let .Some(pane) = std.mem.take(mut s.versions) else { return failed }
     if std.mem.take(mut pane.history) is .Some(history) {
         try {
             history.set_current(id)?
@@ -432,28 +546,99 @@ pub fn App.continue_from(mut s: app.App, id: u32) needs { std.sys.Fs, std.sys.Cl
         }
         pane.history = .Some(move history)
     }
-    pane.base = .None
     s.versions = .Some(move pane)
+    failed
+}
+
+priv fn set_whole_text(mut s: app.App, i: u64, text: str) {
+    let len = s.tabs[i].ed.len()
+    s.tabs[i].ed.replace(core.TextRange { start: 0, end: len }, text)
+    s.typed_in(i)
+    s.sync(i)
+}
+
+priv fn current_version(s: app.App) -> Option<u32> {
+    if s.versions is .Some(pane) && pane.history is .Some(history) { return history.current() }
+    .None
+}
+
+pub fn App.open_selected_version(mut s: app.App) needs { std.sys.Fs, std.sys.Clock, win.Desktop, editor.Measure } {
+    if s.versions is .Some(pane) && pane.selected is .Some(id) { s.open_version(id) }
+}
+
+/// Goes on in another version: the note gets its text, and saving now writes to it. What was
+/// written so far is saved in the version that is left.
+pub fn App.open_version(mut s: app.App, id: u32) needs { std.sys.Fs, std.sys.Clock, win.Desktop, editor.Measure } {
+    if !settled_on_disk(mut s) { return }
+    s.update_versions()
+    let i = s.active
+    if s.keep_version(i) is .Err(e) {
+        s.dialog = .Some(.Error { message: "Could not save the version you are in, so nothing was changed:\n$e" })
+        return
+    }
+    let name = s.version_name(id)
+    let before = current_version(s)
+    if before == .Some(id) {
+        s.notify("$name is open already")
+        s.select_version(.Some(id))
+        s.focus = .Some(.Editor)
+        return
+    }
+    let .Some(pane) = s.versions else { return }
+    let path = pane.note.clone()
+    let text = match move version_text_of(pane, id) {
+        .Ok(t) => t,
+        .Err(e) => {
+            s.dialog = .Some(.Error { message: e.clone() })
+            return
+        }
+    }
+    let failed = point_to(mut s, id)
+    let old: str = s.tabs[i].doc.text.clone()
+    if failed.is_empty() && old != text {
+        let at = core.diff.Diff.new(text, old).map(s.tabs[i].ed.caret(), true)
+        set_whole_text(mut s, i, text)
+        try {
+            s.write_doc(i, path)?
+        } catch {
+            core.document.Error { message } => { failed = "Could not save $path:\n$message" }
+        }
+        if failed.is_empty() {
+            let to = s.tabs[i].ed.floor(at)
+            s.tabs[i].ed.set_selection(to, to)
+            // Undo would bring the text of the other version into this one.
+            s.tabs[i].ed.clear_history()
+            s.reveal(i, to)
+        } else {
+            set_whole_text(mut s, i, old)
+            if before is .Some(b) { let _ = point_to(mut s, b) }
+        }
+        s.tabs[i].auto = app.Auto {}
+        s.changes += 1
+    }
     if !failed.is_empty() {
         s.dialog = .Some(.Error { message: failed })
         return
     }
-    let i = s.active
-    let old: str = s.tabs[i].doc.text.clone()
-    if old != text {
-        // One replacement, so that one undo brings the old text back.
-        let at = core.diff.Diff.new(text, old).map(s.tabs[i].ed.caret(), true)
-        let len = s.tabs[i].ed.len()
-        s.tabs[i].ed.replace(core.TextRange { start: 0, end: len }, text)
-        let to = s.tabs[i].ed.floor(at)
-        s.tabs[i].ed.set_selection(to, to)
-        s.typed_in(i)
-        s.sync(i)
-        s.reveal(i, to)
+    if std.mem.take(mut s.versions) is .Some(open) {
+        open.base = .None
+        s.versions = .Some(move open)
     }
     s.focus = .Some(.Editor)
-    s.notify("Continuing from $name")
+    s.notify("Now writing in $name")
     s.select_version(.Some(id))
+}
+
+/// Asks before a version is deleted. The one that is open stays, unless it is the only one.
+pub fn App.ask_to_delete_version(mut s: app.App) {
+    let .Some(pane) = s.versions else { return }
+    let .Some(id) = pane.selected else { return }
+    let .Some(history) = pane.history else { return }
+    if history.current() == .Some(id) && history.rows().len() > 1 {
+        s.notify("This version is open. Open another one first")
+        return
+    }
+    s.dialog = .Some(.DeleteVersion { id })
 }
 
 pub fn App.delete_version(mut s: app.App, id: u32) needs { std.sys.Fs, std.sys.Clock } {
@@ -472,6 +657,7 @@ pub fn App.delete_version(mut s: app.App, id: u32) needs { std.sys.Fs, std.sys.C
         pane.history = .Some(move history)
     }
     if pane.base == .Some(id) { pane.base = .None }
+    pane.picked = []
     s.versions = .Some(move pane)
     if !failed.is_empty() { s.dialog = .Some(.Error { message: failed }) }
     s.select_version(next)

@@ -83,7 +83,7 @@ test "zen_mode_hides_the_bars_until_the_mouse_reaches_them" {
 }
 
 // The mouse at this height, in a window at 100 % scaling.
-priv fn look(mut s: app.App, y: i32) needs { win.Desktop, win.Control, std.sys.Fs } {
+priv fn look(mut s: app.App, y: i32) needs { win.Desktop, win.Control, std.sys.Fs, std.sys.Clock } {
     win.Control.put_pointer(.Some(win.Pointer { x: 450i32, y, width: 900i32, height: 700i32, dpi: 96u32, over: true }))
     let _ = s.watch_pointer()
 }

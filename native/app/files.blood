@@ -44,14 +44,15 @@ pub fn App.open_path(mut s: app.App, path: str) needs { std.sys.Fs } {
     }
 }
 
-// Writes a document to `path` in the safest way there is.
-pub fn App.write_doc(mut s: app.App, i: u64, path: str) needs { std.sys.Fs, win.Desktop } fails { core.document.Error } {
+// Writes a document to `path` in the safest way there is, and to its current version.
+pub fn App.write_doc(mut s: app.App, i: u64, path: str) needs { std.sys.Fs, win.Desktop, std.sys.Clock } fails { core.document.Error } {
     s.tabs[i].doc.save_with(path, { temp, target =>
         (try win.Desktop.replace_file(temp, target)).is_ok()
     })?
+    if s.keep_version(i) is .Err(e) { s.notify("The note is saved, but not in its version: $e") }
 }
 
-priv fn save_to(mut s: app.App, i: u64, path: str) -> bool needs { std.sys.Fs, win.Desktop } {
+priv fn save_to(mut s: app.App, i: u64, path: str) -> bool needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
     if tab_with(s, path) is .Some(other) && other != i {
         s.dialog = .Some(.Error { message: "$path is open in another tab. Close that tab first, or choose another name." })
         return false
@@ -82,7 +83,7 @@ pub enum How {
 }
 
 /// False if the document was not saved: cancelled, failed, or first has to ask.
-pub fn App.save(mut s: app.App, i: u64, how: app.How, after: app.After) -> bool needs { std.sys.Fs, win.Desktop } {
+pub fn App.save(mut s: app.App, i: u64, how: app.How, after: app.After) -> bool needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
     s.sync(i)
     let id = s.tabs[i].doc.id
     let old: Option<str> = .None
@@ -108,7 +109,7 @@ pub fn App.save(mut s: app.App, i: u64, how: app.How, after: app.After) -> bool 
     save_to(mut s, i, path)
 }
 
-pub fn App.open_dialog(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
+pub fn App.open_dialog(mut s: app.App) needs { win.Desktop, std.sys.Fs } {
     let folder: Option<str> = .None
     if s.tabs[s.active].doc.path is .Some(p) && vault.util.parent(p) is .Some(dir) { folder = .Some(dir) }
     let chosen: Vec<str> = []
@@ -122,7 +123,7 @@ pub fn App.open_dialog(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
     for path in chosen { s.open_path(path) }
 }
 
-pub fn App.request_close(mut s: app.App, id: u64) needs { std.sys.Fs, win.Desktop } {
+pub fn App.request_close(mut s: app.App, id: u64) needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
     let .Some(i) = s.index_of(id) else { return }
     s.sync(i)
     let _ = s.autosave_now(i)
@@ -134,7 +135,7 @@ pub fn App.request_close(mut s: app.App, id: u64) needs { std.sys.Fs, win.Deskto
 }
 
 /// The window was asked to close. Returns true if it may.
-pub fn App.may_quit(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop } {
+pub fn App.may_quit(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
     s.sync_all()
     s.autosave_all()
     for i in 0..s.tabs.len() {
@@ -187,7 +188,6 @@ pub fn App.answer(mut s: app.App, answer: app.Answer) needs { std.sys.Fs, win.De
         .Zip => s.zipping = .None
         .NameVersion => {}
         .NameImage => {}
-        .ContinueFrom { id } => s.answer_continue(id, answer == .Save)
         .DeleteVersion { id } => s.delete_version(id)
         .Quit => {
             if answer != .Discard {
