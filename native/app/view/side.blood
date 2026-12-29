@@ -165,8 +165,8 @@ priv fn version_tools(s: app.App, mut out: Vec<app.Item>, pane: app.Versions, bo
             words_at(mut out, rect(x, row, w, 17.0), text, 12.5, .Text, 1u8, false)
             x += w + 6.0
         }
-        small(mut out, rect(body.x + body.w - 60.0, row - 3.0, 26.0, 24.0), ICON_DOWN, "Next change", "Next change (F8)", .NextChange)
-        small(mut out, rect(body.x + body.w - 30.0, row - 3.0, 26.0, 24.0), ICON_UP, "Previous change", "Previous change (Shift+F8)", .PreviousChange)
+        small(mut out, rect(body.x + body.w - 60.0, row - 3.0, 26.0, 24.0), ICON_DOWN, "Next change", s.tip("Next change", "next-change"), .NextChange)
+        small(mut out, rect(body.x + body.w - 30.0, row - 3.0, 26.0, 24.0), ICON_UP, "Previous change", s.tip("Previous change", "previous-change"), .PreviousChange)
     }
     if pane.base is .Some(base) && pane.selected is .Some(id) {
         words_at(mut out, rect(x + 4.0, row, std.f32.max(body.x + body.w - 68.0 - x, 0.0), 18.0), "${s.version_name(base)} → ${s.version_name(id)}", 12.5, .Muted, 0u8, false)

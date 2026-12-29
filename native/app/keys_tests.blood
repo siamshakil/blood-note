@@ -1,0 +1,80 @@
+namespace app
+
+priv fn key_does(s: app.App, text: str) -> str {
+    let .Some(k) = parse_key(text) else { return "no key" }
+    for b in s.bindings_now() { if b.key is .Some(own) && own.0 == k.0 && own.1 == k.1 { return b.id.clone() } }
+    ""
+}
+
+priv fn take(mut s: app.App, text: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    if parse_key(text) is .Some(k) { send(mut s, .TakeKey { key: k.0, mods: k.1 }) }
+}
+
+test "every usual shortcut can be written and read, and is there once" {
+    let seen: Set<str> = []
+    let ids: Set<str> = []
+    for b in bindings() {
+        assert ids.insert(b.id.clone())
+        let .Some(k) = b.key else { continue }
+        let text = key_text(k.0, k.1)
+        assert parse_key(text) == .Some(k)
+        assert seen.insert(text)
+    }
+    assert parse_key("S").is_none() && parse_key("Shift+S").is_none() && parse_key("F11").is_none() && parse_key("").is_none()
+}
+
+test "shortcuts are changed in the settings" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        send(mut s, .Show { menu: .Shortcuts })
+        click(mut s, "Shortcut: Save")
+        assert shows(s, "Esc to cancel, Backspace for no shortcut")
+        take(mut s, "Ctrl+K")
+        assert s.capturing.is_none() && s.menu == .Shortcuts
+        assert key_does(s, "Ctrl+K") == "save" && key_does(s, "Ctrl+S") == ""
+
+        // One that is in use is only taken when asked.
+        click(mut s, "Shortcut: Save")
+        take(mut s, "Ctrl+O")
+        assert shows(s, "Ctrl+O is used by: Open")
+        assert key_does(s, "Ctrl+O") == "open"
+        click(mut s, "Use it here")
+        assert key_does(s, "Ctrl+O") == "save" && s.key_for("open") == ""
+
+        // Those for editing are refused, and Esc leaves all as it was.
+        click(mut s, "Shortcut: Save")
+        take(mut s, "Ctrl+C")
+        assert s.capturing.is_some() && s.key_note.starts_with("Ctrl+C is for editing")
+        send(mut s, .Escape)
+        assert s.capturing.is_none() && s.menu == .Shortcuts && s.key_for("save") == "Ctrl+O"
+
+        // Saved and read again. The usual key needs no place in the settings.
+        let again = parse_settings(std.json.encode(s.settings))
+        assert again.keys.len() == 2
+        click(mut s, "Shortcut: Save")
+        take(mut s, "Ctrl+S")
+        assert s.settings.keys.len() == 1
+
+        // Further down in the list.
+        assert labelled(s, "Shortcut: Versions").is_none()
+        s.handle(.ScrollKeys { rows: 10 })
+        click(mut s, "Shortcut: Versions")
+        send(mut s, .DropKey)
+        assert s.key_for("versions") == "" && s.tip("Versions", "versions") == "Versions"
+        click(mut s, "Shortcut: Calculate")
+        send(mut s, .DropKey)
+        assert s.tip("Calculate", "calc") == "Calculate (Ctrl+Shift+C)"
+        click(mut s, "Reset all")
+        assert s.settings.keys.is_empty() && s.key_for("versions") == "F6"
+    }
+}
+
+test "odd shortcuts in the settings are ignored" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        s.settings.keys = parse_settings("{\"keys\": [{\"id\": \"save\", \"key\": \"Hyper+9\"}, {\"id\": \"nothing\", \"key\": \"Ctrl+K\"}]}").keys
+        assert s.settings.keys.len() == 2
+        assert s.key_for("save") == "Ctrl+S" && key_does(s, "Ctrl+K") == ""
+        assert parse_settings("{}").keys.is_empty()
+    }
+}

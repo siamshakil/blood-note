@@ -15,8 +15,26 @@ impossible, write that under the task and stop; do not guess.
 | 7 | Scratchpad | – | [x] |
 | 8 | Outline | – | [x] |
 | 9 | Code block look | – | [x] |
-| 10 | Custom shortcuts | 5, 8 | [ ] |
+| 10 | Custom shortcuts | 5, 8 | [x] |
 | 11 | Release 1.2.0 | all | [ ] |
+
+## Where this stands
+
+Tasks 1 to 10 are written, and every automated test passes. The boxes inside each task are not
+ticked: use them as the list for checking by hand. Seen in the real window so far: code blocks
+in the Sky theme, the outline, the versions pane, opening another version of a 1.1.1 note, and
+choosing shortcuts.
+
+Still to do, in this order:
+
+1. **Check by hand** what was not seen yet: merge, detach, swap panes, the scratchpad at the
+   start, decimals; code blocks in the other themes; a window 500 px wide; a 5000 line code block.
+2. **Known limits**, only to be changed if the user asks: merging works by whole lines, so two
+   changes in one long paragraph are a conflict. The outline has levels 1 to 3, like the editor.
+   The version name in the bottom bar is hidden in a narrow window.
+3. **Manual:** `HOW_TO_USE.md` has the new versions section. Add the buttons, decimal places,
+   scratchpad, outline, code blocks and choosing shortcuts, and `PRD.md`.
+4. **Task 11.**
 
 ## Rules for every task
 

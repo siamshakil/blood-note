@@ -71,6 +71,7 @@ pub enum Menu {
     View
     Settings
     Decimals
+    Shortcuts
     Mode
     Words
     Appearance
@@ -184,6 +185,12 @@ pub enum Command {
     /// None for the usual way.
     Decimals { places: Option<u64> }
     ToggleScratchpad
+    /// Waits for a key for this shortcut.
+    PickKey { id: str }
+    TakeKey { key: ui.KeyIn, mods: ui.Mods }
+    DropKey
+    ReplaceKey
+    ResetKeys
     OpenScratchpad
     /// Search across notes.
     Hunt
@@ -261,6 +268,7 @@ pub enum Msg {
     ScrollFonts { rows: i64 }
     ScrollTree { rows: i64 }
     ScrollOutline { rows: i64 }
+    ScrollKeys { rows: i64 }
     ScrollHunt { rows: i64 }
     ScrollVersions { rows: i64 }
     /// What the mouse and keyboard do in a version's text.
@@ -379,6 +387,12 @@ pub struct App {
     pub in_tree: bool = false
     pub hunt: app.Hunting = app.Hunting {}
     pub outline: app.Outline = app.Outline {}
+    /// The shortcut that waits for a key, what is wrong with the last one, and that key with
+    /// the shortcut that has it.
+    pub capturing: Option<str> = .None
+    pub key_note: str = ""
+    pub key_taken: Option<(str, str)> = .None
+    pub keys_first: u64 = 0
     pub hover: Option<(u64, u64)> = .None
     pub mouse_x: f32 = 0.0
     pub mouse_y: f32 = 0.0

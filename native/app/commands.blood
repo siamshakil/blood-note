@@ -24,44 +24,6 @@ priv fn alt(c: u32, move command: app.Command) -> app.Shortcut {
     app.Shortcut { key: ui.KeyIn.Char { ch: c }, mods: ui.Mods { opt: true }, command }
 }
 
-/// Every shortcut. F11 (full screen) is handled by the window itself.
-pub fn shortcuts() -> Vec<app.Shortcut> {
-    let out: Vec<app.Shortcut> = []
-    out.push(ctrl_shift('s', .SaveAs))
-    out.push(ctrl('s', .Save))
-    out.push(ctrl('n', .New))
-    out.push(ctrl('t', .New))
-    out.push(ctrl('o', .Open))
-    out.push(app.Shortcut { key: .Tab, mods: ui.Mods { cmd: true, shift: true }, command: .PreviousTab })
-    out.push(app.Shortcut { key: .Tab, mods: ui.Mods { cmd: true }, command: .NextTab })
-    out.push(app.Shortcut { key: ui.KeyIn.F { n: 5u8 }, mods: ui.Mods { shift: true }, command: .ResetTimer })
-    out.push(plain(ui.KeyIn.F { n: 5u8 }, .ToggleTimer))
-    out.push(plain(ui.KeyIn.F { n: 12u8 }, .Zen))
-    out.push(ctrl_shift('z', .Zen))
-    out.push(ctrl('p', .LogTime))
-    out.push(ctrl(';', .InsertDate))
-    out.push(plain(ui.KeyIn.F { n: 9u8 }, .Calc))
-    out.push(ctrl_shift('c', .Calc))
-    out.push(alt('h', .Stacked))
-    out.push(alt('v', .SideBySide))
-    out.push(alt('p', .Pin))
-    out.push(ctrl('l', .LineNumbers))
-    out.push(plain(.F { n: 6u8 }, .ToggleVersions))
-    out.push(plain(.F { n: 8u8 }, .NextChange))
-    out.push(app.Shortcut { key: .F { n: 8u8 }, mods: ui.Mods { shift: true }, command: .PreviousChange })
-    out.push(ctrl('e', .ToggleTree))
-    out.push(ctrl_shift('o', .ToggleOutline))
-    out.push(alt('z', .Wrap))
-    out.push(ctrl_shift('f', .Hunt))
-    out.push(ctrl('f', .Find))
-    out.push(ctrl('h', .Find))
-    out.push(app.Shortcut { key: ui.KeyIn.F { n: 3u8 }, mods: ui.Mods { shift: true }, command: .FindPrevious })
-    out.push(plain(ui.KeyIn.F { n: 3u8 }, .FindNext))
-    out.push(ctrl('w', .CloseActive))
-    out.push(plain(.Escape, .Escape))
-    out
-}
-
 priv fn length_of(mut s: app.App) {
     if core.timer.parse_length(s.length_text) is .Some(seconds) {
         if s.timer.mode() == .CountDown {
@@ -84,6 +46,13 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         return
     }
     if s.renaming.is_some() && !(command is .Escape) && !(command is .RenameCommit) { s.rename_commit() }
+    // Anything else than a key ends the choice of one.
+    if s.capturing.is_some() && !(command is .PickKey) && !(command is .TakeKey) && !(command is .DropKey) && !(command is .ReplaceKey) {
+        s.capturing = .None
+        s.key_note = ""
+        s.key_taken = .None
+        if command is .Escape { return }
+    }
     if !(command is .SelectVersion) { s.version_clicked = .None }
     match move command {
         .New => {
@@ -298,8 +267,17 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
             s.settings.decimals = places
             s.menu = .None
             s.focus = .Some(.Editor)
-            if vault.calc.is_needed(s.tabs[s.active].doc.text) { s.notify("Used from the next calculation on (F9)") }
+            if vault.calc.is_needed(s.tabs[s.active].doc.text) { s.notify(s.tip("Used from the next calculation on", "calc")) }
         }
+        .PickKey { id } => {
+            s.capturing = .Some(id.clone())
+            s.key_note = ""
+            s.key_taken = .None
+        }
+        .TakeKey { key, mods } => s.take_key(key, mods)
+        .DropKey => s.drop_key()
+        .ReplaceKey => s.replace_key()
+        .ResetKeys => s.settings.keys = []
         .ToggleScratchpad => s.toggle_scratchpad()
         .OpenScratchpad => s.open_scratchpad()
         .Hunt => s.open_hunt()

@@ -1,0 +1,243 @@
+namespace app
+
+// The keyboard shortcuts, and choosing other keys for them.
+
+/// Something that can have a shortcut. The id is what the settings keep.
+pub struct Binding {
+    pub id: str
+    pub name: str
+    pub key: Option<(ui.KeyIn, ui.Mods)>
+    pub command: app.Command
+}
+
+/// Another key than the usual one, such as `Ctrl+Shift+K`, or no key if it is empty.
+@derive(Eq, std.Json)
+pub struct KeyChange {
+    pub id: str
+    pub key: str
+}
+
+priv fn shifted(n: u8, move command: app.Command) -> app.Shortcut {
+    app.Shortcut { key: ui.KeyIn.F { n }, mods: ui.Mods { shift: true }, command }
+}
+
+priv fn bound(id: str, name: str, move s: app.Shortcut) -> app.Binding {
+    app.Binding { id: id.clone(), name: name.clone(), key: .Some((s.key, s.mods)), command: s.command.clone() }
+}
+
+/// Everything that can have a shortcut, with its usual one.
+pub fn bindings() -> Vec<app.Binding> {
+    let out: Vec<app.Binding> = []
+    out.push(bound("save-as", "Save as", ctrl_shift('s', .SaveAs)))
+    out.push(bound("save", "Save", ctrl('s', .Save)))
+    out.push(bound("new", "New", ctrl('n', .New)))
+    out.push(bound("new-2", "New, second key", ctrl('t', .New)))
+    out.push(bound("open", "Open", ctrl('o', .Open)))
+    out.push(bound("close", "Close the note", ctrl('w', .CloseActive)))
+    out.push(bound("previous-tab", "Previous note", app.Shortcut { key: .Tab, mods: ui.Mods { cmd: true, shift: true }, command: .PreviousTab }))
+    out.push(bound("next-tab", "Next note", app.Shortcut { key: .Tab, mods: ui.Mods { cmd: true }, command: .NextTab }))
+    out.push(bound("find", "Find and replace", ctrl('f', .Find)))
+    out.push(bound("find-2", "Find and replace, second key", ctrl('h', .Find)))
+    out.push(bound("find-next", "Next match", plain(ui.KeyIn.F { n: 3u8 }, .FindNext)))
+    out.push(bound("find-previous", "Previous match", shifted(3u8, .FindPrevious)))
+    out.push(bound("hunt", "Search notes", ctrl_shift('f', .Hunt)))
+    out.push(bound("tree", "File tree", ctrl('e', .ToggleTree)))
+    out.push(bound("outline", "Outline", ctrl_shift('o', .ToggleOutline)))
+    out.push(bound("calc", "Calculate", plain(ui.KeyIn.F { n: 9u8 }, .Calc)))
+    out.push(bound("calc-2", "Calculate, second key", ctrl_shift('c', .Calc)))
+    out.push(app.Binding { id: "clear", name: "Clear results", key: .None, command: .ClearResults })
+    out.push(bound("versions", "Versions", plain(ui.KeyIn.F { n: 6u8 }, .ToggleVersions)))
+    out.push(app.Binding { id: "new-version", name: "New version", key: .None, command: .SaveVersion })
+    out.push(bound("next-change", "Next change", plain(ui.KeyIn.F { n: 8u8 }, .NextChange)))
+    out.push(bound("previous-change", "Previous change", shifted(8u8, .PreviousChange)))
+    out.push(bound("side", "Side by side", alt('v', .SideBySide)))
+    out.push(bound("stacked", "Stacked", alt('h', .Stacked)))
+    out.push(app.Binding { id: "swap", name: "Swap panes", key: .None, command: .SwapPanes })
+    out.push(bound("pin", "Pin on top", alt('p', .Pin)))
+    out.push(bound("zen", "Zen mode", plain(ui.KeyIn.F { n: 12u8 }, .Zen)))
+    out.push(bound("zen-2", "Zen mode, second key", ctrl_shift('z', .Zen)))
+    out.push(bound("wrap", "Wrap lines", alt('z', .Wrap)))
+    out.push(bound("numbers", "Line numbers", ctrl('l', .LineNumbers)))
+    out.push(bound("timer", "Start or pause the timer", plain(ui.KeyIn.F { n: 5u8 }, .ToggleTimer)))
+    out.push(bound("reset-timer", "Reset the timer", shifted(5u8, .ResetTimer)))
+    out.push(bound("log-time", "Log time", ctrl('p', .LogTime)))
+    out.push(bound("date", "Insert the date", ctrl(';', .InsertDate)))
+    out.push(app.Binding { id: "scratchpad", name: "Open scratchpad", key: .None, command: .OpenScratchpad })
+    out
+}
+
+/// The usual shortcuts. F11 (full screen) is handled by the window itself.
+pub fn shortcuts() -> Vec<app.Shortcut> { keyed(bindings()) }
+
+// Esc always does the same.
+priv fn keyed(all: Vec<app.Binding>) -> Vec<app.Shortcut> {
+    let out: Vec<app.Shortcut> = []
+    for b in all {
+        if b.key is .Some(k) { out.push(app.Shortcut { key: k.0, mods: k.1, command: b.command.clone() }) }
+    }
+    out.push(plain(.Escape, .Escape))
+    out
+}
+
+/// The shortcuts with the keys that were chosen.
+pub fn App.bindings_now(s: app.App) -> Vec<app.Binding> {
+    let out = bindings()
+    for i in 0..out.len() {
+        for change in s.settings.keys {
+            if change.id != out[i].id { continue }
+            if change.key.is_empty() {
+                out[i].key = .None
+            } else if parse_key(change.key) is .Some(k) {
+                out[i].key = .Some(k)
+            }
+        }
+    }
+    out
+}
+
+pub fn App.shortcuts_now(s: app.App) -> Vec<app.Shortcut> { keyed(s.bindings_now()) }
+
+/// Such as `Ctrl+Shift+F`.
+pub fn key_text(key: ui.KeyIn, mods: ui.Mods) -> str {
+    let out = ""
+    if mods.cmd { out.push("Ctrl+") }
+    if mods.opt { out.push("Alt+") }
+    if mods.shift { out.push("Shift+") }
+    match key {
+        .F { n } => out.push("F$n")
+        .Tab => out.push("Tab")
+        .Char { ch } => out.push(std.text.upper(std.text.from_scalar(std.text.Char(ch))))
+        _ => return ""
+    }
+    out
+}
+
+/// The other way around, only for keys that may be a shortcut.
+pub fn parse_key(text: str) -> Option<(ui.KeyIn, ui.Mods)> {
+    if text.is_empty() { return .None }
+    for k in possible_keys() {
+        if key_text(k.0, k.1) == text { return .Some(k) }
+    }
+    .None
+}
+
+const LETTERS: str = "abcdefghijklmnopqrstuvwxyz"
+const SIGNS: str = "0123456789;,./-=[]'"
+
+/// All that can be chosen: no keys that write text, and not F11 or Alt+F4, which Windows and
+/// the window need.
+pub fn possible_keys() -> Vec<(ui.KeyIn, ui.Mods)> {
+    let out: Vec<(ui.KeyIn, ui.Mods)> = []
+    for n in 1..13u64 {
+        if n == 11 { continue }
+        let key = ui.KeyIn.F { n: n.to_u8() }
+        for mods in [ui.Mods {}, ui.Mods { shift: true }, ui.Mods { cmd: true }, ui.Mods { cmd: true, shift: true }] { out.push((key, mods)) }
+    }
+    out.push((ui.KeyIn.Tab, ui.Mods { cmd: true }))
+    out.push((ui.KeyIn.Tab, ui.Mods { cmd: true, shift: true }))
+    for i in 0..LETTERS.len() {
+        let key = ui.KeyIn.Char { ch: LETTERS.byte(i).to_u32() }
+        for mods in [ui.Mods { cmd: true }, ui.Mods { cmd: true, shift: true }, ui.Mods { opt: true }] { out.push((key, mods)) }
+    }
+    for i in 0..SIGNS.len() {
+        let key = ui.KeyIn.Char { ch: SIGNS.byte(i).to_u32() }
+        for mods in [ui.Mods { cmd: true }, ui.Mods { opt: true }] { out.push((key, mods)) }
+    }
+    out
+}
+
+// Select all, copy, cut, paste, undo and redo.
+priv fn is_reserved(key: ui.KeyIn, mods: ui.Mods) -> bool {
+    let .Char { ch } = key else { return false }
+    mods.cmd && !mods.shift && !mods.opt && (ch == 'a' || ch == 'c' || ch == 'x' || ch == 'v' || ch == 'z' || ch == 'y')
+}
+
+// Keeps only what differs from the usual keys.
+priv fn set_key(mut s: app.App, id: str, key: str) {
+    let kept: Vec<app.KeyChange> = []
+    for change in s.settings.keys { if change.id != id { kept.push(change.clone()) } }
+    let usual = ""
+    for b in bindings() {
+        if b.id == id && b.key is .Some(k) { usual = key_text(k.0, k.1) }
+    }
+    if key != usual { kept.push(app.KeyChange { id: id.clone(), key: key.clone() }) }
+    s.settings.keys = kept
+}
+
+priv fn end_capture(mut s: app.App) {
+    s.capturing = .None
+    s.key_note = ""
+    s.key_taken = .None
+}
+
+/// A key was pressed for the chosen shortcut.
+pub fn App.take_key(mut s: app.App, key: ui.KeyIn, mods: ui.Mods) {
+    let .Some(found) = s.capturing else { return }
+    let id = found.clone()
+    let text = key_text(key, mods)
+    s.key_taken = .None
+    if is_reserved(key, mods) {
+        s.key_note = "$text is for editing text. Press another one."
+        return
+    }
+    for b in s.bindings_now() {
+        if b.id == id { continue }
+        if b.key is .Some(k) && k.0 == key && k.1 == mods {
+            s.key_note = "$text is used by: ${b.name}"
+            s.key_taken = .Some((text, b.id.clone()))
+            return
+        }
+    }
+    set_key(mut s, id, text)
+    end_capture(mut s)
+}
+
+/// Takes the key away from the other shortcut that has it.
+pub fn App.replace_key(mut s: app.App) {
+    if s.capturing is .Some(id) && s.key_taken is .Some(taken) {
+        let mine = id.clone()
+        let other = taken.1.clone()
+        let text = taken.0.clone()
+        set_key(mut s, other, "")
+        set_key(mut s, mine, text)
+    }
+    end_capture(mut s)
+}
+
+/// The chosen shortcut gets no key.
+pub fn App.drop_key(mut s: app.App) {
+    if s.capturing is .Some(id) {
+        let mine = id.clone()
+        set_key(mut s, mine, "")
+    }
+    end_capture(mut s)
+}
+
+/// The key of a shortcut now, or of its second one, or nothing.
+pub fn App.key_for(s: app.App, id: str) -> str {
+    let second = ""
+    for b in s.bindings_now() {
+        let .Some(k) = b.key else { continue }
+        if b.id == id { return key_text(k.0, k.1) }
+        if b.id == "$id-2" { second = key_text(k.0, k.1) }
+    }
+    second
+}
+
+/// A tooltip with the key behind it, if there is one.
+pub fn App.tip(s: app.App, text: str, id: str) -> str {
+    let key = s.key_for(id)
+    if key.is_empty() { text.clone() } else { "$text ($key)" }
+}
+
+pub fn App.scroll_keys(mut s: app.App, rows: i64) {
+    let count = bindings().len()
+    let room = s.key_rows()
+    let most = if count > room { count - room } else { 0 }
+    s.keys_first = std.num.min(std.num.max(s.keys_first.to_i64() + rows, 0i64).to_u64(), most)
+}
+
+/// How many rows the list of shortcuts has room for.
+pub fn App.key_rows(s: app.App) -> u64 {
+    std.num.max(((std.f32.min(600.0, s.height - 16.0) - 148.0) / 26.0).to_u64(), 1)
+}

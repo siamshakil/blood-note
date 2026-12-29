@@ -47,18 +47,18 @@ priv fn line() -> Row { Row { label: "" } }
 
 priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
     let rows: Vec<Row> = []
-    rows.push(menu_row("New", ICON_NEW, "Ctrl+N", .New))
-    rows.push(menu_row("Open…", ICON_OPEN, "Ctrl+O", .Open))
-    rows.push(menu_row("Save", ICON_SAVE, "Ctrl+S", .Save))
-    rows.push(menu_row("Save as…", ICON_SAVE_AS, "Ctrl+Shift+S", .SaveAs))
+    rows.push(menu_row("New", ICON_NEW, s.key_for("new"), .New))
+    rows.push(menu_row("Open…", ICON_OPEN, s.key_for("open"), .Open))
+    rows.push(menu_row("Save", ICON_SAVE, s.key_for("save"), .Save))
+    rows.push(menu_row("Save as…", ICON_SAVE_AS, s.key_for("save-as"), .SaveAs))
     rows.push(menu_row("Rename…", ICON_RENAME, "", .RenameActive))
     rows.push(menu_row("Zip it…", ICON_ZIP, "", .Zip))
     rows.push(line())
-    rows.push(menu_row("Find and replace", ICON_SEARCH, "Ctrl+F", .Find))
-    rows.push(menu_row("Search notes", ICON_SEARCH, "Ctrl+Shift+F", .Hunt))
-    rows.push(menu_row("Versions", ICON_HISTORY, "F6", .ToggleVersions))
-    rows.push(menu_row("Calculate", ICON_CALC, "F9", .Calc))
-    rows.push(menu_row("Clear results", ICON_CLEAR, "", .ClearResults))
+    rows.push(menu_row("Find and replace", ICON_SEARCH, s.key_for("find"), .Find))
+    rows.push(menu_row("Search notes", ICON_SEARCH, s.key_for("hunt"), .Hunt))
+    rows.push(menu_row("Versions", ICON_HISTORY, s.key_for("versions"), .ToggleVersions))
+    rows.push(menu_row("Calculate", ICON_CALC, s.key_for("calc"), .Calc))
+    rows.push(menu_row("Clear results", ICON_CLEAR, s.key_for("clear"), .ClearResults))
     rows.push(line())
     rows.push(Row { label: "View", icon: ICON_VIEW, hint: ">", command: .Some(.Show { menu: .View }), on: s.menu == .View })
     rows.push(Row { label: "Settings", icon: ICON_SETTINGS, hint: ">", command: .Some(.Show { menu: .Settings }), on: s.menu == .Settings || s.menu == .Decimals })
@@ -69,29 +69,30 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         let sub: Vec<Row> = []
         let side = s.split is .Some(split) && !split.stacked
         let stacked = s.split is .Some(split) && split.stacked
-        sub.push(menu_row(if side { "Close split view" } else { "Side by side" }, ICON_SIDE, "Alt+V", .SideBySide))
-        sub.push(menu_row(if stacked { "Close split view" } else { "Stacked" }, ICON_STACKED, "Alt+H", .Stacked))
-        if s.split.is_some() { sub.push(menu_row("Swap panes", ICON_SWAP, "", .SwapPanes)) }
+        sub.push(menu_row(if side { "Close split view" } else { "Side by side" }, ICON_SIDE, s.key_for("side"), .SideBySide))
+        sub.push(menu_row(if stacked { "Close split view" } else { "Stacked" }, ICON_STACKED, s.key_for("stacked"), .Stacked))
+        if s.split.is_some() { sub.push(menu_row("Swap panes", ICON_SWAP, s.key_for("swap"), .SwapPanes)) }
         sub.push(line())
         let pinned = s.unpinned.is_some()
-        sub.push(menu_row(if pinned { "Unpin" } else { "Pin on top" }, if pinned { ICON_UNPIN } else { ICON_PIN }, "Alt+P", .Pin))
-        sub.push(menu_row("File tree", ICON_FOLDER, "Ctrl+E", .ToggleTree))
-        sub.push(menu_row("Outline", ICON_OUTLINE, "Ctrl+Shift+O", .ToggleOutline))
+        sub.push(menu_row(if pinned { "Unpin" } else { "Pin on top" }, if pinned { ICON_UNPIN } else { ICON_PIN }, s.key_for("pin"), .Pin))
+        sub.push(menu_row("File tree", ICON_FOLDER, s.key_for("tree"), .ToggleTree))
+        sub.push(menu_row("Outline", ICON_OUTLINE, s.key_for("outline"), .ToggleOutline))
         sub.push(menu_row("Full screen", ICON_FULL, "F11", .FullScreen))
-        sub.push(menu_row("Zen mode", ICON_ZEN, "F12", .Zen))
+        sub.push(menu_row("Zen mode", ICON_ZEN, s.key_for("zen"), .Zen))
         menu_rows(s, mut out, x, bottom - 30.0, sub)
     }
     if s.menu == .Settings {
         let sub: Vec<Row> = []
         sub.push(menu_row("Appearance…", ICON_APPEARANCE, "", .Show { menu: .Appearance }))
         sub.push(menu_row("Motion…", ICON_MOTION, "", .Show { menu: .Motion }))
+        sub.push(menu_row("Shortcuts…", ICON_KEYS, "", .Show { menu: .Shortcuts }))
         sub.push(line())
         sub.push(Row { label: "Autosave", icon: ICON_SAVE, hint: if s.settings.autosave { "On" } else { "Off" }, command: .Some(.Autosave), on: s.settings.autosave })
         let places = if s.settings.decimals is .Some(n) { "$n" } else { "Auto" }
         sub.push(menu_row("Decimal places", ICON_CALC, places, .Show { menu: .Decimals }))
         sub.push(line())
         let mine = s.is_scratchpad(s.active)
-        if !s.settings.scratchpad.is_empty() && !mine { sub.push(menu_row("Open scratchpad", ICON_NEW, "", .OpenScratchpad)) }
+        if !s.settings.scratchpad.is_empty() && !mine { sub.push(menu_row("Open scratchpad", ICON_NEW, s.key_for("scratchpad"), .OpenScratchpad)) }
         sub.push(Row { label: if mine { "Stop using as scratchpad" } else { "Use note as scratchpad" }, icon: ICON_PIN, hint: "", command: .Some(.ToggleScratchpad), on: mine })
         menu_rows(s, mut out, x, bottom, sub)
     }
@@ -208,8 +209,8 @@ priv fn appearance(s: app.App, mut out: Vec<app.Item>) {
     dial_row(s, mut out, rect(x, y + 94.0, w, 22.0), .LineLength, "Line length", "${s.settings.text_width} letters", measured)
     let half = w / 2.0
     add_button(mut out, app.Btn { at: rect(x - 6.0, y + 124.0, half, 28.0), label: "Use the full window width", text: "Use the full window width", style: .Check, on: s.settings.full_width, command: if s.settings.wrap { .Some(.FullWidth) } else { .None } })
-    add_button(mut out, app.Btn { at: rect(x + half, y + 124.0, half, 28.0), label: "Wrap lines", text: "Wrap lines", hint: "Alt+Z", style: .Check, on: s.settings.wrap, command: .Some(.Wrap) })
-    add_button(mut out, app.Btn { at: rect(x - 6.0, y + 152.0, half, 28.0), label: "Line numbers", text: "Line numbers", hint: "Ctrl+L", style: .Check, on: s.settings.line_numbers, command: .Some(.LineNumbers) })
+    add_button(mut out, app.Btn { at: rect(x + half, y + 124.0, half, 28.0), label: "Wrap lines", text: "Wrap lines", hint: s.key_for("wrap"), style: .Check, on: s.settings.wrap, command: .Some(.Wrap) })
+    add_button(mut out, app.Btn { at: rect(x - 6.0, y + 152.0, half, 28.0), label: "Line numbers", text: "Line numbers", hint: s.key_for("numbers"), style: .Check, on: s.settings.line_numbers, command: .Some(.LineNumbers) })
     out.push(Item.Field { entry: .Font, at: rect(x, y + 188.0, w - 126.0, 28.0), value: s.font_query.clone(), hint: "Search fonts", label: "Search fonts" })
     add_button(mut out, app.Btn { at: rect(x + w - 118.0, y + 188.0, 118.0, 28.0), label: "Default font", text: "Default font", style: .Outlined, on: s.settings.font.is_empty(), command: .Some(.DefaultFont) })
     let top = y + 224.0
@@ -253,6 +254,33 @@ priv fn motion(s: app.App, mut out: Vec<app.Item>) {
         if !short { add_words(mut out, rect(x, top + 24.0, w, 16.0), helps[i], 12.0, .Muted, 0u8, false) }
     }
     add_button(mut out, app.Btn { at: rect(x, at.y + at.h - 42.0, 140.0, 30.0), label: "Default motion", text: "Default motion", style: .Outlined, command: .Some(.DefaultMotion) })
+}
+
+priv fn key_list(s: app.App, mut out: Vec<app.Item>) {
+    let at = window_frame(s, mut out, "Shortcuts", 460.0, 600.0)
+    let x = at.x + 14.0
+    let w = at.w - 28.0
+    add_words(mut out, rect(at.x + 20.0, at.y + 42.0, w - 12.0, 18.0), "Click one, then press its new keys", 13.0, .Muted, 0u8, false)
+    let rows = s.key_rows()
+    let top = at.y + 68.0
+    out.push(Item.Wheel { at: rect(x, top, w, rows.to_f64().to_f32() * 26.0) })
+    let all = s.bindings_now()
+    let first = std.num.min(s.keys_first, if all.len() > rows { all.len() - rows } else { 0 })
+    for k in 0..std.num.min(rows, all.len()) {
+        let b = all[first + k]
+        let waits = s.capturing is .Some(id) && id == b.id
+        let shown = if waits { "Press keys…" } else if b.key is .Some(key) { key_text(key.0, key.1) } else { "None" }
+        add_button(mut out, app.Btn { at: rect(x, top + k.to_f64().to_f32() * 26.0, w, 26.0), label: "Shortcut: ${b.name}", text: b.name.clone(), hint: shown, hint_w: 120.0, style: .MenuRow, on: waits, command: .Some(.PickKey { id: b.id.clone() }) })
+    }
+    let y = at.y + at.h - 70.0
+    if s.capturing.is_some() {
+        let note = if s.key_note.is_empty() { "Esc to cancel, Backspace for no shortcut" } else { s.key_note.clone() }
+        add_words(mut out, rect(at.x + 20.0, y, w - 12.0, 18.0), note, 13.0, if s.key_note.is_empty() { .Muted } else { .Alert }, 0u8, false)
+        if s.key_taken.is_some() {
+            add_button(mut out, app.Btn { at: rect(at.x + 20.0, y + 26.0, 140.0, 30.0), label: "Use it here", text: "Use it here", style: .Accent, command: .Some(.ReplaceKey) })
+        }
+    }
+    add_button(mut out, app.Btn { at: rect(at.x + at.w - 140.0, y + 26.0, 120.0, 30.0), label: "Reset all", text: "Reset all", style: .Outlined, command: .Some(.ResetKeys) })
 }
 
 priv struct Ask {
@@ -398,6 +426,7 @@ pub fn overlay_items(s: app.App, mut screen: app.Screen) {
         .Words => words_popup(s, mut screen.over)
         .Appearance => appearance(s, mut screen.over)
         .Motion => motion(s, mut screen.over)
+        .Shortcuts => key_list(s, mut screen.over)
     }
     screen.dismiss = true
 }

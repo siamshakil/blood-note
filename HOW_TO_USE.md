@@ -210,15 +210,22 @@ Notes are found in the same folder, or anywhere in your Obsidian vault if the no
 
 ## Versions
 
-Versions let you try a direction without losing the text you had. Something like Git, but in its simplest form.
+Versions let you try a direction without losing the text you had. Something like Git, but in its simplest form. The note always has the text of one version, and **saving writes to that version**. Its name is in the bar at the bottom.
 
-1. Press F6, then **Save version**, and give it a name, such as `base`.
-2. Rewrite the note. Choose `base` in the list to compare: new words are green in your note, and words that are gone are red in the version. It follows your typing.
-3. F8 and Shift+F8 go to the next and previous change.
-4. To go back, choose a version and then **Continue from here**. Your note's file only changes when you save.
-5. Save another version, and it becomes a new branch in the tree.
+1. Press F6, then **New version**, and give it a name, such as `A`. The first time, the note as it is now also becomes the version `Base`.
+2. Write. Ctrl+S saves to `A`, and `Base` stays as it was. If you close the note, `A` is open the next time.
+3. Double-click another version to go on in that one. What you wrote is saved in the version you leave.
+4. A new version always follows from the one that is open. Open `Base` and make another one, and the tree gets a branch.
+5. Click a version once to compare it with the note: new words are green in the note, and words that are gone are red in the version.
 
-**Compare with…** compares two saved versions with each other. Versions are plain text files in the folder `.versions` next to the note.
+As saving writes to the open version, make a new version to keep a text exactly as it is.
+
+- **Merge:** hold Ctrl and click two or more versions, then **Merge**. Their changes come together in a new version, and the old ones stay. Where two versions changed the same line, both texts are kept between `<<<<<<<` and `>>>>>>>` for you to choose.
+- **Detach** (the arrow button) saves a version as a note of its own beside this one, with a link back to it.
+- **Compare with…** compares two versions with each other.
+- The open version can only be deleted if it is the last one.
+
+Versions are plain text files in the folder `.versions` next to the note. In notes from Blood Note 1.1.1, a text that was in no version becomes the version `Working copy`.
 
 ## Zip it
 

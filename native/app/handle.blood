@@ -153,6 +153,7 @@ pub fn App.handle(mut s: app.App, move msg: app.Msg) needs { std.sys.Fs, win.Des
             s.font_first = std.num.min(std.num.max(at, 0i64).to_u64(), if found > 0 { found - 1 } else { 0 })
         }
         .ScrollTree { rows } => s.scroll_tree(rows)
+        .ScrollKeys { rows } => s.scroll_keys(rows)
         .ScrollOutline { rows } => s.scroll_outline(rows)
         .ScrollHunt { rows } => s.scroll_hunt(rows)
         .TreeEdge { x, press } => {

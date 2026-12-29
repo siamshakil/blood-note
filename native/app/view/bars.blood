@@ -22,22 +22,22 @@ priv fn tool_buttons(s: app.App) -> Vec<app.Btn> {
     let wide = s.width >= 760.0
     let none = rect(0.0, 0.0, 0.0, 0.0)
     let out: Vec<app.Btn> = []
-    out.push(app.Btn { at: none, label: "Calculate note", icon: ICON_CALC, tip: "Calculate (F9)", command: .Some(.Calc) })
+    out.push(app.Btn { at: none, label: "Calculate note", icon: ICON_CALC, tip: s.tip("Calculate", "calc"), command: .Some(.Calc) })
     if wide {
-        out.push(app.Btn { at: none, label: "Clear results", icon: ICON_CLEAR, tip: "Clear results", command: .Some(.ClearResults) })
-        out.push(app.Btn { at: none, label: "File tree", icon: ICON_FOLDER, tip: "File tree (Ctrl+E)", command: .Some(.ToggleTree), on: s.tree_shown() })
-        out.push(app.Btn { at: none, label: "Outline", icon: ICON_OUTLINE, tip: "Outline (Ctrl+Shift+O)", command: .Some(.ToggleOutline), on: s.outline_shown() })
+        out.push(app.Btn { at: none, label: "Clear results", icon: ICON_CLEAR, tip: s.tip("Clear results", "clear"), command: .Some(.ClearResults) })
+        out.push(app.Btn { at: none, label: "File tree", icon: ICON_FOLDER, tip: s.tip("File tree", "tree"), command: .Some(.ToggleTree), on: s.tree_shown() })
+        out.push(app.Btn { at: none, label: "Outline", icon: ICON_OUTLINE, tip: s.tip("Outline", "outline"), command: .Some(.ToggleOutline), on: s.outline_shown() })
     }
-    out.push(app.Btn { at: none, label: "Versions of this note", icon: ICON_HISTORY, tip: "Versions (F6)", command: .Some(.ToggleVersions), on: s.versions.is_some() })
+    out.push(app.Btn { at: none, label: "Versions of this note", icon: ICON_HISTORY, tip: s.tip("Versions", "versions"), command: .Some(.ToggleVersions), on: s.versions.is_some() })
     if wide { out.push(app.Btn { at: none, label: "Change theme", icon: ICON_THEME, tip: "Theme: ${s.theme.name()}", command: .Some(.CycleTheme) }) }
-    let tip = if s.split.is_some() { "Close split view" } else { "Split view (Alt+V)" }
+    let tip = if s.split.is_some() { "Close split view" } else { s.tip("Split view", "side") }
     let icon = if s.split is .Some(split) && split.stacked { ICON_STACKED } else { ICON_SIDE }
     out.push(app.Btn { at: none, label: "Split view", icon, tip, command: .Some(.SplitButton), on: s.split.is_some() })
     if wide && s.split.is_some() && !s.has_side_pane() {
-        out.push(app.Btn { at: none, label: "Swap panes", icon: ICON_SWAP, tip: "Swap the two notes", command: .Some(.SwapPanes) })
+        out.push(app.Btn { at: none, label: "Swap panes", icon: ICON_SWAP, tip: s.tip("Swap the two notes", "swap"), command: .Some(.SwapPanes) })
     }
     let pinned = s.unpinned.is_some()
-    let pin_tip = if pinned { "Unpin (Alt+P)" } else { "Pin on top (Alt+P)" }
+    let pin_tip = if pinned { s.tip("Unpin", "pin") } else { s.tip("Pin on top", "pin") }
     out.push(app.Btn { at: none, label: "Pin on top", icon: if pinned { ICON_UNPIN } else { ICON_PIN }, tip: pin_tip, command: .Some(.Pin), on: pinned })
     out
 }
@@ -77,8 +77,8 @@ priv fn search_bar(s: app.App, mut out: Vec<app.Item>, y: f32) {
     let field_w = std.f32.min(if narrow { w - 190.0 } else { 260.0 }, 300.0)
     out.push(Item.Field { entry: .Find, at: rect(x + 8.0, y + 8.0, field_w, 28.0), value: s.search.query.clone(), hint: "Find", label: "Find" })
     let at = x + 14.0 + field_w
-    icon_button(mut out, rect(at, y + 8.0, 28.0, 28.0), ICON_UP, "Previous match", "Previous (Shift+F3)", .FindPrevious)
-    icon_button(mut out, rect(at + 30.0, y + 8.0, 28.0, 28.0), ICON_DOWN, "Next match", "Next (F3 or Enter)", .FindNext)
+    icon_button(mut out, rect(at, y + 8.0, 28.0, 28.0), ICON_UP, "Previous match", s.tip("Previous", "find-previous"), .FindPrevious)
+    icon_button(mut out, rect(at + 30.0, y + 8.0, 28.0, 28.0), ICON_DOWN, "Next match", s.tip("Next", "find-next"), .FindNext)
     let count = ""
     let ink: app.Ink = .Muted
     if s.search.error() is .Some(why) {
@@ -147,7 +147,7 @@ priv fn tab_strip(s: app.App, mut out: Vec<app.Item>, y: f32) {
         }
         x += each
     }
-    icon_button(mut out, rect(x, y + 3.0, 30.0, 28.0), ICON_ADD, "New tab", "New (Ctrl+N)", .New)
+    icon_button(mut out, rect(x, y + 3.0, 30.0, 28.0), ICON_ADD, "New tab", s.tip("New", "new"), .New)
 }
 
 priv fn word_button(s: app.App) -> str {
@@ -201,21 +201,21 @@ priv fn status(s: app.App, mut out: Vec<app.Item>, y: f32) {
     out.push(Item.Tomato { at: rect(x + 7.0, top + 6.0, 18.0, 18.0) })
     let log_w: f32 = if compact { 30.0 } else { 90.0 }
     x -= log_w + 4.0
-    press(mut out, app.Btn { at: rect(x, top, log_w, 30.0), label: "Log time", text: if compact { "" } else { "Log time" }, icon: ICON_FLAG, tip: "Log time (Ctrl+P)", command: .Some(.LogTime) })
+    press(mut out, app.Btn { at: rect(x, top, log_w, 30.0), label: "Log time", text: if compact { "" } else { "Log time" }, icon: ICON_FLAG, tip: s.tip("Log time", "log-time"), command: .Some(.LogTime) })
     let mode = if s.timer.is_pomodoro() { "Pomodoro" } else if s.timer.mode() == .CountDown { "Countdown" } else { "Count up" }
     let mode_w: f32 = if compact { 30.0 } else { 108.0 }
     x -= mode_w + 4.0
     press(mut out, app.Btn { at: rect(x, top, mode_w, 30.0), label: mode.clone(), text: if compact { "" } else { mode.clone() }, icon: ICON_DOWN, after: true, tip: mode.clone(), command: .Some(.Show { menu: .Mode }), on: s.menu == .Mode })
     let reset_w: f32 = if compact { 30.0 } else { 80.0 }
     x -= reset_w + 4.0
-    press(mut out, app.Btn { at: rect(x, top, reset_w, 30.0), label: "Reset", text: if compact { "" } else { "Reset" }, icon: ICON_RESET, tip: "Reset (Shift+F5)", command: .Some(.ResetTimer) })
+    press(mut out, app.Btn { at: rect(x, top, reset_w, 30.0), label: "Reset", text: if compact { "" } else { "Reset" }, icon: ICON_RESET, tip: s.tip("Reset", "reset-timer"), command: .Some(.ResetTimer) })
     let action = if s.timer.is_running() { "Pause" } else if s.timer.is_paused() { "Resume" } else { "Start" }
     let start_w: f32 = if compact { 66.0 } else { 100.0 }
     x -= start_w + 4.0
     press(mut out, app.Btn {
         at: rect(x, top, start_w, 30.0), label: action.clone(), text: action.clone(),
         icon: if compact { "" } else if s.timer.is_running() { ICON_PAUSE } else { ICON_PLAY },
-        tip: "$action (F5)", style: .Accent, command: .Some(.ToggleTimer),
+        tip: s.tip(action, "timer"), style: .Accent, command: .Some(.ToggleTimer),
     })
     let time_w: f32 = if compact { 78.0 } else { 104.0 }
     x -= time_w + 8.0

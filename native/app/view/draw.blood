@@ -621,6 +621,14 @@ priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips
             }
             if b.command is .Some(command) && command is .OpenHit { row: _ } { hunt_wheel(mut v) }
             if b.command is .Some(command) && command is .GoToHeading { row: _ } { outline_wheel(mut v) }
+            if b.command is .Some(command) && command is .PickKey { id: _ } {
+                v.on_input({ move e =>
+                    match move e.kind {
+                        .Wheel { dx: _, dy, precise: _ } => .Send(.ScrollKeys { rows: if dy > 0.0 { 3i64 } else { -3i64 } })
+                        _ => .Pass
+                    }
+                })
+            }
             if b.command is .Some(command) && command is .SelectVersion { id: _ } {
                 v.on_input({ move e =>
                     match move e.kind {
@@ -741,7 +749,15 @@ pub fn draw(s: app.App, mut v: ui.View<app.Msg>) {
         })
     }
     for tip in tips { tooltip(s, mut v, tip) }
-    for shortcut in shortcuts() {
+    if s.capturing.is_some() {
+        // Every key that can be chosen, also those that are for editing, which get an answer.
+        for k in possible_keys() { v.key(k.0, k.1, .Do { command: .TakeKey { key: k.0, mods: k.1 } }) }
+        v.key(.Backspace, ui.Mods {}, .Do { command: .DropKey })
+        v.key(.Delete, ui.Mods {}, .Do { command: .DropKey })
+        v.key(.Escape, ui.Mods {}, .Do { command: .Escape })
+        return
+    }
+    for shortcut in s.shortcuts_now() {
         if s.dialog.is_some() && !(shortcut.command is .Escape) { continue }
         v.key(shortcut.key, shortcut.mods, .Do { command: shortcut.command.clone() })
     }
