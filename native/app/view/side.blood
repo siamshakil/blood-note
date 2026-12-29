@@ -96,10 +96,21 @@ priv fn tree(s: app.App, mut out: Vec<app.Item>, pane: app.Versions, body: ui.Re
             about = "now, $about"
         }
         let wide = body.x + body.w - x - 13.0
-        // Enough for "now, 123456 words, 28 Dec 17:40", but in a narrow pane the name needs room too.
+        // Enough for "now, 123456 words, 28 Dec 17:40". In a narrow pane the name needs that room,
+        // and the rest is in the tooltip.
         let about_w = std.f32.clamp(wide * 0.55, 122.0, 190.0)
+        let tip = ""
+        if wide < 300.0 {
+            tip = "${version.name}: $about"
+            if pane.base == .Some(row.id) {
+                about_w = 84.0
+            } else {
+                about = if current { "now" } else { "" }
+                about_w = 28.0
+            }
+        }
         out.push(Item.Press { button: app.Btn {
-            at: rect(x + 9.0, y, wide, VERSION_ROW), label: version.name.clone(), text: version.name.clone(), hint: about, hint_w: about_w,
+            at: rect(x + 9.0, y, wide, VERSION_ROW), label: version.name.clone(), text: version.name.clone(), hint: about, hint_w: about_w, tip,
             command: .Some(.SelectVersion { id: row.id }), style: .TreeRow, on: if pane.picked.is_empty() { pane.selected == .Some(row.id) } else { pane.picked.contains(row.id) },
         } })
         out.push(Item.Panel { at: rect(x - 6.0, branch_y(top, first, i) - 6.0, 12.0, 12.0), fill: p.accent, radius: 6.0, shadow: 0.0, edge: 0.0 })

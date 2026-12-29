@@ -279,6 +279,33 @@ test "the_status_bar_names_the_version" {
     }
 }
 
+priv fn row_of(s: app.App, name: str) -> Option<app.Btn> {
+    for item in s.screen().base {
+        if item is .Press { button } && button.style == .TreeRow && button.label == name { return .Some(button.clone()) }
+    }
+    .None
+}
+
+test "version_names_have_room_in_a_narrow_window" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "a")
+        let s = start()
+        s.handle(.Size { w: 1200.0, h: 700.0 })
+        s.open_path("/vault/a.md")
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "Merge D + A")
+        let .Some(wide) = row_of(s, "Merge D + A") else { assert false; return }
+        assert wide.hint.starts_with("now, 1 words") && wide.tip.is_empty()
+
+        s.handle(.Size { w: 500.0, h: 700.0 })
+        let .Some(open) = row_of(s, "Merge D + A") else { assert false; return }
+        assert open.hint == "now" && open.tip.starts_with("Merge D + A: now, 1 words")
+        assert open.at.w - open.hint_w - 36.0 > 100.0
+        let .Some(other) = row_of(s, "Base") else { assert false; return }
+        assert other.hint.is_empty() && other.tip.starts_with("Base: 1 words")
+    }
+}
+
 test "a_version_is_detached_as_a_note" {
     provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
         put("/vault/a.md", "text")

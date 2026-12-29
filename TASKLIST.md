@@ -21,14 +21,14 @@ impossible, write that under the task and stop; do not guess.
 ## Where this stands
 
 Tasks 1 to 10 are written, and every automated test passes. The boxes inside each task are not
-ticked: use them as the list for checking by hand. Seen in the real window so far: code blocks
-in the Sky theme, the outline, the versions pane, opening another version of a 1.1.1 note, and
-choosing shortcuts.
+ticked one by one. Checked in the real window on 2026-12-30, with simulated clicks and keys:
+opening, branching, merging (with and without a conflict) and detaching versions, swapping
+panes, the scratchpad at the start, 2 decimals, code blocks in all six themes, the outline,
+choosing shortcuts, a window 500 px wide, and scrolling a code block of 5000 lines (25 ms at worst).
 
 Still to do, in this order:
 
-1. **Check by hand** what was not seen yet: merge, detach, swap panes, the scratchpad at the
-   start, decimals; code blocks in the other themes; a window 500 px wide; a 5000 line code block.
+1. **By the user:** Ctrl+click on versions with a real mouse.
 2. **Known limits**, only to be changed if the user asks: merging works by whole lines, so two
    changes in one long paragraph are a conflict. The outline has levels 1 to 3, like the editor.
    The version name in the bottom bar is hidden in a narrow window.
