@@ -562,6 +562,20 @@ pub fn format_number(value: f64) -> str {
     plain_number(short)
 }
 
+/// As many decimals as asked for, with zeros at the end. None is the usual way.
+pub fn format_places(value: f64, places: Option<u64>) -> str {
+    let .Some(n) = places else { return format_number(value) }
+    let fixed: str = ""
+    std.text.push_f64_ties_even(mut fixed, value, std.num.min(n, 20).to_u8())
+    if !fixed.starts_with("-") { return fixed }
+    for i in 0..fixed.len() {
+        let b: u8 = fixed.byte(i)
+        if b >= '1' && b <= '9' { return fixed }
+    }
+    // Rounded to nothing: no minus.
+    fixed[1..fixed.len()].clone()
+}
+
 // Without an exponent, and without ".0".
 priv fn plain_number(short: str) -> str {
     let e: u64 = next_byte(short, 0, short.len(), 'e') ?? short.len()

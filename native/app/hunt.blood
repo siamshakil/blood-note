@@ -227,7 +227,7 @@ pub fn hunt_files(job: app.Hunt) -> Result<Vec<app.Hit>, str> needs { std.sys.Pr
 pub fn App.hunt_shown(s: app.App) -> bool { s.hunt.open && !s.zen }
 
 /// Whether the tree or the search is on the left.
-pub fn App.left_shown(s: app.App) -> bool { s.tree_shown() || s.hunt_shown() }
+pub fn App.left_shown(s: app.App) -> bool { s.tree_shown() || s.hunt_shown() || s.outline_shown() }
 
 // Where the list starts, below the message. An error needs more lines.
 priv fn hunt_top(s: app.App) -> f32 { if s.hunt.error.is_empty() { HUNT_TOP } else { HUNT_TOP + 40.0 } }

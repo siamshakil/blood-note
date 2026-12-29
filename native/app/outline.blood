@@ -1,0 +1,116 @@
+namespace app
+
+// The outline: the headings of the active note, in the place of the file tree.
+
+const OUTLINE_TOP: f32 = 30.0
+const OUTLINE_INDENT: f32 = 14.0
+
+pub struct Heading {
+    pub level: u8
+    pub text: str
+    /// Where its line starts, and where its words do.
+    pub start: u64
+    pub words: u64
+}
+
+pub struct Outline {
+    pub open: bool = false
+    pub rows: Vec<app.Heading> = []
+    pub first: u64 = 0
+    /// The document, its revision and its name when the headings were found.
+    pub seen: Option<(u64, u64, str)> = .None
+}
+
+pub fn App.outline_shown(s: app.App) -> bool { s.outline.open && !s.zen && !s.hunt.open }
+
+priv fn outline_room(s: app.App) -> u64 {
+    std.num.max(((s.tree_area().h - OUTLINE_TOP - 8.0) / TREE_ROW).to_u64(), 1)
+}
+
+pub fn App.toggle_outline(mut s: app.App) {
+    s.menu = .None
+    if s.zen {
+        s.notify("There is no outline in zen mode")
+        return
+    }
+    s.outline.open = s.hunt.open || !s.outline.open
+    s.hunt.open = false
+    s.tree_open = false
+    s.in_tree = false
+    s.outline.first = 0
+    s.focus = .Some(.Editor)
+    s.look_stale = true
+}
+
+/// The headings of a text, without their marks.
+pub fn headings_of(text: str) -> Vec<app.Heading> {
+    let out: Vec<app.Heading> = []
+    for line in vault.headings.find(text) {
+        let .Heading { level } = line.kind else { continue }
+        let end = std.text.find_byte_in(text, line.start, text.len(), '\n')
+        let words = line.marks_end
+        while words < end && (text.byte(words) == ' ' || text.byte(words) == '\t') { words += 1 }
+        out.push(app.Heading { level, text: core.trim(text[words..end]).clone(), start: line.start, words })
+    }
+    out
+}
+
+/// Finds the headings again if the text or the note is another one.
+pub fn App.update_outline(mut s: app.App) {
+    if !s.outline_shown() || s.tabs[s.active].behind { return }
+    let now = (s.active_id(), s.tabs[s.active].doc.revision(), s.tabs[s.active].doc.name())
+    if s.outline.seen is .Some(seen) && seen.0 == now.0 && seen.1 == now.1 && seen.2 == now.2 { return }
+    let other = if s.outline.seen is .Some(seen) { seen.0 != now.0 } else { true }
+    s.outline.rows = if is_markdown(now.2) { headings_of(s.tabs[s.active].doc.text) } else { [] }
+    s.outline.seen = .Some(now)
+    if other { s.outline.first = 0 }
+    s.scroll_outline(0)
+}
+
+pub fn App.scroll_outline(mut s: app.App, rows: i64) {
+    let count = s.outline.rows.len()
+    let room = outline_room(s)
+    let most = if count > room { count - room } else { 0 }
+    s.outline.first = std.num.min(std.num.max(s.outline.first.to_i64() + rows, 0i64).to_u64(), most)
+}
+
+/// A click on a heading.
+pub fn App.go_to_heading(mut s: app.App, row: u64) needs { editor.Measure } {
+    s.sync(s.active)
+    s.update_outline()
+    if row >= s.outline.rows.len() { return }
+    let i = s.active
+    let at = s.outline.rows[row].words
+    let start = s.outline.rows[row].start
+    s.tabs[i].ed.set_selection(at, at)
+    s.tabs[i].ed.refresh()
+    s.tabs[i].ed.scroll_to_top_offset(start)
+    s.focus = .Some(.Editor)
+}
+
+pub fn outline_items(s: app.App, mut out: Vec<app.Item>) {
+    if !s.outline_shown() { return }
+    let p = s.theme.palette()
+    let at = s.tree_area()
+    out.push(Item.Panel { at, fill: if p.paper.a > 0.0 { p.paper } else { p.surface }, radius: 14.0, shadow: 10.0, edge: 1.0 })
+    out.push(Item.OutlineList { at })
+    out.push(Item.Words { at: rect(at.x + 12.0, at.y + 9.0, at.w - 24.0, 18.0), text: "Outline", size: 13.0, ink: .Muted, align: 0u8, bold: true, face: 0u8 })
+    if s.outline.rows.is_empty() {
+        out.push(Item.Words { at: rect(at.x + 12.0, at.y + 34.0, at.w - 24.0, 40.0), text: "No headings", size: 13.0, ink: .Muted, align: 3u8, bold: false, face: 0u8 })
+    }
+    // The heading the cursor is under.
+    let caret = s.tabs[s.active].ed.caret()
+    let here: Option<u64> = .None
+    for i in 0..s.outline.rows.len() { if s.outline.rows[i].start <= caret { here = .Some(i) } }
+    let first = s.outline.first
+    let last = std.num.min(s.outline.rows.len(), first + outline_room(s))
+    for i in first..last {
+        let indent = (s.outline.rows[i].level.to_u64() - 1).to_f64().to_f32() * OUTLINE_INDENT
+        let text = s.outline.rows[i].text.clone()
+        out.push(Item.Press { button: app.Btn {
+            at: rect(at.x + 4.0 + indent, at.y + OUTLINE_TOP + (i - first).to_f64().to_f32() * TREE_ROW, at.w - 8.0 - indent, TREE_ROW),
+            label: "Go to $text", text, command: .Some(.GoToHeading { row: i }), style: .TreeRow, on: here == .Some(i),
+        } })
+    }
+    out.push(Item.Edge { at: rect(at.x + at.w, at.y, GAP, at.h) })
+}

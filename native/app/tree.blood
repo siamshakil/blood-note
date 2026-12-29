@@ -64,6 +64,7 @@ pub fn App.toggle_tree(mut s: app.App) {
     // It takes the place of the search.
     s.tree_open = s.hunt.open || !s.tree_open
     s.hunt.open = false
+    s.outline.open = false
     s.tree.forget()
     s.look_stale = true
     if s.tree_open {

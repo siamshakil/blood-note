@@ -20,6 +20,8 @@ pub struct Spot {
     pub maximized: bool
 }
 
+pub const MAX_DECIMALS: u64 = 10
+
 @derive(std.Json)
 pub struct Settings {
     pub font: str
@@ -35,6 +37,10 @@ pub struct Settings {
     pub sound: bool
     /// Saves notes that have a file without being asked.
     pub autosave: bool
+    /// Decimals of results, or none for as many as needed, up to three.
+    pub decimals: Option<u64>
+    /// The note that is opened at the start, or nothing.
+    pub scratchpad: str
     pub spot: Option<app.Spot>
 }
 
@@ -42,7 +48,7 @@ pub fn Settings.new() -> app.Settings {
     Settings {
         font: "", font_file: "", font_size: FONT_DEFAULT, theme: "Sky", text_width: WIDTH_DEFAULT,
         full_width: false, line_numbers: false, wrap: true, motion: core.motion.Motion.new(),
-        goal: 0, sound: true, autosave: false, spot: .None,
+        goal: 0, sound: true, autosave: false, decimals: .None, scratchpad: "", spot: .None,
     }
 }
 
@@ -50,6 +56,7 @@ priv fn repair(mut s: app.Settings) {
     if !(s.font_size >= FONT_MIN && s.font_size <= FONT_MAX) { s.font_size = FONT_DEFAULT }
     s.text_width = std.num.clamp(s.text_width, WIDTH_MIN, WIDTH_MAX)
     s.goal = std.num.min(s.goal, MAX_GOAL)
+    if s.decimals is .Some(n) { s.decimals = .Some(std.num.min(n, MAX_DECIMALS)) }
     s.motion = core.motion.load(s.motion.save())
 }
 
@@ -82,6 +89,10 @@ priv struct Stored {
     @std.Json(omit_empty)
     autosave: Option<bool> = .None
     @std.Json(omit_empty)
+    decimals: Option<u64> = .None
+    @std.Json(omit_empty)
+    scratchpad: Option<str> = .None
+    @std.Json(omit_empty)
     spot: Option<app.Spot> = .None
 }
 
@@ -98,6 +109,8 @@ priv fn fill(mut s: app.Settings, stored: app.Stored) {
     if stored.goal is .Some(v) { s.goal = v }
     if stored.sound is .Some(v) { s.sound = v }
     if stored.autosave is .Some(v) { s.autosave = v }
+    s.decimals = stored.decimals
+    if stored.scratchpad is .Some(v) { s.scratchpad = v.clone() }
     s.spot = stored.spot
 }
 

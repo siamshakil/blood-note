@@ -430,7 +430,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Proc
                 check_font(mut settings)
                 let start = settings.spot
                 let h = app.Host { s: App.new(data.clone(), settings), title: "", start }
-                h.s.open_files(args.view_of())
+                h.s.open_first(args.view_of())
                 let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
                 defer r.close()
                 let pid = win.Desktop.process_id()

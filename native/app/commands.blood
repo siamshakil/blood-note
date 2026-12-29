@@ -50,6 +50,7 @@ pub fn shortcuts() -> Vec<app.Shortcut> {
     out.push(plain(.F { n: 8u8 }, .NextChange))
     out.push(app.Shortcut { key: .F { n: 8u8 }, mods: ui.Mods { shift: true }, command: .PreviousChange })
     out.push(ctrl('e', .ToggleTree))
+    out.push(ctrl_shift('o', .ToggleOutline))
     out.push(alt('z', .Wrap))
     out.push(ctrl_shift('f', .Hunt))
     out.push(ctrl('f', .Find))
@@ -291,6 +292,16 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
             s.look_stale = true
         }
         .ToggleTree => s.toggle_tree()
+        .ToggleOutline => s.toggle_outline()
+        .GoToHeading { row } => s.go_to_heading(row)
+        .Decimals { places } => {
+            s.settings.decimals = places
+            s.menu = .None
+            s.focus = .Some(.Editor)
+            if vault.calc.is_needed(s.tabs[s.active].doc.text) { s.notify("Used from the next calculation on (F9)") }
+        }
+        .ToggleScratchpad => s.toggle_scratchpad()
+        .OpenScratchpad => s.open_scratchpad()
         .Hunt => s.open_hunt()
         .CloseHunt => s.close_hunt()
         .HuntStep { down } => s.hunt_step(down)

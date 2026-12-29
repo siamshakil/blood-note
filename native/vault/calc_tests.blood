@@ -13,10 +13,12 @@ priv struct TestNote {
 priv fn note(name: str, text: str) -> TestNote { TestNote { name: name.clone(), text: text.clone() } }
 
 // Calculates the first note. The others can be linked to.
-priv fn run(notes: [TestNote]) -> Result<Ran, Vec<str>> {
+priv fn run(notes: [TestNote]) -> Result<Ran, Vec<str>> { run_with(notes, .None) }
+
+priv fn run_with(notes: [TestNote], places: Option<u64>) -> Result<Ran, Vec<str>> {
     let text: str = notes[0].text.clone()
     let key: str = "${notes[0].name}.md"
-    let done = calculate(key, text) { _, link =>
+    let done = calculate(key, text, places) { _, link =>
         let found: Option<str> = .None
         for n in notes {
             if n.name == link { found = .Some(n.text.clone()) }
@@ -543,4 +545,31 @@ test "calc: counting a part of the text" {
     std.test.assert_eq("start", for_counting(text, vault.util.Span { start: 0, end: first }), "one x ")
     std.test.assert_eq("end", for_counting(text, vault.util.Span { start: first, end: text.len() }), "two\n\nthree x four")
     std.test.assert_eq("middle", for_counting(text, vault.util.Span { start: 0, end: 3 }), "one")
+}
+
+priv fn with_places(text: str, places: u64) -> str {
+    match run_with([note("main", text)], .Some(places)) {
+        .Ok(done) => {
+            // A second run changes nothing.
+            match run_with([note("main", done.out)], .Some(places)) {
+                .Ok(again) => if again.outcome.edits.is_empty() { done.out.clone() } else { "changed again" },
+                .Err(_) => "failed again",
+            }
+        },
+        .Err(_) => "failed",
+    }
+}
+
+test "calc: a chosen number of decimals" {
+    let text: str = "```table\na = 1/3\nb = a * 3\n```\n{b}"
+    let two: str = with_places(text, 2)
+    std.test.assert_eq("rounded: $two", two.contains("0.33") && !two.contains("0.333"), true)
+    std.test.assert_eq("not from the rounded one: $two", two.contains("1.00") && !two.contains("0.99"), true)
+    std.test.assert_eq("ten", with_places(text, 10).contains("0.3333333333"), true)
+    std.test.assert_eq("none", format_places(3.7, .Some(0)), "4")
+    std.test.assert_eq("zeros", format_places(3.1, .Some(2)), "3.10")
+    std.test.assert_eq("negative", format_places(-2.345678, .Some(3)), "-2.346")
+    std.test.assert_eq("no minus", format_places(-0.001, .Some(2)), "0.00")
+    std.test.assert_eq("large", format_places(1234567890123.0, .Some(1)), "1234567890123.0")
+    std.test.assert_eq("usual", format_places(0.5, .None), "0.5")
 }

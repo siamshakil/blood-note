@@ -26,7 +26,7 @@ pub struct Auto {
 }
 
 priv fn autosaves(s: app.App, i: u64) -> bool {
-    s.settings.autosave && s.dialog.is_none() && s.tabs[i].doc.path.is_some() && s.tabs[i].dirty() && !s.tabs[i].auto.held
+    (s.settings.autosave || s.is_scratchpad(i)) && s.dialog.is_none() && s.tabs[i].doc.path.is_some() && s.tabs[i].dirty() && !s.tabs[i].auto.held
 }
 
 priv fn autosave_at(auto: app.Auto) -> u64 {
@@ -120,7 +120,7 @@ pub fn App.autosave_now(mut s: app.App, i: u64) -> bool needs { std.sys.Fs, win.
 
 /// Says again which note is waiting, as the first time may have passed unseen.
 pub fn App.autosave_reminder(mut s: app.App) {
-    if !s.settings.autosave { return }
+    if !s.settings.autosave && s.settings.scratchpad.is_empty() { return }
     for i in 0..s.tabs.len() {
         if s.tabs[i].auto.held && s.tabs[i].dirty() {
             let name = s.tabs[i].doc.name()

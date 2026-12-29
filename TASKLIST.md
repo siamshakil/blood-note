@@ -11,9 +11,9 @@ impossible, write that under the task and stop; do not guess.
 | 2 | Versioning UI | 1 | [x] |
 | 4 | Detach a version | 1, 2 | [x] |
 | 5 | Lower bar buttons | – | [x] |
-| 6 | Decimal places | – | [ ] |
-| 7 | Scratchpad | – | [ ] |
-| 8 | Outline | – | [ ] |
+| 6 | Decimal places | – | [x] |
+| 7 | Scratchpad | – | [x] |
+| 8 | Outline | – | [x] |
 | 9 | Code block look | – | [ ] |
 | 10 | Custom shortcuts | 5, 8 | [ ] |
 | 11 | Release 1.2.0 | all | [ ] |
@@ -151,7 +151,7 @@ a chain `a = 1/3`, `b = a * 3` gives `1.00` and not `0.99`.
 
 **Files:** `app/main.blood`, `app/settings.blood`, `app/autosave.blood`, `app/files.blood`, `app/view/sheets.blood`
 
-- [ ] Setting *Scratchpad*: a file path, chosen with the save dialog, and a way to turn it off.
+- [ ] Settings menu: *Use note as scratchpad* for the active note, and a way to turn it off.
       Off by default.
 - [ ] On a normal start the scratchpad is opened and active; it is created if missing.
 - [ ] Started with a file (double-click in Explorer): that file is active, the scratchpad is

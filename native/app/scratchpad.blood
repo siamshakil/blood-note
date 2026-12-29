@@ -1,0 +1,45 @@
+namespace app
+
+// The scratchpad: one note that is opened at the start and always saves itself.
+
+pub fn App.is_scratchpad(s: app.App, i: u64) -> bool {
+    if s.settings.scratchpad.is_empty() { return false }
+    s.tabs[i].doc.path is .Some(p) && vault.util.same_path(p, s.settings.scratchpad)
+}
+
+/// Opens what the program was started with, or else the scratchpad.
+pub fn App.open_first(mut s: app.App, files: [str]) needs { std.sys.Fs } {
+    if files.len() == 0 { s.open_scratchpad() } else { s.open_files(files) }
+}
+
+/// Opens the scratchpad, and makes it if it is gone.
+pub fn App.open_scratchpad(mut s: app.App) needs { std.sys.Fs } {
+    s.menu = .None
+    let path = s.settings.scratchpad.clone()
+    if path.is_empty() { return }
+    try {
+        if !std.sys.Fs.exists(path)? { std.sys.write_text(path, "")? }
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            s.dialog = .Some(.Error { message: "Could not make the scratchpad $path:\n$kind" })
+            return
+        }
+    }
+    s.open_path(path)
+}
+
+/// Makes the active note the scratchpad, or stops that if it is.
+pub fn App.toggle_scratchpad(mut s: app.App) needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
+    s.menu = .None
+    let i = s.active
+    if s.is_scratchpad(i) {
+        s.settings.scratchpad = ""
+        s.notify("There is no scratchpad now")
+        return
+    }
+    if s.tabs[i].doc.path.is_none() && !s.save(i, .Normal, .Stay) { return }
+    let .Some(path) = s.tabs[i].doc.path else { return }
+    s.settings.scratchpad = path.clone()
+    s.tabs[i].auto = app.Auto {}
+    s.notify("${s.tabs[i].doc.name()} is the scratchpad: it opens at the start and saves itself")
+}

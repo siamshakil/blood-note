@@ -282,7 +282,7 @@ priv fn is_white(text: str, start: u64, end: u64) -> bool {
 
 /// Calculates a note. `fetch` gets the key of the note that has a link, and the text between
 /// `[[` and `]]`. With any error, returns all of them instead of changes.
-pub fn calculate(key: str, text: str, fetch: |str, str| -> Result<Fetched, str>) -> Result<Outcome, Vec<str>> {
+pub fn calculate(key: str, text: str, places: Option<u64>, fetch: |str, str| -> Result<Fetched, str>) -> Result<Outcome, Vec<str>> {
     let letters = vault.util.Letters.new()
     let calc = Calc { notes: [read_note(mut letters, key, text)] }
     let outcome = Outcome {}
@@ -305,7 +305,7 @@ pub fn calculate(key: str, text: str, fetch: |str, str| -> Result<Fetched, str>)
             removals.push(old)
         }
         let .Some(number) = value else { continue }
-        let shown: str = format_number(number)
+        let shown: str = format_places(number, places)
         let slot: Slot = calc.notes[0].variables[i].slot
         match slot {
             .New(at) => {
@@ -347,7 +347,7 @@ pub fn calculate(key: str, text: str, fetch: |str, str| -> Result<Fetched, str>)
                 }
             }
             let .Some(number) = value else { continue }
-            let shown: str = format_number(number)
+            let shown: str = format_places(number, places)
             match reference.value {
                 // Before the closing bracket.
                 .None => add_edit(mut outcome.edits, text, reference.name_end, reference.range.end - 1, " = $shown"),

@@ -61,7 +61,7 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
     rows.push(menu_row("Clear results", ICON_CLEAR, "", .ClearResults))
     rows.push(line())
     rows.push(Row { label: "View", icon: ICON_VIEW, hint: ">", command: .Some(.Show { menu: .View }), on: s.menu == .View })
-    rows.push(Row { label: "Settings", icon: ICON_SETTINGS, hint: ">", command: .Some(.Show { menu: .Settings }), on: s.menu == .Settings })
+    rows.push(Row { label: "Settings", icon: ICON_SETTINGS, hint: ">", command: .Some(.Show { menu: .Settings }), on: s.menu == .Settings || s.menu == .Decimals })
     let bottom = s.height - STATUS_H
     menu_rows(s, mut out, 8.0, bottom, rows)
     let x = std.f32.min(248.0, s.width - 240.0)
@@ -76,6 +76,7 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         let pinned = s.unpinned.is_some()
         sub.push(menu_row(if pinned { "Unpin" } else { "Pin on top" }, if pinned { ICON_UNPIN } else { ICON_PIN }, "Alt+P", .Pin))
         sub.push(menu_row("File tree", ICON_FOLDER, "Ctrl+E", .ToggleTree))
+        sub.push(menu_row("Outline", ICON_OUTLINE, "Ctrl+Shift+O", .ToggleOutline))
         sub.push(menu_row("Full screen", ICON_FULL, "F11", .FullScreen))
         sub.push(menu_row("Zen mode", ICON_ZEN, "F12", .Zen))
         menu_rows(s, mut out, x, bottom - 30.0, sub)
@@ -86,6 +87,20 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         sub.push(menu_row("Motion…", ICON_MOTION, "", .Show { menu: .Motion }))
         sub.push(line())
         sub.push(Row { label: "Autosave", icon: ICON_SAVE, hint: if s.settings.autosave { "On" } else { "Off" }, command: .Some(.Autosave), on: s.settings.autosave })
+        let places = if s.settings.decimals is .Some(n) { "$n" } else { "Auto" }
+        sub.push(menu_row("Decimal places", ICON_CALC, places, .Show { menu: .Decimals }))
+        sub.push(line())
+        let mine = s.is_scratchpad(s.active)
+        if !s.settings.scratchpad.is_empty() && !mine { sub.push(menu_row("Open scratchpad", ICON_NEW, "", .OpenScratchpad)) }
+        sub.push(Row { label: if mine { "Stop using as scratchpad" } else { "Use note as scratchpad" }, icon: ICON_PIN, hint: "", command: .Some(.ToggleScratchpad), on: mine })
+        menu_rows(s, mut out, x, bottom, sub)
+    }
+    if s.menu == .Decimals {
+        let sub: Vec<Row> = []
+        sub.push(Row { label: "Auto, up to 3", icon: "", hint: "", command: .Some(.Decimals { places: .None }), on: s.settings.decimals.is_none() })
+        for n in 0..MAX_DECIMALS + 1 {
+            sub.push(Row { label: if n == 1 { "1 decimal" } else { "$n decimals" }, icon: "", hint: "", command: .Some(.Decimals { places: .Some(n) }), on: s.settings.decimals == .Some(n) })
+        }
         menu_rows(s, mut out, x, bottom, sub)
     }
 }
@@ -378,7 +393,7 @@ pub fn overlay_items(s: app.App, mut screen: app.Screen) {
     }
     match s.menu {
         .None => return
-        .Main | .View | .Settings => main_menu(s, mut screen.over)
+        .Main | .View | .Settings | .Decimals => main_menu(s, mut screen.over)
         .Mode => mode_popup(s, mut screen.over)
         .Words => words_popup(s, mut screen.over)
         .Appearance => appearance(s, mut screen.over)

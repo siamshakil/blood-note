@@ -70,6 +70,7 @@ pub enum Menu {
     Main
     View
     Settings
+    Decimals
     Mode
     Words
     Appearance
@@ -178,6 +179,12 @@ pub enum Command {
     DefaultMotion
     EqualPanes
     ToggleTree
+    ToggleOutline
+    GoToHeading { row: u64 }
+    /// None for the usual way.
+    Decimals { places: Option<u64> }
+    ToggleScratchpad
+    OpenScratchpad
     /// Search across notes.
     Hunt
     CloseHunt
@@ -253,6 +260,7 @@ pub enum Msg {
     Field { entry: app.Entry, change: ui.FieldChange }
     ScrollFonts { rows: i64 }
     ScrollTree { rows: i64 }
+    ScrollOutline { rows: i64 }
     ScrollHunt { rows: i64 }
     ScrollVersions { rows: i64 }
     /// What the mouse and keyboard do in a version's text.
@@ -370,6 +378,7 @@ pub struct App {
     /// Whether the tree has the keyboard.
     pub in_tree: bool = false
     pub hunt: app.Hunting = app.Hunting {}
+    pub outline: app.Outline = app.Outline {}
     pub hover: Option<(u64, u64)> = .None
     pub mouse_x: f32 = 0.0
     pub mouse_y: f32 = 0.0

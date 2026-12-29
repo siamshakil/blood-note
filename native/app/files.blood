@@ -237,5 +237,8 @@ pub fn App.rename_commit(mut s: app.App) needs { std.sys.Fs } {
     s.marked = 0
     s.changes += 1
     s.tree.refresh()
-    if !old.is_empty() && s.tabs[i].doc.path is .Some(to) && to != old { s.versions_renamed(old, to) }
+    if !old.is_empty() && s.tabs[i].doc.path is .Some(to) && to != old {
+        if vault.util.same_path(old, s.settings.scratchpad) { s.settings.scratchpad = to.clone() }
+        s.versions_renamed(old, to)
+    }
 }

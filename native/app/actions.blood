@@ -319,7 +319,8 @@ priv fn outcome_of(mut s: app.App, i: u64, mut used: Vec<str>) -> Result<vault.c
     let paths: Map<str, str> = Map.new()
     if s.tabs[i].doc.path is .Some(p) { paths.insert(key.clone(), p.clone()) }
     let text = s.tabs[i].doc.text.clone()
-    vault.calc.calculate(key, text, { from_key, link =>
+    let places = s.settings.decimals
+    vault.calc.calculate(key, text, places, { from_key, link =>
         let from: Option<str> = .None
         if paths.lookup(from_key) is .Some(p) { from = .Some(p) }
         match move s.finder.find(from, link) {

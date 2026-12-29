@@ -575,6 +575,23 @@ priv fn hunt_back(mut v: ui.View<app.Msg>, at: ui.Rect) {
     })
 }
 
+priv fn outline_wheel(mut v: ui.View<app.Msg>) {
+    v.on_input({ move e =>
+        match move e.kind {
+            .Wheel { dx: _, dy, precise: _ } => .Send(.ScrollOutline { rows: if dy > 0.0 { 3i64 } else { -3i64 } })
+            _ => .Pass
+        }
+    })
+}
+
+priv fn outline_back(mut v: ui.View<app.Msg>, at: ui.Rect) {
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(ui.Color.clear()) })
+    v.col("outlinelist", layer(at), { mut v =>
+        v.button_box("back", "Outline of the note", ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, clear, .Ignore)
+        outline_wheel(mut v)
+    })
+}
+
 priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips: Vec<app.Btn>) {
     let p = s.theme.palette()
     match it {
@@ -603,6 +620,7 @@ priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips
                 })
             }
             if b.command is .Some(command) && command is .OpenHit { row: _ } { hunt_wheel(mut v) }
+            if b.command is .Some(command) && command is .GoToHeading { row: _ } { outline_wheel(mut v) }
             if b.command is .Some(command) && command is .SelectVersion { id: _ } {
                 v.on_input({ move e =>
                     match move e.kind {
@@ -631,6 +649,7 @@ priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips
         .Divider { at, stacked } => v.col_at("div", i, layer(at), { mut v => divider(s, mut v, at, stacked) })
         .Tree { at: _ } => {}
         .HuntList { at: _ } => {}
+        .OutlineList { at: _ } => {}
         .VersionTree { at: _ } => {}
         .Picture { clip: _, place: _, image: _ } => {}
         .PictureArea { at: _, label: _ } => {}
@@ -675,6 +694,7 @@ pub fn draw(s: app.App, mut v: ui.View<app.Msg>) {
             .PictureArea { at, label } => v.col("picturearea", layer(at), { mut v => picture_back(mut v, at, label) })
             .Tree { at } => tree_back(mut v, at)
             .HuntList { at } => hunt_back(mut v, at)
+            .OutlineList { at } => outline_back(mut v, at)
             .VersionTree { at } => version_back(mut v, at)
             .Version { at } => {
                 if s.versions is .Some(pane) {

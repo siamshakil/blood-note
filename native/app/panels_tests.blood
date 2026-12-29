@@ -1,0 +1,99 @@
+namespace app
+
+test "the_outline_follows_the_note" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "# One\ntext\n## Two *b*\n```\n# not one\n```\n### Three\nend")
+        put("/vault/b.md", "nothing")
+        let s = start()
+        s.open_path("/vault/b.md")
+        s.open_path("/vault/a.md")
+        s.settle()
+        send(mut s, .ToggleTree)
+        send(mut s, .ToggleOutline)
+        s.settle()
+        assert !s.tree_shown() && s.outline_shown()
+        assert s.outline.rows.len() == 3
+        assert s.outline.rows[1].text == "Two *b*" && s.outline.rows[2].level == 3u8
+        click(mut s, "Go to Three")
+        let caret = s.tabs[s.active].ed.caret()
+        assert text_of(s)[caret..text_of(s).len()] == "Three\nend"
+        assert s.focus == .Some(.Editor)
+        typed(mut s, "New ")
+        s.settle()
+        assert s.outline.rows[2].text == "New Three"
+        click(mut s, "b.md")
+        s.settle()
+        assert shows(s, "No headings")
+        send(mut s, .ToggleTree)
+        s.settle()
+        assert s.tree_shown() && !s.outline_shown()
+    }
+}
+
+test "decimals_are_used_at_the_next_calculation" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "```table\na = 10/4\n```\n")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        assert text_of(s).contains("2.5\n")
+        send(mut s, .Show { menu: .Decimals })
+        click(mut s, "2 decimals")
+        assert text_of(s).contains("2.5\n")
+        click(mut s, "Calculate note")
+        assert text_of(s).contains("2.50\n")
+        let again = parse_settings(std.json.encode(s.settings))
+        assert again.decimals == .Some(2u64)
+        assert parse_settings("{\"decimals\": 99}").decimals == .Some(MAX_DECIMALS)
+        assert parse_settings("{}").decimals.is_none() && parse_settings("{}").scratchpad.is_empty()
+    }
+}
+
+test "the_scratchpad_opens_first_and_saves_itself" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/pad.md", "")
+        put("/vault/a.md", "a")
+        let s = start()
+        s.open_path("/vault/pad.md")
+        s.settle()
+        send(mut s, .ToggleScratchpad)
+        assert s.settings.scratchpad == "/vault/pad.md" && !s.settings.autosave
+        typed(mut s, "quick")
+        s.autosave_all()
+        assert file("/vault/pad.md") == "quick"
+
+        // Another note is only saved when asked.
+        s.open_path("/vault/a.md")
+        s.settle()
+        typed(mut s, "x")
+        s.autosave_all()
+        assert file("/vault/a.md") == "a"
+
+        let next = start()
+        next.settings.scratchpad = "/vault/pad.md"
+        next.open_first([])
+        assert next.tabs.len() == 1 && next.tabs[0].doc.name() == "pad.md"
+        // Started with a file, that one opens.
+        let with = start()
+        with.settings.scratchpad = "/vault/pad.md"
+        with.open_first(["/vault/a.md"])
+        assert with.tabs.len() == 1 && with.tabs[0].doc.name() == "a.md"
+        // One that is gone is made again. One that can't be made gives a message.
+        std.sys.Fs.remove("/vault/pad.md")?
+        let gone = start()
+        gone.settings.scratchpad = "/vault/pad.md"
+        gone.open_first([])
+        assert gone.tabs[0].doc.name() == "pad.md" && gone.dialog.is_none()
+        let lost = start()
+        lost.settings.scratchpad = "/nowhere/at/all/pad.md"
+        lost.open_first([])
+        assert lost.dialog.is_some() && lost.tabs.len() == 1
+
+        send(mut gone, .RenameActive)
+        entry(mut gone, .Rename, "notes")
+        send(mut gone, .RenameCommit)
+        assert gone.settings.scratchpad == "/vault/notes.md"
+        send(mut gone, .ToggleScratchpad)
+        assert gone.settings.scratchpad.is_empty()
+    }
+}
