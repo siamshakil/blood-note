@@ -18,6 +18,8 @@ pub enum LineKind {
     Heading { level: u8 }
     /// A line across the page. Its characters show while the caret is on it.
     Rule
+    /// A line of a code block, in a font of one width, on a box behind the whole block.
+    Code { first: bool, last: bool }
 }
 
 /// The text size of a kind. The largest still fits a row of one and a half times the usual size.
@@ -25,6 +27,13 @@ pub fn LineKind.size(k: editor.LineKind, size: f32) -> f32 {
     let .Heading { level } = k else { return size }
     let scale: f32 = if level == 1 { 1.3 } else if level == 2 { 1.2 } else { 1.1 }
     std.f32.round(size * scale)
+}
+
+pub fn LineKind.is_code(k: editor.LineKind) -> bool { k is .Code { first: _, last: _ } }
+
+/// The face a kind is written in.
+pub fn LineKind.face(k: editor.LineKind, usual: u8, bold: u8) -> u8 {
+    if k.is_heading() { bold } else if k.is_code() { ui.FACE_MONO } else { usual }
 }
 
 pub fn LineKind.is_heading(k: editor.LineKind) -> bool { k is .Heading { level: _ } }
@@ -116,7 +125,7 @@ pub fn Para.new(move text: str) -> editor.Para {
 /// Changes how the paragraph looks, which means measuring it again. False if it was so already.
 pub fn Para.set_kind(mut p: editor.Para, kind: editor.LineKind) -> bool {
     if p.kind == kind { return false }
-    let same = p.kind.is_heading() == kind.is_heading() && !kind.is_heading()
+    let same = p.kind.is_heading() == kind.is_heading() && !kind.is_heading() && p.kind.is_code() == kind.is_code()
     p.kind = kind
     // No generation is 0, so the next `sync` drops the measures.
     if !same { p.font_gen = 0 }
@@ -145,7 +154,7 @@ pub fn Para.measure_chunk(mut p: editor.Para, i: u64, cfg: editor.Cfg) needs { e
     if p.chunks[i].stops.len() > 0 { return }
     let a = p.chunks[i].start
     let piece = p.text[a..a + p.chunks[i].len].clone()
-    let run = measure_run(piece, if p.kind.is_heading() { cfg.bold } else { cfg.face }, p.kind.size(cfg.size), cfg.tab_w)
+    let run = measure_run(piece, p.kind.face(cfg.face, cfg.bold), p.kind.size(cfg.size), cfg.tab_w)
     p.chunks[i].stops = run.stops.clone()
     p.chunks[i].xs = run.xs.clone()
     p.chunks[i].width = advance_to(p.chunks[i], p.chunks[i].xs.len() - 1)

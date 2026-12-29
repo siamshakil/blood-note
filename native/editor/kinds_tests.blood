@@ -47,8 +47,8 @@ test "layout with headings after edits equals a fresh layout" (seed: u64) {
             ed.replace(range(a, b), piece(mut s))
             set.clear()
             for p in 0..ed.line_count() {
-                let k = rnd(mut s, 5)
-                if k == 0 { set.push((p, .Rule)) } else if k < 4 { set.push((p, .Heading(k.to_u8()))) }
+                let k = rnd(mut s, 7)
+                if k == 0 { set.push((p, .Rule)) } else if k < 4 { set.push((p, .Heading(k.to_u8()))) } else if k < 6 { set.push((p, .Code { first: k == 4, last: k == 5 })) }
             }
             ed.set_kinds(set)
             if rnd(mut s, 2) == 0 { ed.refresh() }
@@ -59,4 +59,23 @@ test "layout with headings after edits equals a fresh layout" (seed: u64) {
     fresh.resize(ed.width, ed.height)
     fresh.set_kinds(set)
     assert got == all_rows(mut fresh)
+}
+
+test "a code block has one box" {
+    let ed = Editor.new("a\n```\nb\n```\n```\nc\n```\nd")
+    provide { editor.Measure.Fixed } {
+        ed.resize(800.0, 400.0)
+        ed.set_kinds(kinds([(1u64, .Code { first: true, last: false }), (2u64, .Code { first: false, last: false }), (3u64, .Code { first: false, last: true }), (4u64, .Code { first: true, last: false }), (5u64, .Code { first: false, last: false }), (6u64, .Code { first: false, last: true })]))
+        ed.refresh()
+        let y = ed.rect_of(0).y
+        let boxes = code_boxes(ed)
+        assert boxes.len() == 2
+        assert boxes[0].0 == y + 24.0 && boxes[0].1 == y + 96.0
+        assert boxes[1].0 == y + 96.0 && boxes[1].1 == y + 168.0
+        // Cut by the lower edge: the box goes on.
+        ed.resize(800.0, 60.0)
+        ed.refresh()
+        let cut = code_boxes(ed)
+        assert cut.len() == 1 && cut[0].1 > 100.0
+    }
 }

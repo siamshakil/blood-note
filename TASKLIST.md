@@ -14,7 +14,7 @@ impossible, write that under the task and stop; do not guess.
 | 6 | Decimal places | – | [x] |
 | 7 | Scratchpad | – | [x] |
 | 8 | Outline | – | [x] |
-| 9 | Code block look | – | [ ] |
+| 9 | Code block look | – | [x] |
 | 10 | Custom shortcuts | 5, 8 | [ ] |
 | 11 | Release 1.2.0 | all | [ ] |
 

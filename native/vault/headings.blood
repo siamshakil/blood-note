@@ -39,9 +39,31 @@ priv fn blank(text: str, from: u64, to: u64) -> bool {
     true
 }
 
+/// A code block: its first and last line, with the lines of marks around it.
+@derive(Copy, Eq, Show)
+pub struct Block {
+    pub first: u64
+    pub last: u64
+}
+
 /// All headings and separating lines, from the top.
 pub fn find(text: str) -> Vec<Line> {
     let out: Vec<Line> = []
+    let blocks: Vec<Block> = []
+    scan(text, mut out, mut blocks)
+    out
+}
+
+/// All code blocks, from the top. One that is not closed goes to the end.
+pub fn code_blocks(text: str) -> Vec<Block> {
+    let lines: Vec<Line> = []
+    let out: Vec<Block> = []
+    scan(text, mut lines, mut out)
+    out
+}
+
+priv fn scan(text: str, mut out: Vec<Line>, mut blocks: Vec<Block>) {
+    let first: u64 = 0
     let open: Option<Fence> = .None
     let index: u64 = 0
     let start: u64 = 0
@@ -55,10 +77,16 @@ pub fn find(text: str) -> Vec<Line> {
             let same = run(text, lead, end, mark)
             let after = lead + same
             if open is .Some(fence) {
-                if mark == fence.mark && same >= fence.length && blank(text, after, end) { open = .None }
+                if mark == fence.mark && same >= fence.length && blank(text, after, end) {
+                    open = .None
+                    blocks.push(Block { first, last: index })
+                }
             } else if (mark == '`' || mark == '~') && same >= 3 {
                 // With another backtick, it is code within a line.
-                if mark == '~' || std.text.find_byte_in(text, after, end, '`') == end { open = .Some(Fence { mark, length: same }) }
+                if mark == '~' || std.text.find_byte_in(text, after, end, '`') == end {
+                    open = .Some(Fence { mark, length: same })
+                    first = index
+                }
             } else if lead - start <= 3 {
                 if mark == '#' && same <= 3 && after < end && (text.byte(after) == ' ' || text.byte(after) == '\t') {
                     out.push(Line { index, start, marks_end: after, kind: .Heading(same.to_u8()) })
@@ -70,5 +98,5 @@ pub fn find(text: str) -> Vec<Line> {
         index += 1
         start = end + 1
     }
-    out
+    if open.is_some() { blocks.push(Block { first, last: index - 1 }) }
 }

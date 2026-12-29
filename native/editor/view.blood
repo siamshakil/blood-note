@@ -28,6 +28,10 @@ priv fn to_input(dragging: bool, move e: ui.InputEvent) -> Option<editor.Input> 
     }
 }
 
+// How far the box of a code block reaches past the text, and past the edge of the screen.
+const CODE_PAD: f32 = 10.0
+const CODE_BEYOND: f32 = 60.0
+
 priv fn fill<Msg>(mut v: ui.View<Msg>, x: f32, y: f32, w: f32, h: f32, color: ui.Color) {
     if w <= 0.0 || h <= 0.0 { return }
     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, h), fill: color })
@@ -69,7 +73,7 @@ priv fn row_text<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow
     let n = f.stops.len()
     let kind = ed.paras[f.row.p].kind
     let size = kind.size(look.size)
-    let font = ui.Font { size_pt: size, face: if kind.is_heading() { look.bold } else { look.face }, explicit_face: true }
+    let font = ui.Font { size_pt: size, face: kind.face(look.face, look.bold), explicit_face: true }
     // Larger text stands on the same line as the usual size would.
     let lift = (size - look.size) * ASCENT
     let colors: Vec<editor.Colored> = []
@@ -135,7 +139,7 @@ priv fn rule_of_row<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.Frame
                 fill(mut v, ed.left, f.y + look.line_h - 1.0, ed.col_w, 1.0, look.rule)
             }
         }
-        .Plain => {}
+        .Plain | .Code { first: _, last: _ } => {}
     }
 }
 
@@ -168,6 +172,30 @@ priv fn marks_of_row<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.Fram
     }
 }
 
+/// The top and bottom of the box behind each code block on screen. Where a block goes on
+/// above or below, the box does too, so that its round corners are out of sight.
+pub fn code_boxes(ed: editor.Editor) -> Vec<(f32, f32)> {
+    let out: Vec<(f32, f32)> = []
+    let top: Option<f32> = .None
+    let bottom: f32 = 0.0
+    for f in ed.frame.rows {
+        let .Code { first, last } = ed.paras[f.row.p].kind else {
+            if top is .Some(t) { out.push((t, bottom)) }
+            top = .None
+            continue
+        }
+        if top.is_none() { top = .Some(if first && f.row.start == 0 { f.y } else { f.y - CODE_BEYOND }) }
+        let ends = last && f.row.end == ed.paras[f.row.p].text.len()
+        bottom = f.y + ed.look.line_h + (if ends { 0.0f32 } else { CODE_BEYOND })
+        if ends && top is .Some(t) {
+            out.push((t, bottom))
+            top = .None
+        }
+    }
+    if top is .Some(t) { out.push((t, bottom)) }
+    out
+}
+
 /// Draws the editor as laid out by the last `refresh`, `handle`, `tick` or `work`. `send` turns
 /// an input into a message; pass that to `handle` in the app's update.
 pub fn view<Msg>(ed: editor.Editor, key: str, look: editor.Look, mut v: ui.View<Msg>, send: |move editor.Input| -> Msg) {
@@ -175,6 +203,10 @@ pub fn view<Msg>(ed: editor.Editor, key: str, look: editor.Look, mut v: ui.View<
     let box = ui.Box { w: ui.Sizing.Fixed { pt: ed.width }, h: ui.Sizing.Fixed { pt: ed.height }, style }
     let g = v.open_stack(key, box)
     let caret_line = if ed.frame.rows.len() > 0 { caret_para(ed) } else { 0 }
+    for (top, bottom) in code_boxes(ed) {
+        let at = ui.Rect.new(ed.left - CODE_PAD, top, ed.col_w + 2.0 * CODE_PAD, bottom - top)
+        let _ = v.paint_rect(ui.PaintRect { at, fill: look.code, radius: 8.0 })
+    }
     for f in ed.frame.rows { marks_of_row(mut v, ed, f, look) }
     let bar_x = ed.width - BAR
     let (top, size) = thumb(ed)

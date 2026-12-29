@@ -145,9 +145,9 @@ priv fn prev_row(mut ed: editor.Editor, r: editor.Row) -> Option<editor.Row> nee
 
 priv fn run_of(mut ed: editor.Editor, text: str, kind: editor.LineKind) -> editor.Run needs { editor.Measure } {
     // Headings are measured apart. No line has a line break, so the keys can't meet.
-    let key = if kind is .Heading { level } { "$level\n$text" } else { text.clone() }
+    let key = if kind is .Heading { level } { "$level\n$text" } else if kind.is_code() { "code\n$text" } else { text.clone() }
     if ed.runs.get_view(key) is .Some(run) { return Run { stops: run.stops.clone(), xs: run.xs.clone() } }
-    let run = measure_run(text, if kind.is_heading() { ed.look.bold } else { ed.look.face }, kind.size(ed.look.size), ed.tab_w)
+    let run = measure_run(text, kind.face(ed.look.face, ed.look.bold), kind.size(ed.look.size), ed.tab_w)
     if ed.runs.len() >= RUN_CACHE { ed.runs.clear() }
     ed.runs.insert(move key, Run { stops: run.stops.clone(), xs: run.xs.clone() })
     run

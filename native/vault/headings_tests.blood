@@ -33,3 +33,17 @@ test "code blocks and tables have no headings" {
     // Shorter or other marks don't close it.
     assert told("````\n```\n# no\n````\n# yes") == "4:h1"
 }
+
+priv fn blocks_told(text: str) -> str {
+    let out: Vec<str> = []
+    for b in code_blocks(text) { out.push("${b.first}-${b.last}") }
+    std.text.join(out, " ")
+}
+
+test "where code blocks are" {
+    assert blocks_told("a\n```\ncode\n```\nb") == "1-3"
+    assert blocks_told("```table\na = 1\n```\n~~~\n```\n~~~") == "0-2 3-5"
+    assert blocks_told("````\n```\n````\n") == "0-2"
+    assert blocks_told("x\n```\nto the end\n") == "1-3"
+    assert blocks_told("```code``` in a line") == "" && blocks_told("") == ""
+}

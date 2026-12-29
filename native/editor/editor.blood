@@ -20,6 +20,8 @@ pub struct Look {
     pub result: ui.Color
     /// Separating lines, and the one below a first heading.
     pub rule: ui.Color
+    /// The box behind a code block.
+    pub code: ui.Color
     pub scrollbar: ui.Color
 }
 
@@ -36,6 +38,7 @@ pub fn Look.new() -> editor.Look {
         marker: ui.Color.from_rgb(0xff5566, 1.0),
         result: ui.Color.from_rgb(0x7ab4ff, 1.0),
         rule: ui.Color.from_rgb(0x8a93a3, 0.6),
+        code: ui.Color.from_rgb(0xdde1e6, 0.07),
         scrollbar: ui.Color.from_rgb(0x8a93a3, 0.45),
     }
 }

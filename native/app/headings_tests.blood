@@ -9,7 +9,7 @@ test "headings show while typing, only in markdown" {
         assert s.tabs[0].ed.kind(0) == .Heading(1u8)
         typed(mut s, "\ntext\n---\n```table\n# note\nw = 2\n```\n")
         assert s.tabs[0].ed.kind(1) == .Plain && s.tabs[0].ed.kind(2) == .Rule
-        assert s.tabs[0].ed.kind(4) == .Plain
+        assert s.tabs[0].ed.kind(4) == .Code { first: false, last: false }
         // The text itself stays as it was typed.
         assert text_of(s).starts_with("# Title\ntext\n---\n")
 
