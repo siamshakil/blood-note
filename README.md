@@ -22,12 +22,15 @@ It will help if you are preparing for competency exams like IELTS or GRE. It als
 - **Pin on top (Alt+P):** a small window that stays above all others, for taking notes while you read or watch something.
 - **Find and replace:** plain, wildcard or regex, with live highlights.
 - **Search notes (Ctrl+Shift+F):** find notes by name, and words in all notes, in your vault or folder.
-- **Headings:** `#`, `##` and `###` are bold and larger in `.md` files, and `---` is a line across the page.
+- **Headings:** `#`, `##` and `###` are bold and larger in `.md` files, `---` is a line across the page, and code blocks have a box.
 - **Autosave:** if you turn it on. It never overwrites what another program changed.
+- **Outline (Ctrl+Shift+O):** the headings of the note, to click on.
+- **Scratchpad:** a note of your choice that opens at every start and saves itself.
 - **Calc:** define a value once in a `table` block and use it anywhere, also from other notes. F9 calculates. You can also set variables in the note's text.
 - **Links:** `[[note]]` opens with Ctrl+click. A box suggests notes, images and variables while you type.
 - **Images:** a preview when the mouse rests on a link. Click to view it in a pane with zoom.
-- **Versions (F6):** keep named versions of a note, and compare them word by word while you write. Something like Git, but in its simplest form.
+- **Versions (F6):** try different directions of a note in branches, go from one to the other, compare them word by word while you write, and merge them. Something like Git, but in its simplest form.
+- **Your own shortcuts:** nearly every shortcut can be changed.
 - **Zip it:** a note with its images, linked notes and versions in one zip file.
 - **Zen mode (F12):** nothing on screen but your text.
 - **Six themes:** Sky, Sunset, Jade, Sanguine, Dark and White, with the fonts installed on your computer.
@@ -36,7 +39,7 @@ It will help if you are preparing for competency exams like IELTS or GRE. It als
 
 **[How to use](HOW_TO_USE.md)** explains every feature step by step.
 
-It opens and saves `.txt` and `.md` files. Apart from headings and `---`, Markdown is shown as plain text. The [product document](PRD.md) describes the functions and rules in detail.
+It opens and saves `.txt` and `.md` files. Apart from headings, `---` and code blocks, Markdown is shown as plain text. The [product document](PRD.md) describes the functions and rules in detail.
 
 ## Install
 
@@ -97,13 +100,15 @@ All code here is Blood. Its UI toolkit brings a layer in C for Windows.
 | Ctrl+F, F3 / Shift+F3 | Open or close find and replace, next / previous match |
 | Ctrl+Shift+F | Search all notes |
 | F9 | Calculate the note |
-| Ctrl+E | File tree |
+| Ctrl+E / Ctrl+Shift+O | File tree / outline |
 | F6, F8 / Shift+F8 | Versions, next / previous change |
 | Alt+V / Alt+H | Split view side by side / stacked |
 | Alt+P | Pin on top, in a small window |
 | Alt+Z / Ctrl+L | Line wrapping / line numbers |
 | F12 / F11 | Zen mode / full screen |
 | Ctrl+scroll | Text size |
+
+These can be changed in the menu under Settings.
 
 ## Licence
 

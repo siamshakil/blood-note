@@ -6,7 +6,9 @@ Everything Blood Note can do, and how to do it. For a short overview, see the [R
 
 - [First steps](#first-steps)
 - [Files and tabs](#files-and-tabs)
+- [Scratchpad](#scratchpad)
 - [Writing](#writing)
+- [Outline](#outline)
 - [Word count and goal](#word-count-and-goal)
 - [Timer, Log time and Pomodoro](#timer-log-time-and-pomodoro)
 - [Two notes at once](#two-notes-at-once)
@@ -21,6 +23,7 @@ Everything Blood Note can do, and how to do it. For a short overview, see the [R
 - [Zen mode and full screen](#zen-mode-and-full-screen)
 - [Themes, fonts and other settings](#themes-fonts-and-other-settings)
 - [Example: an IELTS or GRE essay](#example-an-ielts-or-gre-essay)
+- [Your own shortcuts](#your-own-shortcuts)
 - [All shortcuts](#all-shortcuts)
 - [Questions](#questions)
 
@@ -30,7 +33,7 @@ Everything Blood Note can do, and how to do it. For a short overview, see the [R
 2. Press Ctrl+S to save it, preferably in the folder where you keep your notes. Links, images, versions and Zip it only work in saved notes.
 3. Everything else is in the menu, at the left end of the status bar at the bottom. Rest the mouse on a button to see what it does.
 
-The buttons for Calc, the theme, split view and pinning are at the bottom right, above the status bar.
+The buttons at the bottom right, above the status bar, are from left to right: calculate, clear results, file tree, outline, versions, theme, split view, swap the two notes (only in split view) and pin on top. A narrow window shows fewer of them; everything is in the menu too.
 
 ## Files and tabs
 
@@ -49,6 +52,15 @@ The buttons for Calc, the theme, split view and pinning are at the bottom right,
 - **Autosave** is in the menu under Settings, and off at first. It saves notes that have a file when you pause, leave the window or close them. If another program changed or removed the file, it stops for that note and tells you; Ctrl+S then decides. Calculated results are saved too, also those from opening a note.
 - After a crash or power cut, unsaved text is back at the next start. Save it then, as it isn't in the file yet.
 
+## Scratchpad
+
+A note for quick thoughts that is there whenever you start the program.
+
+1. Open the note you want for it, or save a new one.
+2. Choose **Use note as scratchpad** in the menu under Settings.
+
+From then on, it opens at every start, and it always saves itself, also with autosave off. If you open a certain file from Windows, you get that file instead. **Open scratchpad** in the menu brings it back at any time, and **Stop using as scratchpad** under Settings, while that note is open, ends it. The note itself stays.
+
 ## Writing
 
 - **Undo and redo:** Ctrl+Z and Ctrl+Y.
@@ -57,8 +69,12 @@ The buttons for Calc, the theme, split view and pinning are at the bottom right,
 - **Line numbers:** Ctrl+L.
 - **Headings:** in `.md` files, `# `, `## ` and `### ` at the start of a line make it bold and larger. The first kind also gets a line below it.
 - **Separating line:** `---` alone on a line. You see the dashes while the cursor is on it.
-- Code and `table` blocks stay as they are, so `# comment` in them is no heading.
+- **Code blocks:** in `.md` files, what is between two lines of ` ``` ` has a box and a font of one width, also `table` blocks. `# comment` in them is no heading.
 - **Today's date:** Ctrl+; writes it at the cursor, such as `2026-12-29`.
+
+## Outline
+
+Ctrl+Shift+O, or the list button at the bottom right, shows the headings of the note on the left. Click one to go there. It lists `#`, `##` and `###` in `.md` files, and takes the place of the file tree.
 
 ## Word count and goal
 
@@ -96,6 +112,7 @@ Click the tomato for 25 minutes of writing. When they are over, a 🍅 is added 
 - Alt+V puts two notes side by side, Alt+H one below the other. The same key closes the split view.
 - Click a pane to write in it. Word count, search, saving and Log time follow that pane.
 - Click a tab to show that note in the active pane.
+- The button with two arrows, at the bottom right, swaps the two notes.
 - Drag the line between the panes to resize them, or double-click it to make them equal.
 
 ## Pin on top
@@ -182,7 +199,8 @@ The plate is {width = 120} x {length = 240} mm, so {area = 28800} mm2.
 - **Units** aren't calculated. Put them in the name, such as `thk_mm`.
 - **Names that aren't defined** count as 0, and a message tells you which ones they are.
 - **Errors** are listed with their line numbers, and nothing is changed until they are fixed.
-- **Clear results** in the menu removes all results and keeps the formulas.
+- **Clear results**, in the menu or with the eraser button, removes all results and keeps the formulas.
+- **Decimal places**, in the menu under Settings: *Auto* shows up to 3 and leaves out zeros at the end. With a number from 0 to 10, every result has exactly that many. Only what is shown is rounded, and Calc goes on with the full value. Press F9 to see the change.
 
 Notes are also calculated when you open them.
 
@@ -242,6 +260,8 @@ Versions are plain text files in the folder `.versions` next to the note. In not
 - **Appearance**, in the menu under Settings: theme, font, text size, line length, wrapping and line numbers.
 - **Motion**, in the same place: how the text scrolls and the cursor glides. Set the cursor's glide time to 0 to turn it off.
 
+- **Autosave**, **Decimal places** and **Shortcuts** are there too.
+
 Your settings are remembered. They are in `%APPDATA%\Blood Note`.
 
 ## Example: an IELTS or GRE essay
@@ -250,9 +270,19 @@ Your settings are remembered. They are in `%APPDATA%\Blood Note`.
 2. Press Alt+V, write your outline in one pane and the essay in the other.
 3. Press F5 to start.
 4. Press Ctrl+P after the plan, the draft and the review, to see how long each of them took.
-5. Save a version with F6 before you correct the essay, and compare the two afterwards.
+5. Before you correct the essay, press F6 and make a **New version**, such as `corrected`. The first draft stays as `Base`, and a click on it shows what you changed.
+
+## Your own shortcuts
+
+1. Choose **Shortcuts…** in the menu under Settings.
+2. Click a line and press the new keys. Backspace leaves it without keys, and Esc cancels.
+3. If the keys are in use, you see by what. **Use it here** takes them from there.
+
+You can use F1 to F12 (not F11), and Ctrl or Alt with a letter, digit or sign. Ctrl+A, C, X, V, Y and Z stay as they are, for editing text. **Reset all** brings back the usual shortcuts. The menu and the tooltips show your own.
 
 ## All shortcuts
+
+These are the usual ones. New version, Clear results, Swap panes and Open scratchpad have none, but you can give them one.
 
 | Shortcut | Action |
 |---|---|
@@ -268,8 +298,9 @@ Your settings are remembered. They are in `%APPDATA%\Blood Note`.
 | Ctrl+Shift+F | Search all notes |
 | F3 / Shift+F3 | Next / previous match |
 | F9 or Ctrl+Shift+C | Calculate the note |
-| Ctrl+click | Open a linked note or image |
+| Ctrl+click | Open a linked note or image. In the versions list, pick several |
 | Ctrl+E | File tree |
+| Ctrl+Shift+O | Outline |
 | F6 | Versions |
 | F8 / Shift+F8 | Next / previous change |
 | Alt+V / Alt+H | Split view side by side / stacked |

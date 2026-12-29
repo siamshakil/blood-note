@@ -10,7 +10,7 @@
 | License | MIT |
 | Status | All features below are built, unless listed under "Not included" |
 
-Blood Note does what [TempoWriter](https://github.com/siamshakil/tempo-writer) 0.9.12 does, written in another language, and this document started as TempoWriter's. What Blood Note has in addition: search across notes (3.5), headings and separating lines (3.6), and autosave (3.7). The user manual is [HOW_TO_USE.md](HOW_TO_USE.md).
+Blood Note does what [TempoWriter](https://github.com/siamshakil/tempo-writer) 0.9.12 does, written in another language, and this document started as TempoWriter's. What Blood Note has in addition: search across notes (3.5), headings and separating lines (3.6), autosave (3.7), an outline (3.10), versions as branches that can be merged (3.12), a scratchpad (3.7) and shortcuts that can be changed (4). The user manual is [HOW_TO_USE.md](HOW_TO_USE.md).
 
 ## 1. Purpose
 
@@ -56,6 +56,7 @@ A note can be worked on with what belongs to it: images are shown next to the te
 ### 3.3 Split view
 - Shows two documents at once, such as an outline next to a draft, side by side or stacked. Turned on in the menu under View or with a shortcut, and off the same way.
 - The other pane shows the next tab. If there is only one tab, it gets a new document.
+- **Swap panes**, with a button at the bottom right or in the menu under View, exchanges the two notes. The one being written in stays active.
 - Click a pane to write in it. Word count, search, Log time and saving belong to that pane, which has a dot before its name.
 - Clicking a tab shows it in the active pane. If it is already in the other pane, that pane becomes the active one, so a document is never shown twice.
 - Drag the line between the panes to resize them, or double-click it to make them equal.
@@ -95,7 +96,8 @@ A note can be worked on with what belongs to it: images are shown next to the te
 ### 3.6 Editor
 - **Headings:** in `.md` files, lines that start with `# `, `## ` or `### ` are bold and larger, in three sizes. The first kind has a line below it. The `#` stays visible, but faint.
 - **Separating line:** three or more dashes alone on a line are drawn as a line across the page. The dashes show while the cursor is on it.
-- Code blocks, `table` blocks and other files have neither. The file itself is never changed by this, and all rows keep the same height.
+- **Code blocks:** in `.md` files, the lines from ` ``` ` to ` ``` `, also `table` blocks, have a box with round corners and a font of one width. The backticks stay visible.
+- Headings and separating lines are not looked for in code blocks. Other files than `.md` have none of these. The file itself is never changed by this, and all rows keep the same height.
 - Plain text editing with undo and redo. One undo takes back about two seconds of typing, not everything.
 - Text sits in a centred column. Its width is set in characters per line (40 to 140, normally 75), or it uses the full window.
 - **Line wrapping** can be turned off. Long lines then run past the edge, with a scroll bar below, and the text uses the full window width.
@@ -107,7 +109,7 @@ A note can be worked on with what belongs to it: images are shown next to the te
 - Characters missing from the chosen font, such as Bangla, are shown with a Windows font.
 
 ### 3.7 Files and tabs
-- Opens and saves `.txt` and `.md` files. Apart from headings and separating lines (see 3.6), Markdown is shown as plain text.
+- Opens and saves `.txt` and `.md` files. Apart from headings, separating lines and code blocks (see 3.6), Markdown is shown as plain text.
 - New documents are called `doc 01.md`, `doc 02.md` and so on until they are saved.
 - **Renaming:** double-click a tab, or use Rename in the menu. Enter or a click elsewhere takes the new name, Esc keeps the old one. The file on disk is renamed too, without saving other changes. The ending stays if none is typed, and another file is never replaced.
 - Several files can be open at once, as tabs at the bottom. Each tab has its own undo history.
@@ -120,6 +122,7 @@ A note can be worked on with what belongs to it: images are shown next to the te
   - It never asks and never overwrites: if another program changed the file, or it is gone, the note stays unsaved and a notice says so. Ctrl+S then decides.
   - If saving fails, a notice says so once, and it is tried again every 30 seconds.
   - New notes without a file are not saved by it.
+- **Scratchpad:** "Use note as scratchpad", in the menu under Settings, chooses the active note. It opens at every start without a file on the command line, and is made again if it is missing. It is always saved as with autosave, also if that is off. "Open scratchpad" in the menu opens it, and "Stop using as scratchpad" ends it.
 - **Safe saving:** writes a new file and then swaps it in, so a crash while saving leaves the old or the new text, never half of one.
 - **Changes by other programs:** if the file was changed since it was opened, saving asks first: Save as, Overwrite, Cancel.
 - A file can only be open in one tab.
@@ -142,13 +145,13 @@ A note can be worked on with what belongs to it: images are shown next to the te
 
 - Font picker with search, listing every installed font. Applies to all tabs.
 - Text size from 10 to 72, in the Appearance window or with Ctrl+scroll.
-- **Menu:** files and tools are in the menu itself. The file tree, split view, full screen and zen mode are under View, and Appearance, Motion and Autosave are under Settings.
+- **Menu:** files and tools are in the menu itself. The file tree, split view, full screen and zen mode are under View, and Appearance, Motion, Shortcuts, Autosave, Decimal places and the scratchpad are under Settings.
 - **Motion window**, in the menu under Settings: distance, duration, soft start and soft stop of scrolling, with a curve of the speed, and the cursor's glide time (0 turns it off). The text can be scrolled while it is open, to try the settings.
 - Theme, text size, line length, wrapping, line numbers and font are together in the Appearance window, in the menu under Settings.
 - Full screen, which hides the title bar.
 - **Pin on top** (Alt+P, or the button at the bottom right) makes the window small and keeps it above all others. Its top right corner stays where it is. While it is narrow, the clock is hidden, and Log time and the timer's options are icons. The same again puts the window back, and so does closing the app. Not possible in full screen.
 - **Zen mode** hides the title bar, status bar and tabs, and the text area fills the window from edge to edge. They slide in while the mouse is at the top or bottom edge. When a countdown ends, "Time's up!" shows briefly over the text. Works in a window or together with full screen, and is always off at start.
-- The title bar of Windows, in the colours of the theme. The buttons for Calc, the theme, split view and pinning are at the bottom right, above the status bar. The split view button opens two panes side by side, and closes split view in either direction.
+- The title bar of Windows, in the colours of the theme. The buttons at the bottom right, above the status bar, are for Calc, clearing results, the file tree, the outline, versions, the theme, split view, swapping the notes (only in split view) and pinning. A narrow window hides some of them. The split view button opens two panes side by side, and closes split view in either direction.
 
 ### 3.9 Calc and wikilinks
 
@@ -190,8 +193,8 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - **Errors:** with any error, nothing is written. All errors are listed with their line numbers. On opening, there is only a short notice.
 - **Not defined is 0:** this goes for a name in a formula, for `{name = 5}` and `{[[note]].name}` in the text, and for a variable without a value (`x =`). A message names those that are not defined, also when a note opens, so that a typing mistake doesn't stay hidden. A note that can't be found is still an error.
 - An unknown `{name}` may be ordinary text, so it is left alone and only counted as a warning.
-- **Clear results** in the menu removes all results and values, and leaves the formulas and names: `{x = 6}` becomes `{x}`. It is one undo step. They come back when the note is calculated, also when it opens again.
-- **Numbers** are calculated in full precision and shown with up to 3 decimals, such as 15.123, without zeros at the end. A value closer to zero than 0.0005 is shown as 0, but is still used in full in other formulas.
+- **Clear results**, in the menu or with the button beside Calc, removes all results and values, and leaves the formulas and names: `{x = 6}` becomes `{x}`. It is one undo step. They come back when the note is calculated, also when it opens again.
+- **Numbers** are calculated in full precision and shown with up to 3 decimals, such as 15.123, without zeros at the end. **Decimal places**, in the menu under Settings, sets a fixed number from 0 to 10 instead: with 2, a third is `0.33` and one is `1.00`. Only what is shown is rounded. A value too small to show is written as 0, but is still used in full in other formulas. A new setting shows from the next calculation on.
 
 **Suggestions** appear in a box while typing:
 - After `{` or in a formula: the variables of the note, and those of other notes that are open, with their link. In a formula, they start with the first letter.
@@ -209,11 +212,12 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - If several notes elsewhere in the vault have the name, that is an error that lists them.
 - A note has to be saved before its links work.
 
-### 3.10 File tree
+### 3.10 File tree and outline
 - Ctrl+E shows or hides the folders and notes (`.md` and `.txt`) on the left. The top is the vault of the active note, or else its folder. Hidden folders are left out.
 - It goes to the active note, which is in the accent colour. A click opens a note in a tab.
 - With the keyboard: the arrow keys move, open and close folders, Enter opens, and Esc goes back to the text.
 - Its edge can be dragged to resize it. It is hidden in zen mode, and always off at start.
+- **Outline** (Ctrl+Shift+O, or the button at the bottom right): the headings of the active note, in the place of the file tree. It has the three sizes of 3.6, set in by their level, and the one the cursor is in is marked. A click goes to the heading.
 
 ### 3.11 Images
 - Links to images are shown in the accent colour: `![[photo.png]]`, `[[photo.png]]` and `![label](photo.png)`. PNG, JPG, WebP, BMP and the first picture of a GIF can be shown.
@@ -236,16 +240,22 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - Images are read in the background. Those larger than 4096 pixels are made smaller in memory. Files are never changed.
 
 ### 3.12 Versions
-- **What for:** save the note as a base, try a direction, go back to the base and try another, and compare them.
-- **Open:** with F6 or in the menu. The versions are next to the text, in the same place as an image. Esc or F6 closes them.
-- **Save version:** keeps the text as it is now, with a name. A new version follows from the one the note was last saved as or continued from, so versions form a tree. A filled circle marks that one.
+- **What for:** keep the note as a base, try a direction, go back to the base and try another, compare them, and merge what is good.
+- **A version is a branch, not a frozen copy.** The note always has the text of the open version, and saving, also by autosave, writes to both. A note without versions is saved as usual.
+- **Open the pane:** with F6, the button at the bottom right, the version's name in the status bar, or in the menu. It is always at the right of the text. Esc or F6 closes it.
+- **New version:** saves the note, and starts a copy of it under a new name, which is then open. If there are no versions yet, the text first becomes `Base`. A new version follows from the open one, so versions form a tree. A filled circle and "now" mark the open one, and the status bar shows its name if there is room.
+- **Open a version:** with a double-click or the button. The text of the open version is saved to it first. Undo doesn't go back into the version that was left. If another program changed the file, it asks as saving does, and the version stays open. If a file can't be written, the version stays open too.
 - **Compare:** choosing a version, also with the arrow keys, shows it next to the note. New words are green in the note, and words that are gone are red in the version. A red line in the note marks where something was removed. This follows the typing. In long or very different texts, it follows after a short pause.
 - **Two versions:** "Compare with…" keeps the chosen version, and the next one chosen is compared with it, both in one text.
 - **Changes:** F8 and Shift+F8 go to the next and previous change. The number of changes, new words and removed words is shown. A passage that is mostly different counts as one change. A moved passage shows as removed and added.
 - **Scrolling:** the note and the version stay at the same place in the text.
-- **Continue from here:** makes a version the text of the note, as one undo step. If the text now is in no version, it asks whether to save it as one first. The file changes only when the note is saved.
-- **Rename and delete:** deleting asks first. Versions made from a deleted one then follow from the one before it.
-- **Files:** plain text in `.versions/<note>/` next to the note, with the list in `versions.json`. The file tree, search for links and Obsidian leave this folder out. Renaming the note in Blood Note takes its versions along.
+- **Merge:** Ctrl+click picks two or more versions. Merging makes a new version, such as `Merge A + B`, and opens it. The picked ones don't change.
+  - Changes are found line by line, from the text the versions have in common. A change in only one of them is taken.
+  - Where the same line was changed differently, both texts are kept between `<<<<<<<`, `=======` and `>>>>>>>`, and a message says how many such places there are. A paragraph is one line.
+- **Detach:** saves a version as the note `<note>-<version>.md` next to this one and opens it. Its first line, below any YAML properties, is `up::[[note]] - version`. The version stays in the list.
+- **Rename and delete:** deleting asks first. Versions made from a deleted one then follow from the one before it. The open version can't be deleted, unless it is the only one.
+- **Files:** plain text in `.versions/<note>/` next to the note, with the list in `versions.json`. `fork <number>.md` is the text a version started from, which merging needs. The file tree, search for links and Obsidian leave this folder out. Renaming the note in Blood Note takes its versions along.
+- **Versions from 1.1.1** are kept as they are. If the note's text is in none of them, it becomes the version `Working copy`.
 
 ### 3.13 Zip it
 - **What for:** hand over or keep a note together with the files it needs. "Zip it…" is in the menu, and first shows what will be put in, with the number of files and their size.
@@ -257,9 +267,16 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - Folders are kept, so the links still work after unzipping. For a note in a vault, there is an empty `.obsidian` folder in it, which marks where links start.
 
 ### 3.14 Remembered between runs
-Theme, font, text size, line length, wrapping, line numbers, motion, word goal, sound, autosave, and window position and size. Stored in `%APPDATA%\Blood Note`.
+Theme, font, text size, line length, wrapping, line numbers, motion, word goal, sound, autosave, decimal places, scratchpad, changed shortcuts, and window position and size. Stored in `%APPDATA%\Blood Note`.
 
 ## 4. Keyboard shortcuts
+
+"Shortcuts…" in the menu under Settings lists what can have a shortcut. A click on one waits for its new keys, Backspace leaves it without, and Esc cancels.
+
+- Possible are F1 to F12 except F11, alone or with Shift, Ctrl or both; Ctrl, Ctrl+Shift or Alt with a letter; Ctrl or Alt with a digit or sign; and Ctrl+Tab and Ctrl+Shift+Tab.
+- Keys for editing text (Ctrl+A, C, X, V, Y and Z) are refused. Keys in use are named with what has them, and are only taken over when that is confirmed.
+- "Reset all" brings back those below. The menu and the tooltips show the keys in use.
+- New version, Clear results, Swap panes and Open scratchpad have no keys at first.
 
 | Shortcut | Action |
 |---|---|
@@ -284,11 +301,12 @@ Theme, font, text size, line length, wrapping, line numbers, motion, word goal, 
 | F6 | Versions of the note, on or off |
 | F8 / Shift+F8 | Next / previous change compared with a version |
 | F9 or Ctrl+Shift+C | Calculate the note |
-| Ctrl+click | Open the note or image a link leads to |
+| Ctrl+click | Open the note or image a link leads to, or pick several versions |
 | Alt+V | Split view side by side, on or off |
 | Alt+H | Split view stacked, on or off |
 | Alt+P | Pin on top, on or off |
 | Ctrl+E | File tree on or off |
+| Ctrl+Shift+O | Outline on or off |
 | Alt+Z | Line wrapping on or off |
 | Ctrl+L | Line numbers on or off |
 | Ctrl+scroll | Text size |
@@ -307,7 +325,8 @@ Theme, font, text size, line length, wrapping, line numbers, motion, word goal, 
 - Obsidian may not treat `[[links]]` in `table` blocks as links, so its backlinks and renaming may miss them.
 - Links in code blocks are coloured and can be opened too.
 - Versions stay behind if a note is renamed or moved outside Blood Note, or saved under another name. Moving its folder in `.versions` too, under the note's new name, brings them back.
-- Undo after "Continue from here" brings the text back, but the next version still follows from the one that was continued from.
+- Merging works by whole lines, so two changes in one paragraph are a conflict.
+- Blood Note 1.1.1 does not update the open version when it saves. Use only 1.2.0 or later with notes that have versions.
 - The program is not digitally signed, so Windows may show a warning on other computers.
 
 ## 6. Not included
@@ -327,11 +346,11 @@ Written in Blood 0.0.25 with its UI toolkit `pkg/ui`, drawn on the graphics card
 
 | Folder | Purpose |
 |---|---|
-| `native/core` | Search and replace, comparing texts, documents, timer, recovery, scrolling and cursor motion |
+| `native/core` | Search and replace, comparing and merging texts, documents, timer, recovery, scrolling and cursor motion |
 | `native/vault` | Calc, links, suggestions, versions, zipping, file tree, finding headings |
 | `native/editor` | The text widget: layout, selection, undo, input, drawing |
 | `native/win` | Windows functions: dialogs, clipboard, fonts, title bar, window |
-| `native/app` | The window and everything on it. `autosave.blood` and `hunt.blood` (search across notes) are new in 1.1.1 |
+| `native/app` | The window and everything on it. New in 1.2.0: `keys.blood` (shortcuts), `outline.blood` and `scratchpad.blood` |
 | `native/tools/ripgrep` | ripgrep 15.2.0, with its licences |
 | `writer` | An earlier attempt, no longer developed |
 
@@ -351,7 +370,7 @@ blood build app.main -o out/BloodNote.exe
 Copy-Item tools/ripgrep/* out/
 ```
 
-Version 1.1.1 has 293 tests.
+Version 1.2.0 has 319 tests.
 
 ## 8. Future ideas
 
@@ -361,6 +380,7 @@ Nothing is planned at the moment.
 
 | Version | Date | What changed |
 |---|---|---|
+| 1.2.0 | 2026-12-30 | **Versions** are branches that saving writes to, and can be merged and detached. **Outline**, **scratchpad**, **own shortcuts**, decimal places, boxes for code blocks, swapping panes, and more buttons |
 | 1.1.1 | 2026-12-29 | **Search across notes** by name and text (Ctrl+Shift+F), **headings and separating lines** in Markdown notes, and **autosave**, which is off at first |
 | 1.1.0 | 2026-12-29 | Pin on top, golden Calc results and an outline around the page in Sanguine. Ctrl+F also closes the search |
 | 1.0.0 | 2026-12-29 | Rebuilt on Blood's UI toolkit, with the functions of TempoWriter 0.9.12 |

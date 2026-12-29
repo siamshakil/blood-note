@@ -16,7 +16,7 @@ impossible, write that under the task and stop; do not guess.
 | 8 | Outline | – | [x] |
 | 9 | Code block look | – | [x] |
 | 10 | Custom shortcuts | 5, 8 | [x] |
-| 11 | Release 1.2.0 | all | [ ] |
+| 11 | Release 1.2.0 | all | [x] |
 
 ## Where this stands
 
@@ -26,15 +26,14 @@ opening, branching, merging (with and without a conflict) and detaching versions
 panes, the scratchpad at the start, 2 decimals, code blocks in all six themes, the outline,
 choosing shortcuts, a window 500 px wide, and scrolling a code block of 5000 lines (25 ms at worst).
 
-Still to do, in this order:
+1.2.0 was released on 2026-12-30, and the user guide, README and PRD are up to date with it.
+
+Still open:
 
 1. **By the user:** Ctrl+click on versions with a real mouse.
 2. **Known limits**, only to be changed if the user asks: merging works by whole lines, so two
    changes in one long paragraph are a conflict. The outline has levels 1 to 3, like the editor.
    The version name in the bottom bar is hidden in a narrow window.
-3. **Documentation, pending** (set aside by the user on 2026-12-30, to go on with next): `HOW_TO_USE.md` has the new versions section. Add the buttons, decimal places,
-   scratchpad, outline, code blocks and choosing shortcuts, and `PRD.md`.
-4. **Task 11.**
 
 After each new build that passes the tests, copy `native/out/BloodNote.exe` to the user's Apps
 folder as `BloodNote_latest.exe`. Ask where that is if you don't know.
