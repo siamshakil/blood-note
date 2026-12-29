@@ -1,6 +1,6 @@
 # How to use Blood Note
 
-User manual for version 1.1.1.
+User manual for version 1.2.0.
 
 Everything Blood Note can do, and how to do it. For a short overview, see the [README](README.md). The exact rules are in the [product document](PRD.md).
 

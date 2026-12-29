@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Version | 1.1.1 |
-| Date | 2026-12-29 |
+| Version | 1.2.0 |
+| Date | 2026-12-30 |
 | Platform | Windows 10/11, 64-bit, processor with AVX2 (tested on Windows 11) |
 | Program files | `BloodNote.exe`, and `rg.exe` beside it for searching all notes. No installer |
 | Internet | Not required |
