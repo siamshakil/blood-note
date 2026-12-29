@@ -116,3 +116,51 @@ test "search without files looks in the open notes" {
         assert !s.hunt.open
     }
 }
+
+test "all words have to be in a name, in any order" {
+    assert name_matches("Harbour plan 2.md", "harbour") && name_matches("Harbour plan 2.md", "PLAN harb")
+    assert !name_matches("Harbour plan 2.md", "harbour map") && !name_matches("a.md", "  ")
+    assert name_matches("বাংলা নোট.md", "নোট")
+    // Folders don't count.
+    let hits = parse_names("C:\\plan\\a.md\u{0}C:\\n\\Plan.md\u{0}", "plan")
+    assert hits.len() == 1 && hits[0].path == "C:\\n\\Plan.md" && hits[0].shown == "Plan.md" && hits[0].named
+}
+
+test "search across notes finds names too" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/v/one.md", "a harbour")
+        put("/v/x/old harbour.md", "text")
+        put("/v/x/harbour.md", "text")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/v/one.md")
+        hunt_for(mut s, "harbour")
+        let found = parse_names("/v/x/old harbour.md\u{0}/v/one.md\u{0}/v/x/harbour.md\u{0}", "harbour")
+        s.hunt_done(app.Caught { serial: s.hunt.serial, result: .Ok(move found) })
+        assert shows(s, "2 names, 1 place in 1 note")
+        // Names that start with the words come first; Enter opens the first.
+        assert s.hunt.hits[0].shown == "harbour.md" && s.hunt.hits[1].shown == "old harbour.md"
+        send(mut s, .HuntEnter)
+        assert s.tabs[s.active].doc.name() == "harbour.md" && s.tabs[s.active].ed.selection().end == 0
+        // The keys go through names and places, past the head between them.
+        send(mut s, .HuntStep { down: true })
+        assert s.hunt.selected == .Some(1)
+        send(mut s, .HuntStep { down: true })
+        assert s.hunt.selected == .Some(3)
+        send(mut s, .HuntEnter)
+        assert text_of(s) == "a harbour" && s.tabs[s.active].ed.selection().start == 2
+        send(mut s, .HuntStep { down: false })
+        send(mut s, .HuntStep { down: false })
+        send(mut s, .HuntStep { down: false })
+        assert s.hunt.selected == .Some(0)
+
+        // An open note is found by its name once, also without a file.
+        hunt_for(mut s, "HARBOUR.md")
+        s.hunt_done(app.Caught { serial: s.hunt.serial, result: .Ok(parse_names("/v/x/harbour.md\u{0}", "harbour.md")) })
+        assert shows(s, "1 name")
+        send(mut s, .New)
+        hunt_for(mut s, "doc")
+        s.hunt_done(app.Caught { serial: s.hunt.serial, result: .Ok([]) })
+        assert s.hunt.names == 1 && s.hunt.hits[0].path.is_empty()
+    }
+}

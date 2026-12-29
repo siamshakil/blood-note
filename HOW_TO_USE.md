@@ -127,12 +127,13 @@ Regex example, which flips the dialogue tags in a story:
 
 ## Search all notes
 
-Ctrl+Shift+F opens a list on the left, in the place of the file tree. Type at least two letters. Upper and lower case make no difference.
+Ctrl+Shift+F opens a list on the left, in the place of the file tree. Type at least two letters. Upper and lower case make no difference. It finds both notes by their names and places in their text.
 
 - It searches the `.md` and `.txt` files of your Obsidian vault if the note is in one, or else the note's folder and the folders in it. Hidden folders, such as `.versions`, and files over 20 MB are left out.
-- Open notes come first, with what you see in them, saved or not.
+- **Names** are at the top, with their folder on the right. All words you type have to be in the name, in any order: `plan harb` finds `Harbour plan.md`. Click one, or press Enter, to open it.
+- **Places in the text** are below, grouped by note. There, exactly what you type is searched for. Open notes come first, with what you see in them, saved or not.
 - Click a place to open the note there. Or press the down arrow in the box, and then Enter. Esc closes the list.
-- It lists up to 20 lines of each note, and up to 500 places in all.
+- It lists up to 20 lines of each note, and up to 500 places in all, and up to 50 names.
 
 It needs `rg.exe` beside `BloodNote.exe`. Keep them together if you move the program.
 

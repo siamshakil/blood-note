@@ -83,10 +83,11 @@ A note can be worked on with what belongs to it: images are shown next to the te
 
 ### 3.5 Search across notes
 - Ctrl+Shift+F, or "Search notes" in the menu, opens a list on the left, in the place of the file tree. It starts with the selected text. Esc or the close button closes it.
-- Searches while typing, after a pause of 0.2 seconds and from two letters on. Upper and lower case make no difference, and the words are not a pattern.
+- Searches while typing, after a pause of 0.2 seconds and from two letters on. Upper and lower case make no difference, and the words are not a pattern. In the text, exactly what was typed is searched for.
 - **Where:** the `.md`, `.markdown` and `.txt` files of the active note's vault, or else of its folder and the folders in it. Hidden folders, such as `.versions`, and files over 20 MB are left out. Files that `.gitignore` names are searched.
 - **Open notes** come first and are searched as they are on screen, saved or not, also those without a file.
-- **Results** are grouped by note, each with the words around it. A click opens the note with the words selected. In the box, the up and down keys choose and Enter opens.
+- **Names:** notes whose file name has all the typed words, in any order, are listed at the top with their folder, up to 50. Names that start with the typed text come first. Folder names don't count. A click or Enter opens the note.
+- **Places in the text** are below the names and grouped by note, each with the words around it. A click opens the note with the words selected. In the box, the up and down keys choose and Enter opens.
 - Up to 20 lines of each note and 500 places in all are listed.
 - The files are read by ripgrep in the background, so typing is not interrupted. If `rg.exe` is missing, a message says so, and open notes are still searched.
 - Not available in zen mode.
@@ -350,7 +351,7 @@ blood build app.main -o out/BloodNote.exe
 Copy-Item tools/ripgrep/* out/
 ```
 
-Version 1.1.1 has 291 tests.
+Version 1.1.1 has 293 tests.
 
 ## 8. Future ideas
 
@@ -360,7 +361,7 @@ Nothing is planned at the moment.
 
 | Version | Date | What changed |
 |---|---|---|
-| 1.1.1 | 2026-12-29 | **Search across notes** (Ctrl+Shift+F), **headings and separating lines** in Markdown notes, and **autosave**, which is off at first |
+| 1.1.1 | 2026-12-29 | **Search across notes** by name and text (Ctrl+Shift+F), **headings and separating lines** in Markdown notes, and **autosave**, which is off at first |
 | 1.1.0 | 2026-12-29 | Pin on top, golden Calc results and an outline around the page in Sanguine. Ctrl+F also closes the search |
 | 1.0.0 | 2026-12-29 | Rebuilt on Blood's UI toolkit, with the functions of TempoWriter 0.9.12 |
 | 0.2.0 | 2026-12-28 | Blood Writer, with the edit control of Windows |

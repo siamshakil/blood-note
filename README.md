@@ -21,7 +21,7 @@ It will help if you are preparing for competency exams like IELTS or GRE. It als
 - **Split view:** two notes side by side (Alt+V) or stacked (Alt+H).
 - **Pin on top (Alt+P):** a small window that stays above all others, for taking notes while you read or watch something.
 - **Find and replace:** plain, wildcard or regex, with live highlights.
-- **Search notes (Ctrl+Shift+F):** find words in all notes of your vault or folder.
+- **Search notes (Ctrl+Shift+F):** find notes by name, and words in all notes, in your vault or folder.
 - **Headings:** `#`, `##` and `###` are bold and larger in `.md` files, and `---` is a line across the page.
 - **Autosave:** if you turn it on. It never overwrites what another program changed.
 - **Calc:** define a value once in a `table` block and use it anywhere, also from other notes. F9 calculates. You can also set variables in the note's text.
