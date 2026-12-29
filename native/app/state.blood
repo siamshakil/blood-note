@@ -18,6 +18,7 @@ pub struct Tab {
     pub due: u64 = 0
     pub behind: bool = false
     pub seen: u64 = 0
+    pub auto: app.Auto = app.Auto {}
 }
 
 @derive(Copy)
@@ -164,6 +165,7 @@ pub enum Command {
     CountDown
     Preset { seconds: u64 }
     Sound
+    Autosave
     Goal { words: u64 }
     DefaultFont
     PickFont { name: str }

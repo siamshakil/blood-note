@@ -44,21 +44,27 @@ pub fn App.open_path(mut s: app.App, path: str) needs { std.sys.Fs } {
     }
 }
 
+// Writes a document to `path` in the safest way there is.
+pub fn App.write_doc(mut s: app.App, i: u64, path: str) needs { std.sys.Fs, win.Desktop } fails { core.document.Error } {
+    s.tabs[i].doc.save_with(path, { temp, target =>
+        (try win.Desktop.replace_file(temp, target)).is_ok()
+    })?
+}
+
 priv fn save_to(mut s: app.App, i: u64, path: str) -> bool needs { std.sys.Fs, win.Desktop } {
     if tab_with(s, path) is .Some(other) && other != i {
         s.dialog = .Some(.Error { message: "$path is open in another tab. Close that tab first, or choose another name." })
         return false
     }
     try {
-        s.tabs[i].doc.save_with(path, { temp, target =>
-            (try win.Desktop.replace_file(temp, target)).is_ok()
-        })?
+        s.write_doc(i, path)?
     } catch {
         core.document.Error { message } => {
             s.dialog = .Some(.Error { message: "Could not save $path:\n$message" })
             return false
         }
     }
+    s.tabs[i].auto = app.Auto {}
     s.changes += 1
     // A new file belongs in the tree.
     s.tree.refresh()
@@ -114,9 +120,10 @@ pub fn App.open_dialog(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
     for path in chosen { s.open_path(path) }
 }
 
-pub fn App.request_close(mut s: app.App, id: u64) {
+pub fn App.request_close(mut s: app.App, id: u64) needs { std.sys.Fs, win.Desktop } {
     let .Some(i) = s.index_of(id) else { return }
     s.sync(i)
+    let _ = s.autosave_now(i)
     if s.tabs[i].dirty() {
         s.dialog = .Some(.CloseTab { id })
     } else {
@@ -125,8 +132,9 @@ pub fn App.request_close(mut s: app.App, id: u64) {
 }
 
 /// The window was asked to close. Returns true if it may.
-pub fn App.may_quit(mut s: app.App) -> bool {
+pub fn App.may_quit(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop } {
     s.sync_all()
+    s.autosave_all()
     for i in 0..s.tabs.len() {
         if s.tabs[i].dirty() {
             s.dialog = .Some(.Quit)

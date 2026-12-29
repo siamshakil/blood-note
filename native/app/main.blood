@@ -323,6 +323,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
             if !h.s.notice.is_empty() { until = std.num.min(until, h.s.notice_until) }
             if h.s.copied_until > 0 { until = std.num.min(until, h.s.copied_until) }
             if recovery_due { until = std.num.min(until, w.recovery_at) }
+            if h.s.autosave_due() is .Some(at) { until = std.num.min(until, at) }
             for i in 0..h.s.tabs.len() {
                 if h.s.tabs[i].behind { until = std.num.min(until, h.s.tabs[i].due) }
             }

@@ -82,6 +82,8 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         let sub: Vec<Row> = []
         sub.push(menu_row("Appearance…", ICON_APPEARANCE, "", .Show { menu: .Appearance }))
         sub.push(menu_row("Motion…", ICON_MOTION, "", .Show { menu: .Motion }))
+        sub.push(line())
+        sub.push(Row { label: "Autosave", icon: ICON_SAVE, hint: if s.settings.autosave { "On" } else { "Off" }, command: .Some(.Autosave), on: s.settings.autosave })
         menu_rows(s, mut out, x, bottom, sub)
     }
 }

@@ -1,0 +1,146 @@
+namespace app
+
+priv fn later(mut s: app.App, ns: u64) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    s.now_ns += ns
+    let _ = s.tick()
+}
+
+// An app with autosave on and `/n/a.md` open.
+priv fn autosaving() -> app.App needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    put("/n/a.md", "old")
+    let s = start()
+    s.now_ns = 1000000000
+    send(mut s, .Autosave)
+    s.open_path("/n/a.md")
+    s
+}
+
+test "autosave is off at first and can be turned on in the menu" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "old")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        typed(mut s, "new ")
+        later(mut s, 1)
+        later(mut s, 60000000000)
+        assert file("/n/a.md") == "old"
+        assert s.autosave_due().is_none()
+        click(mut s, "Menu")
+        click(mut s, "Settings")
+        click(mut s, "Autosave")
+        assert s.settings.autosave
+        later(mut s, 1)
+        later(mut s, AUTOSAVE_PAUSE_NS)
+        assert file("/n/a.md") == "new old"
+    }
+}
+
+test "autosave waits for a pause" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = autosaving()
+        typed(mut s, "new ")
+        later(mut s, 1)
+        assert s.autosave_due() == .Some(s.now_ns + AUTOSAVE_PAUSE_NS)
+        later(mut s, AUTOSAVE_PAUSE_NS - 1)
+        assert file("/n/a.md") == "old" && s.tabs[0].dirty()
+        later(mut s, 1)
+        assert file("/n/a.md") == "new old" && !s.tabs[0].dirty()
+        assert s.autosave_due().is_none()
+        // It is no undo step, and undoing is saved as well.
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == "old"
+        later(mut s, 1)
+        later(mut s, AUTOSAVE_PAUSE_NS)
+        assert file("/n/a.md") == "old"
+    }
+}
+
+test "autosave does not wait forever for a pause" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = autosaving()
+        for _ in 0..11 {
+            typed(mut s, "x")
+            later(mut s, 1000000000)
+        }
+        assert file("/n/a.md") != "old"
+    }
+}
+
+test "autosave leaves notes without a file alone" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        s.now_ns = 1000000000
+        send(mut s, .Autosave)
+        typed(mut s, "draft")
+        later(mut s, 1)
+        later(mut s, 60000000000)
+        assert s.tabs[0].dirty() && s.dialog.is_none()
+        assert !s.may_quit()
+        assert s.dialog.is_some()
+    }
+}
+
+test "autosave never overwrites another program's changes" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = autosaving()
+        typed(mut s, "mine ")
+        put("/n/a.md", "theirs")
+        later(mut s, 1)
+        later(mut s, AUTOSAVE_PAUSE_NS)
+        assert file("/n/a.md") == "theirs" && s.tabs[0].dirty()
+        assert s.dialog.is_none() && s.notice.contains("a.md")
+        assert s.autosave_due().is_none()
+        typed(mut s, "more ")
+        s.autosave_all()
+        later(mut s, 60000000000)
+        assert file("/n/a.md") == "theirs"
+        s.autosave_reminder()
+        assert s.notice.contains("paused")
+        // Closing asks, and Ctrl+S lets the user choose. After that it works again.
+        assert !s.may_quit()
+        s.dialog = .None
+        hit_ctrl(mut s, 's')
+        s.answer(.Save)
+        assert file("/n/a.md") == "mine more old"
+        typed(mut s, "again ")
+        later(mut s, 1)
+        later(mut s, AUTOSAVE_PAUSE_NS)
+        assert file("/n/a.md") == "mine more again old"
+    }
+}
+
+test "autosave does not bring back a deleted file" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = autosaving()
+        typed(mut s, "new ")
+        let gone = try std.sys.Fs.remove("/n/a.md")
+        assert gone.is_ok()
+        later(mut s, 1)
+        later(mut s, AUTOSAVE_PAUSE_NS)
+        assert file("/n/a.md") == "<missing>" && s.tabs[0].dirty()
+        hit_ctrl(mut s, 's')
+        assert file("/n/a.md") == "new old"
+    }
+}
+
+test "autosave saves on closing without a question" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = autosaving()
+        typed(mut s, "new ")
+        assert s.may_quit()
+        assert file("/n/a.md") == "new old"
+        typed(mut s, "er ")
+        send(mut s, .CloseActive)
+        assert s.dialog.is_none()
+        assert file("/n/a.md") == "new er old"
+    }
+}
+
+test "autosave is remembered" {
+    let s = app.Settings.new()
+    assert !s.autosave
+    s.autosave = true
+    assert parse_settings(std.json.encode(s)).autosave
+    assert !parse_settings("{}").autosave
+}

@@ -197,6 +197,7 @@ pub fn App.tick(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop, editor.
             changed = true
         }
     }
+    if s.autosave() { changed = true }
     if s.timer.tick(s.now_ns) {
         s.time_up()
         changed = true

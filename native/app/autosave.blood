@@ -1,0 +1,131 @@
+namespace app
+
+// Saving by itself, for notes that have a file. It never asks anything and never overwrites
+// what another program wrote; then it leaves the note unsaved and says so once.
+
+/// A pause in typing this long saves.
+pub const AUTOSAVE_PAUSE_NS: u64 = 1500000000
+/// Without a pause, save at least this often.
+pub const AUTOSAVE_MOST_NS: u64 = 10000000000
+/// After a failure, for example while another program holds the file.
+pub const AUTOSAVE_RETRY_NS: u64 = 30000000000
+
+/// What autosave knows about one tab.
+@derive(Copy)
+pub struct Auto {
+    /// The text it last looked at, and when that text was new.
+    pub revision: u64 = 0
+    pub since: u64 = 0
+    /// When the first change after the last save was seen, or 0.
+    pub first: u64 = 0
+    /// Not before this time, after a failure.
+    pub not_before: u64 = 0
+    pub failed: bool = false
+    /// The file is no longer the one that was read. Only the user can settle that.
+    pub held: bool = false
+}
+
+priv fn autosaves(s: app.App, i: u64) -> bool {
+    s.settings.autosave && s.dialog.is_none() && s.tabs[i].doc.path.is_some() && s.tabs[i].dirty() && !s.tabs[i].auto.held
+}
+
+priv fn autosave_at(auto: app.Auto) -> u64 {
+    std.num.max(std.num.min(auto.since + AUTOSAVE_PAUSE_NS, auto.first + AUTOSAVE_MOST_NS), auto.not_before)
+}
+
+/// When the next one is due, for the main loop to wake up.
+pub fn App.autosave_due(s: app.App) -> Option<u64> {
+    let due: Option<u64> = .None
+    for i in 0..s.tabs.len() {
+        if !autosaves(s, i) || s.tabs[i].auto.first == 0 { continue }
+        let at = autosave_at(s.tabs[i].auto)
+        if due is .Some(d) { due = .Some(std.num.min(d, at)) } else { due = .Some(at) }
+    }
+    due
+}
+
+/// Saves the notes whose time has come. True if something on screen changed.
+pub fn App.autosave(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop } {
+    let changed = false
+    for i in 0..s.tabs.len() {
+        // Saved in the usual way, or undone: everything starts anew.
+        if !s.tabs[i].dirty() {
+            s.tabs[i].auto = app.Auto {}
+            continue
+        }
+        if !autosaves(s, i) { continue }
+        let revision = s.tabs[i].ed.revision()
+        if s.tabs[i].auto.first == 0 {
+            s.tabs[i].auto.first = s.now_ns
+            s.tabs[i].auto.since = s.now_ns
+            s.tabs[i].auto.revision = revision
+        } else if s.tabs[i].auto.revision != revision {
+            s.tabs[i].auto.since = s.now_ns
+            s.tabs[i].auto.revision = revision
+        }
+        if s.now_ns < autosave_at(s.tabs[i].auto) { continue }
+        let _ = s.autosave_now(i)
+        changed = true
+    }
+    changed
+}
+
+/// Saves every note that autosave may save, such as when the window is left.
+pub fn App.autosave_all(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
+    for i in 0..s.tabs.len() {
+        if autosaves(s, i) { let _ = s.autosave_now(i) }
+    }
+}
+
+/// Saves one note without asking anything. False if it is still unsaved.
+pub fn App.autosave_now(mut s: app.App, i: u64) -> bool needs { std.sys.Fs, win.Desktop } {
+    if !autosaves(s, i) { return false }
+    s.sync(i)
+    if !s.tabs[i].doc.is_dirty() { return true }
+    let .Some(found) = s.tabs[i].doc.path else { return false }
+    let path = found.clone()
+    let name = s.tabs[i].doc.name()
+    let there = true
+    try {
+        there = std.sys.Fs.exists(path)?
+    } catch {
+        // Saving reports what is wrong.
+        std.sys.IoError { .. } => {}
+    }
+    if !there {
+        // Moved or deleted: writing it again would bring it back against the user's wish.
+        s.tabs[i].auto.held = true
+        s.notify("$name is gone from its folder. Ctrl+S saves it again")
+        return false
+    }
+    if s.tabs[i].doc.changed_on_disk() {
+        s.tabs[i].auto.held = true
+        s.notify("Another program changed $name. Ctrl+S to choose")
+        return false
+    }
+    try {
+        s.write_doc(i, path)?
+    } catch {
+        core.document.Error { message } => {
+            if !s.tabs[i].auto.failed { s.notify("Could not autosave $name: $message") }
+            s.tabs[i].auto.failed = true
+            s.tabs[i].auto.not_before = s.now_ns + AUTOSAVE_RETRY_NS
+            return false
+        }
+    }
+    s.tabs[i].auto = app.Auto {}
+    s.changes += 1
+    true
+}
+
+/// Says again which note is waiting, as the first time may have passed unseen.
+pub fn App.autosave_reminder(mut s: app.App) {
+    if !s.settings.autosave { return }
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].auto.held && s.tabs[i].dirty() {
+            let name = s.tabs[i].doc.name()
+            s.notify("Autosave is paused for $name. Ctrl+S saves it")
+            return
+        }
+    }
+}

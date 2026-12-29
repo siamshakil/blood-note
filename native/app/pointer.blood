@@ -19,7 +19,9 @@ pub fn App.watch_pointer(mut s: app.App) -> bool needs { win.Desktop, std.sys.Fs
             let path: str = pane.path.clone()
             s.request_picture(path)
         }
+        s.autosave_reminder()
     }
+    if !at.active && s.window_active { s.autosave_all() }
     s.window_active = at.active
     if at.over {
         s.pointer_at(at.x.to_i64().to_f64().to_f32() / scale, at.y.to_i64().to_f64().to_f32() / scale)

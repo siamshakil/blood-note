@@ -263,6 +263,10 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
             }
         }
         .Sound => s.settings.sound = !s.settings.sound
+        .Autosave => {
+            s.settings.autosave = !s.settings.autosave
+            for i in 0..s.tabs.len() { s.tabs[i].auto = app.Auto {} }
+        }
         .Goal { words } => {
             s.settings.goal = std.num.min(words, MAX_GOAL)
             s.goal_text = if words == 0 { "" } else { std.text.show(s.settings.goal) }

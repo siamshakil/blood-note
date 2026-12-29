@@ -33,6 +33,8 @@ pub struct Settings {
     pub motion: core.motion.Motion
     pub goal: u64
     pub sound: bool
+    /// Saves notes that have a file without being asked.
+    pub autosave: bool
     pub spot: Option<app.Spot>
 }
 
@@ -40,7 +42,7 @@ pub fn Settings.new() -> app.Settings {
     Settings {
         font: "", font_file: "", font_size: FONT_DEFAULT, theme: "Sky", text_width: WIDTH_DEFAULT,
         full_width: false, line_numbers: false, wrap: true, motion: core.motion.Motion.new(),
-        goal: 0, sound: true, spot: .None,
+        goal: 0, sound: true, autosave: false, spot: .None,
     }
 }
 
@@ -78,6 +80,8 @@ priv struct Stored {
     @std.Json(omit_empty)
     sound: Option<bool> = .None
     @std.Json(omit_empty)
+    autosave: Option<bool> = .None
+    @std.Json(omit_empty)
     spot: Option<app.Spot> = .None
 }
 
@@ -93,6 +97,7 @@ priv fn fill(mut s: app.Settings, stored: app.Stored) {
     if stored.motion is .Some(v) { s.motion = v }
     if stored.goal is .Some(v) { s.goal = v }
     if stored.sound is .Some(v) { s.sound = v }
+    if stored.autosave is .Some(v) { s.autosave = v }
     s.spot = stored.spot
 }
 
