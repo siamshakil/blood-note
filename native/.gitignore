@@ -1,4 +1,5 @@
 .blood/
 *.exe
+!tools/ripgrep/rg.exe
 *.pdb
 out/

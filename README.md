@@ -36,12 +36,12 @@ It will help if you are preparing for competency exams like IELTS or GRE. It als
 
 **[How to use](HOW_TO_USE.md)** explains every feature step by step.
 
-It opens and saves `.txt` and `.md` files. Apart from headings and `---`, Markdown is shown as plain text. TempoWriter's [product document](https://github.com/siamshakil/tempo-writer/blob/main/PRD.md) describes the functions and rules in detail.
+It opens and saves `.txt` and `.md` files. Apart from headings and `---`, Markdown is shown as plain text. The [product document](PRD.md) describes the functions and rules in detail.
 
 ## Install
 
 1. Download the zip file from the [latest release](https://github.com/siamshakil/blood-note/releases/latest).
-2. Unzip it anywhere and run `BloodNote.exe`.
+2. Unzip it anywhere and run `BloodNote.exe`. Keep `rg.exe` beside it, for searching notes.
 
 The program is not digitally signed, so Windows may show a warning the first time. To start it anyway, choose **More info**, then **Run anyway**.
 
