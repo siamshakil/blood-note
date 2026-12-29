@@ -49,8 +49,8 @@ priv fn head(s: app.App, mut out: Vec<app.Item>, pane: app.Versions, body: ui.Re
     if pane.history.is_some() {
         let room = std.f32.max(body.w - 40.0, 0.0)
         let width = std.f32.min(room, 112.0)
-        let text = if width >= 104.0 { "Save version" } else { "Save" }
-        out.push(Item.Press { button: app.Btn { at: rect(body.x + body.w - 36.0 - width, body.y + 4.0, width, 26.0), label: "Save version", text, style: .Accent, command: .Some(.SaveVersion) } })
+        let text = if width >= 104.0 { "New version" } else { "New" }
+        out.push(Item.Press { button: app.Btn { at: rect(body.x + body.w - 36.0 - width, body.y + 4.0, width, 26.0), label: "New version", text, style: .Accent, command: .Some(.SaveVersion) } })
     }
 }
 
@@ -121,14 +121,15 @@ priv fn version_tools(s: app.App, mut out: Vec<app.Item>, pane: app.Versions, bo
         text_button(mut out, rect(body.x + 4.0, y + 2.0, std.f32.min(body.w - 8.0, 180.0), 26.0), "Merge ${pane.picked.len()} versions", "Put their changes together in a new version", .MergeVersions, false)
     } else if pane.selected is .Some(_) {
         // Shorter words where the pane is narrow, with the whole ones in the tooltips.
-        let long = body.w >= 320.0
-        let room = std.f32.max(body.w - 78.0, 0.0)
-        let cont_w: f32 = if long { if body.w < 340.0 { 118.0 } else { 140.0 } } else { room * 0.52 }
-        let other_w = if long { std.f32.min(114.0, body.w - cont_w - 80.0) } else { room - cont_w }
-        let cont = if long { "Continue from here" } else { "Continue" }
+        let long = body.w >= 350.0
+        let room = std.f32.max(body.w - 108.0, 0.0)
+        let cont_w: f32 = if long { if body.w < 370.0 { 118.0 } else { 140.0 } } else { room * 0.52 }
+        let other_w = if long { std.f32.min(114.0, body.w - cont_w - 110.0) } else { room - cont_w }
+        let cont = if long { "Open version" } else { "Open" }
         let other = if long { "Compare with…" } else { "Compare" }
-        text_button(mut out, rect(body.x + 4.0, y + 2.0, cont_w, 26.0), cont, if long { "" } else { "Continue from here" }, .Continue, false)
+        text_button(mut out, rect(body.x + 4.0, y + 2.0, cont_w, 26.0), cont, "Write in this version (double-click)", .Continue, false)
         text_button(mut out, rect(body.x + 10.0 + cont_w, y + 2.0, other_w, 26.0), other, if pane.base.is_some() { "" } else { "Compare this version with another one, not with the note" }, .CompareWith, pane.base.is_some())
+        small(mut out, rect(body.x + body.w - 90.0, y + 2.0, 26.0, 26.0), ICON_DETACH, "Detach version", "Save as a note of its own", .DetachVersion)
         small(mut out, rect(body.x + body.w - 60.0, y + 2.0, 26.0, 26.0), ICON_RENAME, "Rename version", "Rename version", .RenameVersion)
         small(mut out, rect(body.x + body.w - 30.0, y + 2.0, 26.0, 26.0), ICON_DELETE, "Delete version", "Delete version", .DeleteVersion)
     }

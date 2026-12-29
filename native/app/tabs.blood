@@ -156,11 +156,28 @@ pub fn App.close_tab(mut s: app.App, id: u64) {
     s.look_stale = true
 }
 
+/// The two notes of a split view change places. The one being written in stays active.
+pub fn App.swap_panes(mut s: app.App) {
+    if s.split is .Some(split) && !s.has_side_pane() && !s.zen {
+        s.split = .Some(app.Split { stacked: split.stacked, other: split.other, second: !split.second, ratio: split.ratio })
+        s.look_stale = true
+        s.focus = .Some(.Editor)
+        return
+    }
+    s.notify("Open two notes in split view to swap them")
+}
+
 pub fn App.toggle_split(mut s: app.App, stacked: bool) {
     s.look_stale = true
     s.marked = 0
     s.focus = .Some(.Editor)
-    // The same for a side pane: it moves, or closes.
+    // The versions are always at the right, so they make room for a split.
+    if s.versions.is_some() && !s.zen {
+        s.close_side_pane()
+        if !stacked { return }
+        if s.split is .Some(split) && split.stacked { return }
+    }
+    // The same for a picture: it moves, or closes.
     if s.has_side_pane() && s.shown_split() is .Some(shown) {
         if shown.stacked == stacked {
             s.close_side_pane()

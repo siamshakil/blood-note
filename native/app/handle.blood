@@ -232,6 +232,7 @@ priv fn preview_state(s: app.App) -> str {
 pub fn App.settle(mut s: app.App) needs { std.sys.Fs, editor.Measure, std.sys.Clock } {
     s.calculate_opened()
     s.update_versions()
+    s.update_version_name()
     s.update_tree()
     if s.look_stale { s.restyle() }
     s.arrange()

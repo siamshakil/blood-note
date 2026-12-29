@@ -8,9 +8,9 @@ impossible, write that under the task and stop; do not guess.
 |---|---|---|---|
 | 1 | Versioning core | – | [x] |
 | 3 | Merge versions | 1 | [x] |
-| 2 | Versioning UI | 1 | [ ] |
-| 4 | Detach a version | 1, 2 | [ ] |
-| 5 | Lower bar buttons | – | [ ] |
+| 2 | Versioning UI | 1 | [x] |
+| 4 | Detach a version | 1, 2 | [x] |
+| 5 | Lower bar buttons | – | [x] |
 | 6 | Decimal places | – | [ ] |
 | 7 | Scratchpad | – | [ ] |
 | 8 | Outline | – | [ ] |

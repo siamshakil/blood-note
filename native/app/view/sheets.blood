@@ -71,6 +71,7 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         let stacked = s.split is .Some(split) && split.stacked
         sub.push(menu_row(if side { "Close split view" } else { "Side by side" }, ICON_SIDE, "Alt+V", .SideBySide))
         sub.push(menu_row(if stacked { "Close split view" } else { "Stacked" }, ICON_STACKED, "Alt+H", .Stacked))
+        if s.split.is_some() { sub.push(menu_row("Swap panes", ICON_SWAP, "", .SwapPanes)) }
         sub.push(line())
         let pinned = s.unpinned.is_some()
         sub.push(menu_row(if pinned { "Unpin" } else { "Pin on top" }, if pinned { ICON_UNPIN } else { ICON_PIN }, "Alt+P", .Pin))

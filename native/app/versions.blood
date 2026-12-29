@@ -70,7 +70,10 @@ pub fn App.has_side_pane(s: app.App) -> bool { !s.zen && (s.versions.is_some() |
 pub fn App.side_split(s: app.App) -> Option<app.Split> {
     if s.zen { return .None }
     if s.picture_pane is .Some(pane) { return .Some(if s.split is .Some(split) { split } else { pane.layout }) }
-    if s.versions is .Some(open) { return .Some(if s.split is .Some(split) { split } else { open.layout }) }
+    if s.versions is .Some(open) {
+        // Always at the right, also when a split view is stacked or the other way around.
+        return .Some(app.Split { stacked: false, other: open.layout.other, second: false, ratio: open.layout.ratio })
+    }
     .None
 }
 
@@ -93,7 +96,7 @@ pub fn App.toggle_versions(mut s: app.App) needs { std.sys.Fs, std.sys.Clock } {
         s.close_side_pane()
         return
     }
-    let layout = if s.split is .Some(split) { split } else { app.Split { stacked: false, other: 0, second: false, ratio: 0.5 } }
+    let layout = app.Split { stacked: false, other: 0, second: false, ratio: 0.5 }
     s.close_picture()
     s.versions = .Some(read_versions(mut s, layout))
     s.look_stale = true
@@ -444,6 +447,7 @@ pub fn App.keep_version(mut s: app.App, i: u64) -> Result<(), str> needs { std.s
     try {
         let history = vault.versions.History.open(path)?
         let wrote = history.write_current(s.tabs[i].doc.text, s.tabs[i].doc.words(), local_now())?
+        if wrote { s.version_changes += 1 }
         if wrote && std.mem.take(mut s.versions) is .Some(pane) {
             if pane.note == path {
                 let current = history.current()
@@ -492,6 +496,7 @@ priv fn save_version(mut s: app.App, name: str) -> Result<(), str> needs { std.s
         std.sys.IoError { kind, .. } => { failed = "$kind" }
         std.Malformed {..} => { failed = "the versions are damaged" }
     }
+    s.version_changes += 1
     pane.history = .Some(move history)
     pane.base = .None
     s.versions = .Some(move pane)
@@ -505,6 +510,7 @@ priv fn save_version(mut s: app.App, name: str) -> Result<(), str> needs { std.s
 pub fn App.name_version(mut s: app.App) needs { std.sys.Fs, std.sys.Clock } {
     let name: str = core.trim(s.fields.version.value).clone()
     let result: Result<(), str> = .Ok(())
+    s.version_changes += 1
     if s.naming is .Some(id) {
         if !name.is_empty() {
             if std.mem.take(mut s.versions) is .Some(pane) {
@@ -536,6 +542,7 @@ pub fn App.name_version(mut s: app.App) needs { std.sys.Fs, std.sys.Clock } {
 
 // Makes another version the current one in the list. Returns what went wrong.
 priv fn point_to(mut s: app.App, id: u32) -> str needs { std.sys.Fs } {
+    s.version_changes += 1
     let failed = ""
     let .Some(pane) = std.mem.take(mut s.versions) else { return failed }
     if std.mem.take(mut pane.history) is .Some(history) {
@@ -629,6 +636,55 @@ pub fn App.open_version(mut s: app.App, id: u32) needs { std.sys.Fs, std.sys.Clo
     s.select_version(.Some(id))
 }
 
+/// Writes the selected version as a note of its own, and opens it. The version stays.
+pub fn App.detach_version(mut s: app.App) needs { std.sys.Fs, std.sys.Clock, win.Desktop } {
+    if !settled_on_disk(mut s) { return }
+    s.update_versions()
+    if s.keep_version(s.active) is .Err(e) {
+        s.dialog = .Some(.Error { message: "Could not save the version you are in, so nothing was detached:\n$e" })
+        return
+    }
+    let .Some(pane) = s.versions else { return }
+    let .Some(id) = pane.selected else { return }
+    let note = pane.note.clone()
+    let name = s.version_name(id)
+    let text = match move version_text_of(pane, id) {
+        .Ok(t) => t,
+        .Err(e) => {
+            s.dialog = .Some(.Error { message: e.clone() })
+            return
+        }
+    }
+    let made = ""
+    try {
+        made = vault.versions.detach(note, name, text)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            s.dialog = .Some(.Error { message: "Could not write a note for $name:\n$kind" })
+            return
+        }
+    }
+    s.tree.refresh()
+    s.open_path(made)
+    s.notify("Detached as ${s.tabs[s.active].doc.name()}")
+}
+
+/// Finds the name of the active note's current version, for the status bar. The list is only
+/// read again when something may have changed it.
+pub fn App.update_version_name(mut s: app.App) needs { std.sys.Fs } {
+    let i = s.active
+    let path = note_path(s)
+    if s.tabs[i].version_seen == s.version_changes && s.tabs[i].version_of == path { return }
+    s.tabs[i].version_seen = s.version_changes
+    s.tabs[i].version_of = path.clone()
+    s.tabs[i].version = ""
+    if path.is_empty() { return }
+    let opened: Option<vault.versions.History> = try vault.versions.History.open(path)
+    // What is wrong with a list is said in the pane.
+    let .Some(history) = opened else { return }
+    if history.current() is .Some(id) && history.get(id) is .Some(v) { s.tabs[i].version = v.name.clone() }
+}
+
 /// Asks before a version is deleted. The one that is open stays, unless it is the only one.
 pub fn App.ask_to_delete_version(mut s: app.App) {
     let .Some(pane) = s.versions else { return }
@@ -642,6 +698,7 @@ pub fn App.ask_to_delete_version(mut s: app.App) {
 }
 
 pub fn App.delete_version(mut s: app.App, id: u32) needs { std.sys.Fs, std.sys.Clock } {
+    s.version_changes += 1
     let .Some(pane) = std.mem.take(mut s.versions) else { return }
     let parent: Option<u32> = .None
     let next: Option<u32> = .None

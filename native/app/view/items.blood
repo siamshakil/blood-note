@@ -121,5 +121,7 @@ pub const ICON_VIEW: str = "\u{e7f4}"
 pub const ICON_SETTINGS: str = "\u{e713}"
 pub const ICON_COPY: str = "\u{e8c8}"
 pub const ICON_SEARCH: str = "\u{e721}"
+pub const ICON_SWAP: str = "\u{e8ab}"
+pub const ICON_DETACH: str = "\u{e8a7}"
 pub const ICON_THEME: str = "\u{e771}"
 

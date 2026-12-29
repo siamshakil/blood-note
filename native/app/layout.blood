@@ -133,6 +133,11 @@ pub fn App.shown_split(s: app.App) -> Option<app.Split> {
 
 /// Changes the split that is on screen.
 pub fn App.set_shown_split(mut s: app.App, split: app.Split) {
+    if s.picture_pane.is_none() && !s.zen && std.mem.take(mut s.versions) is .Some(pane) {
+        pane.layout = split
+        s.versions = .Some(move pane)
+        return
+    }
     if s.split.is_some() {
         s.split = .Some(split)
         return

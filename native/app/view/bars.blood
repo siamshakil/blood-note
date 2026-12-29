@@ -16,21 +16,46 @@ priv fn surface(mut out: Vec<app.Item>, p: app.Palette, at: ui.Rect, radius: f32
     out.push(Item.Panel { at, fill: p.surface, radius, shadow, edge: 1.0 })
 }
 
-/// The room the four tool buttons take.
-const TOOLS_W: f32 = 4.0 * 36.0 + 8.0
+// The buttons at the right of the tabs. A narrow window only has those without another place
+// than the menu that are used most.
+priv fn tool_buttons(s: app.App) -> Vec<app.Btn> {
+    let wide = s.width >= 760.0
+    let none = rect(0.0, 0.0, 0.0, 0.0)
+    let out: Vec<app.Btn> = []
+    out.push(app.Btn { at: none, label: "Calculate note", icon: ICON_CALC, tip: "Calculate (F9)", command: .Some(.Calc) })
+    if wide {
+        out.push(app.Btn { at: none, label: "Clear results", icon: ICON_CLEAR, tip: "Clear results", command: .Some(.ClearResults) })
+        out.push(app.Btn { at: none, label: "File tree", icon: ICON_FOLDER, tip: "File tree (Ctrl+E)", command: .Some(.ToggleTree), on: s.tree_open })
+    }
+    out.push(app.Btn { at: none, label: "Versions of this note", icon: ICON_HISTORY, tip: "Versions (F6)", command: .Some(.ToggleVersions), on: s.versions.is_some() })
+    if wide { out.push(app.Btn { at: none, label: "Change theme", icon: ICON_THEME, tip: "Theme: ${s.theme.name()}", command: .Some(.CycleTheme) }) }
+    let tip = if s.split.is_some() { "Close split view" } else { "Split view (Alt+V)" }
+    let icon = if s.split is .Some(split) && split.stacked { ICON_STACKED } else { ICON_SIDE }
+    out.push(app.Btn { at: none, label: "Split view", icon, tip, command: .Some(.SplitButton), on: s.split.is_some() })
+    if wide && s.split.is_some() && !s.has_side_pane() {
+        out.push(app.Btn { at: none, label: "Swap panes", icon: ICON_SWAP, tip: "Swap the two notes", command: .Some(.SwapPanes) })
+    }
+    let pinned = s.unpinned.is_some()
+    let pin_tip = if pinned { "Unpin (Alt+P)" } else { "Pin on top (Alt+P)" }
+    out.push(app.Btn { at: none, label: "Pin on top", icon: if pinned { ICON_UNPIN } else { ICON_PIN }, tip: pin_tip, command: .Some(.Pin), on: pinned })
+    out
+}
+
+/// The room the tool buttons take.
+priv fn tools_width(s: app.App) -> f32 { tool_buttons(s).len().to_f64().to_f32() * 36.0 + 8.0 }
 
 priv fn tools(s: app.App, mut out: Vec<app.Item>, y: f32) {
     let p = s.theme.palette()
-    let x = s.width - 8.0 - TOOLS_W
-    surface(mut out, p, rect(x, y + 1.0, TOOLS_W, 32.0), 16.0, 8.0)
-    icon_button(mut out, rect(x + 4.0, y + 3.0, 36.0, 28.0), ICON_CALC, "Calculate note", "Calculate (F9)", .Calc)
-    icon_button(mut out, rect(x + 40.0, y + 3.0, 36.0, 28.0), ICON_THEME, "Change theme", "Theme: ${s.theme.name()}", .CycleTheme)
-    let tip = if s.split.is_some() { "Close split view" } else { "Split view (Alt+V)" }
-    let icon = if s.split is .Some(split) && split.stacked { ICON_STACKED } else { ICON_SIDE }
-    press(mut out, app.Btn { at: rect(x + 76.0, y + 3.0, 36.0, 28.0), label: "Split view", icon, tip, command: .Some(.SplitButton), on: s.split.is_some() })
-    let pinned = s.unpinned.is_some()
-    let pin_tip = if pinned { "Unpin (Alt+P)" } else { "Pin on top (Alt+P)" }
-    press(mut out, app.Btn { at: rect(x + 112.0, y + 3.0, 36.0, 28.0), label: "Pin on top", icon: if pinned { ICON_UNPIN } else { ICON_PIN }, tip: pin_tip, command: .Some(.Pin), on: pinned })
+    let w = tools_width(s)
+    let x = s.width - 8.0 - w
+    surface(mut out, p, rect(x, y + 1.0, w, 32.0), 16.0, 8.0)
+    let at = x + 4.0
+    for b in tool_buttons(s) {
+        let placed = b.clone()
+        placed.at = rect(at, y + 3.0, 36.0, 28.0)
+        press(mut out, placed)
+        at += 36.0
+    }
 }
 
 priv fn mode_name(mode: core.search.Mode) -> str {
@@ -99,7 +124,7 @@ priv fn search_bar(s: app.App, mut out: Vec<app.Item>, y: f32) {
 
 priv fn tab_strip(s: app.App, mut out: Vec<app.Item>, y: f32) {
     let n = s.tabs.len()
-    let room = s.width - 16.0 - 36.0 - if s.zen { 0.0 } else { TOOLS_W + 4.0 }
+    let room = s.width - 16.0 - 36.0 - if s.zen { 0.0 } else { tools_width(s) + 4.0 }
     let each = std.f32.min(std.f32.max(room / n.to_f64().to_f32(), 44.0), 190.0)
     let shown = std.num.min(n, std.num.max((room / each).to_u64(), 1))
     // The strip follows the active tab when not all fit.
@@ -197,6 +222,14 @@ priv fn status(s: app.App, mut out: Vec<app.Item>, y: f32) {
     let ink: app.Ink = if finished { .Alert } else if s.timer.is_running() { .Text } else { .Muted }
     let size: f32 = if finished { 15.0 } else if s.timer.is_running() { 19.0 } else { 17.0 }
     out.push(Item.Words { at: rect(x, top + 3.0, time_w, 24.0), text: shown, size, ink, align: 2u8, bold: true, face: 0u8 })
+
+    // What is left between the two sides says which version the note is in.
+    let name = s.tabs[s.active].version.clone()
+    let left = 56.0 + count_w + (if !compact && s.speed().is_some() { 84.0f32 } else { 0.0 })
+    let room = std.f32.min(x - left - 8.0, 170.0)
+    if !name.is_empty() && room >= 56.0 {
+        press(mut out, app.Btn { at: rect(left, top, room, 30.0), label: "Version: $name", text: name.clone(), icon: ICON_HISTORY, tip: "You are writing in version $name", command: .Some(.ToggleVersions) })
+    }
 }
 
 pub fn bar_items(s: app.App, mut out: Vec<app.Item>) {

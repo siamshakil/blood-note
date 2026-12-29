@@ -1,7 +1,7 @@
 namespace app
 
 priv fn save_as(mut s: app.App, name: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
-    click(mut s, "Save version")
+    click(mut s, "New version")
     assert s.dialog.is_some()
     entry(mut s, .Version, name)
     send(mut s, .NameVersion)
@@ -41,7 +41,7 @@ priv fn open_id(s: app.App) -> Option<u32> {
 
 priv fn open_named(mut s: app.App, name: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
     click(mut s, name)
-    click(mut s, "Continue from here")
+    click(mut s, "Open version")
 }
 
 test "each_version_keeps_what_is_saved_in_it" {
@@ -183,6 +183,118 @@ test "a_double_click_opens_a_version" {
         assert open_id(s) == .Some(2u32) && text_of(s) == "new"
         send(mut s, .SelectVersion { id: 1u32 })
         assert open_id(s) == .Some(1u32) && text_of(s) == "text"
+    }
+}
+
+test "the_versions_are_always_at_the_right" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "a")
+        put("/vault/b.md", "b")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.open_path("/vault/b.md")
+        s.settle()
+        for step in 0..5u64 {
+            if step == 1 { send(mut s, .SideBySide) }
+            if step == 2 { send(mut s, .SwapPanes) }
+            if step == 3 { send(mut s, .Stacked) }
+            if step == 4 { send(mut s, .SwapPanes) }
+            assert s.split.is_some() == (step > 0)
+            press_key(mut s, .F { n: 6u8 })
+            let side = s.side_rect()
+            let mine = s.panes()[0].at
+            assert side.x > mine.x + mine.w - 1.0
+            assert side.y == mine.y && side.h == mine.h
+            press_key(mut s, .F { n: 6u8 })
+        }
+        // A split takes the place of the versions.
+        press_key(mut s, .F { n: 6u8 })
+        send(mut s, .Stacked)
+        assert s.versions.is_none() && s.panes().len() == 2
+    }
+}
+
+test "swapping_moves_the_notes_and_not_the_cursor" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "a a a")
+        put("/vault/b.md", "b b b")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.open_path("/vault/b.md")
+        s.settle()
+        send(mut s, .SwapPanes)
+        assert s.notice.starts_with("Open two notes")
+        for stacked in [false, true] {
+            send(mut s, if stacked { .Stacked } else { .SideBySide })
+            s.tabs[s.active].ed.set_selection(3, 3)
+            let id = s.active_id()
+            let mine = s.panes()[0].at
+            let theirs = s.panes()[1].at
+            click(mut s, "Swap panes")
+            assert s.active_id() == id && s.tabs[s.active].ed.caret() == 3
+            assert s.panes()[0].at.x == theirs.x && s.panes()[0].at.y == theirs.y
+            click(mut s, "Swap panes")
+            assert s.panes()[0].at.x == mine.x && s.panes()[0].at.y == mine.y
+        }
+        // A narrow window keeps the four that matter.
+        s.handle(.Size { w: 1000.0, h: 700.0 })
+        assert labelled(s, "Clear results").is_some() && labelled(s, "File tree").is_some()
+        s.handle(.Size { w: 500.0, h: 700.0 })
+        assert labelled(s, "Swap panes").is_none() && labelled(s, "Clear results").is_none()
+        assert labelled(s, "Versions of this note").is_some() && labelled(s, "Pin on top").is_some()
+    }
+}
+
+test "the_status_bar_names_the_version" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "a")
+        put("/vault/b.md", "b")
+        let s = start()
+        s.handle(.Size { w: 1200.0, h: 700.0 })
+        s.open_path("/vault/b.md")
+        s.open_path("/vault/a.md")
+        s.settle()
+        assert s.tabs[s.active].version.is_empty()
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "Try")
+        press_key(mut s, .F { n: 6u8 })
+        s.settle()
+        assert labelled(s, "Version: Try").is_some()
+        click(mut s, "Version: Try")
+        assert s.versions.is_some()
+        click(mut s, "Rename version")
+        entry(mut s, .Version, "Other")
+        click(mut s, "Save")
+        s.settle()
+        assert labelled(s, "Version: Other").is_some()
+        open_named(mut s, "Base")
+        s.settle()
+        assert labelled(s, "Version: Base").is_some()
+        click(mut s, "b.md")
+        s.settle()
+        assert labelled(s, "Version: Base").is_none()
+        click(mut s, "a.md")
+        s.settle()
+        assert labelled(s, "Version: Base").is_some()
+    }
+}
+
+test "a_version_is_detached_as_a_note" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "text")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        press_key(mut s, .F { n: 6u8 })
+        save_as(mut s, "Try")
+        s.tabs[s.active].ed.set_selection(0, 0)
+        typed(mut s, "new ")
+        click(mut s, "Detach version")
+        assert file("/vault/a-Try.md") == "up::[[a]] - Try\n\nnew text"
+        assert s.tabs[s.active].doc.name() == "a-Try.md"
+        assert file("/vault/a.md") == "new text"
+        click(mut s, "a.md")
+        assert labelled(s, "Try").is_some()
     }
 }
 

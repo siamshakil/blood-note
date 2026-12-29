@@ -36,6 +36,21 @@ test "versions: branch and come back" {
     }
 }
 
+test "versions: a detached note links to the one it is from" {
+    std.test.assert_eq("plain", detached_text("/v/My note.md", "A", "text\n"), "up::[[My note]] - A\n\ntext\n")
+    std.test.assert_eq("empty", detached_text("/v/a.md", "A", ""), "up::[[a]] - A\n\n")
+    std.test.assert_eq("properties", detached_text("/v/a.md", "A", "---\ntags: x\n---\ntext"), "---\ntags: x\n---\nup::[[a]] - A\n\ntext")
+    std.test.assert_eq("not closed", detached_text("/v/a.md", "A", "---\ntext"), "up::[[a]] - A\n\n---\ntext")
+    std.test.assert_eq("a line later", detached_text("/v/a.md", "A", "text\n---\nmore\n---\n"), "up::[[a]] - A\n\ntext\n---\nmore\n---\n")
+    provide { std.sys.MemFs } {
+        let file: str = note("detach")?
+        let first: str = detach(file, "a/b: c", "one")?
+        let second: str = detach(file, "a/b: c", "two")?
+        assert(first.ends_with("essay-a_b_ c.md") && second.ends_with("essay-a_b_ c 2.md"))
+        std.test.assert_eq("first stays", std.sys.Fs.read_text(first)?, "up::[[essay]] - a/b: c\n\none")
+    }
+}
+
 test "versions: the current one is written, and the others stay" {
     provide { std.sys.MemFs } {
         let file: str = note("live")?

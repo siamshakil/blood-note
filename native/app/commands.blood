@@ -310,6 +310,11 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         .NameVersion => s.name_version()
         .SelectVersion { id } => s.click_version(id)
         .MergeVersions => s.merge_versions()
+        .DetachVersion => s.detach_version()
+        .SwapPanes => {
+            s.menu = .None
+            s.swap_panes()
+        }
         .VersionStep { down } => s.version_step(down)
         .Continue => s.open_selected_version()
         .CompareWith => s.compare_with()
