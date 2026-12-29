@@ -95,8 +95,11 @@ priv fn tree(s: app.App, mut out: Vec<app.Item>, pane: app.Versions, body: ui.Re
         } else if current {
             about = "now, $about"
         }
+        let wide = body.x + body.w - x - 13.0
+        // Enough for "now, 123456 words, 28 Dec 17:40", but in a narrow pane the name needs room too.
+        let about_w = std.f32.clamp(wide * 0.55, 122.0, 190.0)
         out.push(Item.Press { button: app.Btn {
-            at: rect(x + 9.0, y, body.x + body.w - x - 13.0, VERSION_ROW), label: version.name.clone(), text: version.name.clone(), hint: about,
+            at: rect(x + 9.0, y, wide, VERSION_ROW), label: version.name.clone(), text: version.name.clone(), hint: about, hint_w: about_w,
             command: .Some(.SelectVersion { id: row.id }), style: .TreeRow, on: pane.selected == .Some(row.id),
         } })
         out.push(Item.Panel { at: rect(x - 6.0, branch_y(top, first, i) - 6.0, 12.0, 12.0), fill: p.accent, radius: 6.0, shadow: 0.0, edge: 0.0 })
