@@ -249,3 +249,30 @@ test "links: windows paths with drives and backslashes" {
         std.test.assert_eq("eq50", finder.link_to(from, "C:\\v\\b\\twice.md"), .Some("b/twice"))
     }
 }
+
+priv fn followed(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in find_every(text) { out.push(text[r.start..r.end].clone()) }
+    out
+}
+
+test "links: web addresses end where the sentence goes on" {
+    std.test.assert_eq("a", followed("See https://a.b/c, http://d.e. (https://f.g/h_(i)) and <https://j.k>!"), ["https://a.b/c", "http://d.e", "https://f.g/h_(i)", "https://j.k"])
+    std.test.assert_eq("b", followed("**https://a.b** HTTPS://A.B? \"https://c.d\" | https://e.f| mailto:x@y.z; www.g.h/i"), ["https://a.b", "HTTPS://A.B", "https://c.d", "https://e.f", "mailto:x@y.z", "www.g.h/i"])
+    std.test.assert_eq("c", followed("https:// xhttps://a.b www. how http mailto: https://...").len(), 0)
+    std.test.assert_eq("d", followed("দেখুন https://a.b/বাংলা এখানে\nhttps://c.d"), ["https://a.b/বাংলা", "https://c.d"])
+    std.test.assert_eq("e", followed("https://a.b/[[n]] [[m]]"), ["https://a.b/", "[[n]]", "[[m]]"])
+}
+
+test "links: markdown links to the web, notes and pictures" {
+    let text: str = "[a](https://b.c) [d e](<f g.md>) [h](../i%20j.md#k \"T\") [l](m.png) [[n]] ![o](p.png) [q](r.exe) s[1](t) [u](file:///v.md) [w](C:/x.md) [y](z.md\n)"
+    std.test.assert_eq("a", followed(text), ["[a](https://b.c)", "[d e](<f g.md>)", "[h](../i%20j.md#k \"T\")", "[l](m.png)", "[[n]]", "![o](p.png)"])
+    std.test.assert_eq("b", followed("[![a](b.png)](https://c.d)"), ["![a](b.png)", "https://c.d"])
+    std.test.assert_eq("empty", followed("[a]() [b](<>) []() [c]( ) [](").len(), 0)
+    std.test.assert_eq("c", linked_file("[h](../i%20j.md#k \"T\")"), .Some("../i j.md"))
+    std.test.assert_eq("d", web_address("[a](https://b.c/d(e) \"T\")"), .Some("https://b.c/d(e)"))
+    std.test.assert_eq("e", web_address("[a](<https://b.c/d e>)"), .Some("https://b.c/d%20e"))
+    std.test.assert_eq("f", web_address("www.a.b"), .Some("https://www.a.b"))
+    std.test.assert_eq("g", web_address("https://a.b/\"c"), .Some("https://a.b/%22c"))
+    for link in ["[a](b.md)", "[[https://a.b]]", "[a](file:///c:/b.exe)", "[a](javascript:b)", "a", ""] { std.test.assert_eq(link, web_address(link), .None) }
+}

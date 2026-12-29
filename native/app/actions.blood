@@ -433,14 +433,32 @@ pub fn capitalized(text: str) -> str {
 
 /// The link at `at`, if there is one.
 pub fn link_at(text: str, at: u64) -> Option<str> {
-    for span in vault.links.find_all(text) {
-        if at >= span.start && at < span.end { return .Some(text[span.start..span.end].clone()) }
+    if at >= text.len() { return .None }
+    // A link is on one line.
+    let start = at
+    while start > 0 && text.byte(start - 1) != '\n' { start -= 1 }
+    let line = text[start..std.text.find_byte_in(text, at, text.len(), '\n')].clone()
+    for span in vault.links.find_every(line) {
+        if at - start >= span.start && at - start < span.end { return .Some(line[span.start..span.end].clone()) }
     }
     .None
 }
 
-/// Opens the note a link leads to, or goes to its tab.
-pub fn App.follow(mut s: app.App, i: u64, link: str) needs { std.sys.Fs } {
+/// Opens the note a link leads to, or goes to its tab. An address on the web opens in the
+/// browser.
+pub fn App.follow(mut s: app.App, i: u64, link: str) needs { std.sys.Fs, win.Desktop } {
+    if vault.links.web_address(link) is .Some(address) {
+        try {
+            win.Desktop.open_web(address)?
+        } catch {
+            e => { s.notify("Windows could not open this link ($e)") }
+        }
+        return
+    }
+    if vault.links.linked_file(link) is .Some(name) && vault.util.is_picture(name) {
+        s.open_image(i, "!$link")
+        return
+    }
     // Without a name, it is a heading in the same note.
     if vault.links.image_name(link).is_some() {
         s.open_image(i, link)
@@ -450,8 +468,9 @@ pub fn App.follow(mut s: app.App, i: u64, link: str) needs { std.sys.Fs } {
     s.finder.begin()
     let from: Option<str> = .None
     if s.tabs[i].doc.path is .Some(p) { from = .Some(p.clone()) }
-    match move s.finder.find(from, link) {
-        .Ok(path) => s.open_path(path)
+    let found = if vault.links.linked_file(link).is_some() { s.finder.find_linked(from, link) } else { s.finder.find(from, link) }
+    match move found {
+        .Ok(path) => s.open_path(vault.util.tidy(path))
         .Err(e) => {
             let message = capitalized(e.message())
             if e is .Several {

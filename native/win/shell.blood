@@ -59,3 +59,9 @@ pub fn open_picture_file(path: str) -> () needs { win.Api } fails { win.Error } 
     // No verb: the default one, as TempoWriter has it.
     launch(.None, win.native_path(path), .None)?
 }
+
+/// Opens a web or mail address in the user's browser or mail program. Anything else is refused.
+pub fn open_web_address(address: str) -> () needs { win.Api } fails { win.Error } {
+    win.check_web_address(address)?
+    launch(.Some("open"), address, .None)?
+}

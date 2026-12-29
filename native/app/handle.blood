@@ -2,7 +2,7 @@ namespace app
 
 // Every message goes through `handle`; `settle` brings the rest up to date afterwards.
 
-priv fn editor_input(mut s: app.App, id: u64, move input: editor.Input) needs { std.sys.Fs, editor.Measure } {
+priv fn editor_input(mut s: app.App, id: u64, move input: editor.Input) needs { std.sys.Fs, win.Desktop, editor.Measure } {
     // Under a dialog nothing is typed, but the end of a drag and the focus still arrive.
     let edits = input is .Key || input is .Text || input is .Compose || input is .Down || input is .Wheel
     if s.dialog.is_some() && edits { return }

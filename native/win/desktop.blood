@@ -19,6 +19,8 @@ pub service Desktop {
     fn flash(window: win.Hwnd);
     fn reveal(path: str) fails { win.Error };
     fn open_picture(path: str) fails { win.Error };
+    /// Opens a web or mail address in the program Windows uses for it.
+    fn open_web(address: str) fails { win.Error };
     fn replace_file(temp: str, target: str) fails { win.Error };
     fn rename_file(from: str, to: str) fails { win.Error };
     fn placement(window: win.Hwnd) -> win.Placement fails { win.Error };
@@ -61,6 +63,7 @@ pub layer Live: win.Desktop needs { win.Api, win.Com, std.sys.Clock } {
     fn flash(window: win.Hwnd) { win.flash_until_seen(window) }
     fn reveal(path: str) fails { win.Error } { win.reveal_file(path)? }
     fn open_picture(path: str) fails { win.Error } { win.open_picture_file(path)? }
+    fn open_web(address: str) fails { win.Error } { win.open_web_address(address)? }
     fn replace_file(temp: str, target: str) fails { win.Error } { win.swap_in_file(temp, target)? }
     fn rename_file(from: str, to: str) fails { win.Error } { win.move_new_file(from, to)? }
     fn placement(window: win.Hwnd) -> win.Placement fails { win.Error } { win.window_placement(window)? }

@@ -206,6 +206,12 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 
 **Wikilinks:** `[[note]]`, `[[note|label]]` and `[[note#heading]]` are shown in the accent colour. Ctrl+click opens the note, or goes to its tab. The heading is ignored. A missing note is not created.
 
+**Other links**, in the same colour and also opened with Ctrl+click:
+- Web and mail addresses that start with `https://`, `http://`, `mailto:` or `www.`, and `[text](address)` with one of them, open in the browser or mail program of Windows. A full stop, comma or bracket behind an address doesn't belong to it.
+- `[text](path)` to an `.md`, `.txt` or image file opens it in Blood Note. The path is from the note's own folder and may start with `../`, or else the file is found like a note. `%20` is a space, and a heading after `#` is ignored.
+- Any other kind of address, such as `file:` or a program, is plain text, so a link can never start a program.
+- Zip it only takes along what `[[links]]` and images lead to.
+
 **Finding notes**, for both:
 - `[[name]]` is `name.md` in the note's own folder, or else anywhere in the vault. The vault is the nearest folder above with a `.obsidian` folder in it. Without one, only the note's own folder is searched.
 - `[[folder/name]]` is a path from the vault folder, and `[[./folder/name]]` one from the note's own folder.
@@ -301,7 +307,7 @@ Theme, font, text size, line length, wrapping, line numbers, motion, word goal, 
 | F6 | Versions of the note, on or off |
 | F8 / Shift+F8 | Next / previous change compared with a version |
 | F9 or Ctrl+Shift+C | Calculate the note |
-| Ctrl+click | Open the note or image a link leads to, or pick several versions |
+| Ctrl+click | Open the note, image or web page a link leads to, or pick several versions |
 | Alt+V | Split view side by side, on or off |
 | Alt+H | Split view stacked, on or off |
 | Alt+P | Pin on top, on or off |
@@ -323,6 +329,7 @@ Theme, font, text size, line length, wrapping, line numbers, motion, word goal, 
 - Search across notes lists files that are not UTF-8, but they can't be opened. It has not been measured in a very large vault.
 - If a value changes in one note, another note that uses it shows the old value until it is opened or calculated in Blood Note. Obsidian and other programs see the last saved result.
 - Obsidian may not treat `[[links]]` in `table` blocks as links, so its backlinks and renaming may miss them.
+- Markdown links are shown in full, with their address.
 - Links in code blocks are coloured and can be opened too.
 - Versions stay behind if a note is renamed or moved outside Blood Note, or saved under another name. Moving its folder in `.versions` too, under the note's new name, brings them back.
 - Merging works by whole lines, so two changes in one paragraph are a conflict.
@@ -370,7 +377,7 @@ blood build app.main -o out/BloodNote.exe
 Copy-Item tools/ripgrep/* out/
 ```
 
-Version 1.2.0 has 319 tests.
+Version 1.2.0 has 323 tests.
 
 ## 8. Future ideas
 
@@ -380,7 +387,7 @@ Nothing is planned at the moment.
 
 | Version | Date | What changed |
 |---|---|---|
-| 1.2.0 | 2026-12-30 | **Versions** are branches that saving writes to, and can be merged and detached. **Outline**, **scratchpad**, **own shortcuts**, decimal places, boxes for code blocks, swapping panes, and more buttons |
+| 1.2.0 | 2026-12-30 | **Versions** are branches that saving writes to, and can be merged and detached. **Outline**, **scratchpad**, **own shortcuts**, decimal places, boxes for code blocks, swapping panes, web and Markdown links, and more buttons |
 | 1.1.1 | 2026-12-29 | **Search across notes** by name and text (Ctrl+Shift+F), **headings and separating lines** in Markdown notes, and **autosave**, which is off at first |
 | 1.1.0 | 2026-12-29 | Pin on top, golden Calc results and an outline around the page in Sanguine. Ctrl+F also closes the search |
 | 1.0.0 | 2026-12-29 | Rebuilt on Blood's UI toolkit, with the functions of TempoWriter 0.9.12 |

@@ -208,6 +208,8 @@ Notes are also calculated when you open them.
 
 - Type `[[` and choose a note from the box: up and down to choose, Tab or Enter to accept, Esc to close.
 - Ctrl+click on a link opens the note.
+- **Web links:** addresses such as `https://example.com`, `www.example.com` or `mailto:me@example.com`, and `[text](https://example.com)`, have the colour of links. Ctrl+click opens them in your browser or mail program.
+- **Markdown links** to files work too: `[text](folder/note.md)`, also to `.txt` files and images. The path starts at the note's own folder.
 - `[[note|other text]]` and `[[note#heading]]` work too. The heading is ignored.
 - Ctrl+E shows the folders and notes on the left. Click a note to open it.
 
@@ -298,7 +300,7 @@ These are the usual ones. New version, Clear results, Swap panes and Open scratc
 | Ctrl+Shift+F | Search all notes |
 | F3 / Shift+F3 | Next / previous match |
 | F9 or Ctrl+Shift+C | Calculate the note |
-| Ctrl+click | Open a linked note or image. In the versions list, pick several |
+| Ctrl+click | Open a linked note, image or web page. In the versions list, pick several |
 | Ctrl+E | File tree |
 | Ctrl+Shift+O | Outline |
 | F6 | Versions |

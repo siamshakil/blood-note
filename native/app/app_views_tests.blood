@@ -72,7 +72,7 @@ test "t19_windows_line_endings_are_kept" {
     }
 }
 
-priv fn ctrl_click(mut s: app.App, part: str) needs { std.sys.Fs, editor.Measure, std.sys.Clock } {
+priv fn ctrl_click(mut s: app.App, part: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
     let text = text_of(s)
     let at: u64 = 0
     try {
@@ -438,4 +438,37 @@ priv fn come_back(dir: str, text: str, time: u64, close: bool) needs { std.sys.F
     assert s.dialog is .Some(dialog) && dialog is .Recovered { count } && count == 1
     assert text_of(s) == text && s.tabs[s.active].dirty()
     if close { rec.finish() } else { rec.abandon() }
+}
+
+test "ctrl_click_opens_web_links_and_markdown_links" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/v/.obsidian/app.json", "{}")
+        put("/v/in/main.md", "https://a.b/c. [x](https://d.e)\n[y](../two%20three.md) [z](near.md) [far](far.md) [gone](gone.md) [no](run.exe)")
+        put("/v/two three.md", "23")
+        put("/v/in/near.md", "n")
+        put("/v/other/far.md", "f")
+        let s = start()
+        s.open_path("/v/in/main.md")
+        s.settle()
+        let first = s.active_id()
+        ctrl_click(mut s, "https://a.b")
+        ctrl_click(mut s, "[x]")
+        let log = win.Control.log()
+        assert log.contains("open_web https://a.b/c") && log.contains("open_web https://d.e")
+        assert s.tabs.len() == 1
+        for (part, name) in [("[y]", "two three.md"), ("[z]", "near.md"), ("[far]", "far.md")] {
+            ctrl_click(mut s, part)
+            assert s.tabs[s.active].doc.name() == name
+            send(mut s, .Select { id: first })
+        }
+        ctrl_click(mut s, "[gone]")
+        assert s.notice == "Note \"gone.md\" not found"
+        assert link_at(text_of(s), text_of(s).len() - 3).is_none()
+        assert s.tabs.len() == 4
+        // They have the colour of links.
+        let blue = s.theme.palette().accent.color()
+        let count: u64 = 0
+        for c in s.tabs[s.active].ed.text_colors() { if c.color == blue { count += 1 } }
+        assert count == 6
+    }
 }

@@ -157,3 +157,10 @@ test "struct layouts match Windows x64" {
     assert std.mem.size_of<win.MonitorInfo>() == 40u64
     assert std.mem.size_of<win.FlashInfo>() == 32u64
 }
+
+test "only web and mail addresses may be opened" {
+    for address in ["https://a.b/c?d=e&f#g", "HTTP://a.b", "mailto:a@b.c", "https://বাংলা.com"] { assert (try win.check_web_address(address)).is_ok() }
+    for address in ["", "a.b", "file:///C:/a.exe", "C:\\a.exe", "calc.exe", "ms-settings:", "javascript:alert(1)", "\\\\server\\a", " https://a.b", "https://a.b/\" x", "https://a.b\0.exe", "https://a.b\n"] {
+        assert (try win.check_web_address(address)).is_err()
+    }
+}

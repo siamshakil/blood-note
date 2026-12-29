@@ -124,6 +124,10 @@ pub layer Memory: win.Desktop, win.Control needs { std.sys.Fs } {
         exists_or_fail(path)?
         note(state, "open_picture $path")
     }
+    fn open_web(address: str) fails { win.Error } {
+        win.check_web_address(address)?
+        note(state, "open_web $address")
+    }
     fn replace_file(temp: str, target: str) fails { win.Error } {
         exists_or_fail(temp)?
         exists_or_fail(target)?

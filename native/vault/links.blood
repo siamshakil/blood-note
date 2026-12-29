@@ -111,26 +111,162 @@ pub fn find_all(text: str) -> Vec<vault.util.Span> {
 pub fn image_name(link: str) -> Option<str> {
     let name: str = ""
     if is_markdown(link) {
-        let .Some(cut) = find_text(link, 0, "](") else { return .None }
-        let rest: str = link[cut + 2..link.len()].clone()
-        if !rest.ends_with(")") { return .None }
-        let path: str = vault.util.trim(rest[0..rest.len() - 1])
-        if path.starts_with("<") {
-            let end: u64 = find_text(path, 1, ">") ?? path.len()
-            name = percent_decoded(path[1..end].clone())
-        } else {
-            // Without a title, as in `a.png "Title"`.
-            let end: u64 = path.len()
-            if path.ends_with("\"") {
-                end = find_text(path, 0, " \"") ?? path.len()
-            }
-            name = percent_decoded(vault.util.trim_end(path[0..end]))
-        }
+        let .Some(path) = in_brackets(link) else { return .None }
+        name = percent_decoded(path)
     } else {
         name = target(link)
     }
     // With a ":", it is from the web or another drive.
     if vault.util.is_picture(name) && !name.contains(":") { .Some(name) } else { .None }
+}
+
+// What is in the round brackets of `[label](path "Title")`, without the title.
+priv fn in_brackets(link: str) -> Option<str> {
+    let .Some(cut) = find_text(link, 0, "](") else { return .None }
+    let rest: str = link[cut + 2..link.len()].clone()
+    if !rest.ends_with(")") { return .None }
+    let path: str = vault.util.trim(rest[0..rest.len() - 1])
+    if path.starts_with("<") {
+        let end: u64 = find_text(path, 1, ">") ?? path.len()
+        return .Some(path[1..end].clone())
+    }
+    // Without a title, as in `a.png "Title"`.
+    let end: u64 = path.len()
+    if path.ends_with("\"") {
+        end = find_text(path, 0, " \"") ?? path.len()
+    }
+    .Some(vault.util.trim_end(path[0..end]))
+}
+
+/// The address a link leads to on the web, or for mail: of `https://a.b`, `www.a.b` or
+/// `[text](https://a.b)`. None for anything else, so that no other kind of address is opened.
+pub fn web_address(link: str) -> Option<str> {
+    let address: str = link.clone()
+    if link.starts_with("[") {
+        if link.starts_with("[[") { return .None }
+        let .Some(path) = in_brackets(link) else { return .None }
+        address = path
+    }
+    let start: u64 = address_start(address, 0)
+    if start == 0 || start >= address.len() { return .None }
+    let out: str = if start == 4 { "https://" } else { "" }
+    for i in 0..address.len() {
+        let b: u8 = address.byte(i)
+        if b < 32 || b == 127 { return .None }
+    }
+    for part in address.split("\"") {
+        if !out.is_empty() && out != "https://" { out.push("%22") }
+        out.push(part)
+    }
+    .Some(std.text.join(out.split(" "), "%20"))
+}
+
+// How long the `https://` or the like at `at` is, or 0.
+priv fn address_start(text: str, at: u64) -> u64 {
+    if at >= text.len() { return 0 }
+    let b: u8 = text.byte(at)
+    if b != 'h' && b != 'H' && b != 'm' && b != 'M' && b != 'w' && b != 'W' { return 0 }
+    for start in ["https://", "http://", "mailto:", "www."] {
+        let end: u64 = at + start.len()
+        if end > text.len() { continue }
+        let same: bool = true
+        for k in 0..start.len() {
+            let c: u8 = text.byte(at + k)
+            if c >= 'A' && c <= 'Z' { c += 32 }
+            if c != start.byte(k) {
+                same = false
+                break
+            }
+        }
+        if same { return start.len() }
+    }
+    0
+}
+
+/// The note, text or picture in `[text](folder/a.md)`. None for other files and the web.
+pub fn linked_file(link: str) -> Option<str> {
+    if !link.starts_with("[") || link.starts_with("[[") { return .None }
+    let .Some(path) = in_brackets(link) else { return .None }
+    // Without the heading, as in `a.md#part`.
+    let name: str = percent_decoded(path[0..find_text(path, 0, "#") ?? path.len()].clone())
+    if name.contains(":") { return .None }
+    let lower: str = std.text.lower(name)
+    if lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".txt") || vault.util.is_picture(name) { .Some(name) } else { .None }
+}
+
+priv fn is_ascii_word(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// The end of a web address, whose first letters end at `from`. Signs that belong to the
+// sentence around it are left out.
+priv fn end_of_address(text: str, start: u64, from: u64, to: u64) -> u64 {
+    let end: u64 = from
+    while end < to {
+        let b: u8 = text.byte(end)
+        if b <= 32 || b == 127 || b == '<' || b == '>' || b == '"' || b == '`' || b == '|' { break }
+        if b >= 128 && vault.util.is_space(vault.util.char_at(text, end)) { break }
+        end += vault.util.char_len(text, end)
+    }
+    while end > from {
+        let b: u8 = text.byte(end - 1)
+        if b == '.' || b == ',' || b == ';' || b == ':' || b == '!' || b == '?' || b == 39 || b == '*' || b == '_' || b == '~' {
+            end -= 1
+            continue
+        }
+        let open: u8 = if b == ')' { '(' } else if b == ']' { '[' } else if b == '}' { '{' } else { 0 }
+        if open == 0 { break }
+        // A bracket that was opened in the address belongs to it.
+        let depth: i64 = 0
+        for i in start..end {
+            if text.byte(i) == open { depth += 1 }
+            if text.byte(i) == b { depth -= 1 }
+        }
+        if depth >= 0i64 { break }
+        end -= 1
+    }
+    end
+}
+
+/// Everything in a text that can be followed, in its order: what `find_all` has, web
+/// addresses, and `[text](address)` to the web, a note or a picture.
+pub fn find_every(text: str) -> Vec<vault.util.Span> {
+    let known = find_all(text)
+    let out: Vec<vault.util.Span> = []
+    let k: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        while k < known.len() && known[k].start < i { k += 1 }
+        if k < known.len() && known[k].start == i {
+            out.push(known[k])
+            i = known[k].end
+            continue
+        }
+        let b: u8 = text.byte(i)
+        if b == '[' && (i == 0 || text.byte(i - 1) != '!') {
+            if end_of_image(text, i + 1) is .Some(end) {
+                let link: str = text[i..end].clone()
+                if web_address(link).is_some() || linked_file(link).is_some() {
+                    out.push(vault.util.Span { start: i, end })
+                    i = end
+                    continue
+                }
+            }
+        } else if i == 0 || !is_ascii_word(text.byte(i - 1)) {
+            let length: u64 = address_start(text, i)
+            if length > 0 {
+                let to: u64 = if k < known.len() { known[k].start } else { text.len() }
+                let end: u64 = end_of_address(text, i, i + length, to)
+                if end > i + length {
+                    out.push(vault.util.Span { start: i, end })
+                    i = end
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    out
 }
 
 priv fn is_markdown(link: str) -> bool {
@@ -260,20 +396,30 @@ pub fn Finder.find(mut f: Finder, from: Option<str>, link: str) -> Result<str, L
     find_file(mut f, from, name, file)
 }
 
+/// The note or text that `[text](path)` leads to. Its path is from the note's own folder.
+pub fn Finder.find_linked(mut f: Finder, from: Option<str>, link: str) -> Result<str, LinkError> needs { std.sys.Fs } {
+    let .Some(folder) = folder_of(from) else { return .Err(.Unsaved) }
+    let .Some(name) = linked_file(link) else { return .Err(.NotFound { name: link.clone() }) }
+    if beside(folder, name) is .Some(path) { return .Ok(path) }
+    find_file(mut f, from, name, name)
+}
+
+// The file with this path from a folder, if it is there. Only plain names and "..".
+priv fn beside(folder: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    for part in vault.util.split_separators(name) {
+        if part != "." && part != ".." && !is_plain_name(part) { return .None }
+    }
+    let path: str = vault.util.join(folder, name)
+    if vault.util.is_file(path) { .Some(path) } else { .None }
+}
+
 /// The image a link leads to.
 pub fn Finder.find_image(mut f: Finder, from: Option<str>, link: str) -> Result<str, LinkError> needs { std.sys.Fs } {
     let .Some(folder) = folder_of(from) else { return .Err(.Unsaved) }
     let .Some(name) = image_name(link) else { return .Err(.NoImage { name: link.clone() }) }
     if is_markdown(link) {
-        let plain: bool = true
-        for part in vault.util.split_separators(name) {
-            if part != "." && part != ".." && !is_plain_name(part) { plain = false }
-        }
-        if plain {
-            // These are paths from the note's own folder.
-            let path: str = vault.util.join(folder, name)
-            if vault.util.is_file(path) { return .Ok(path) }
-        }
+        // These are paths from the note's own folder.
+        if beside(folder, name) is .Some(path) { return .Ok(path) }
     }
     match find_file(mut f, from, name, name) {
         .Err(.NotFound { name: missing }) => .Err(.NoImage { name: missing.clone() }),

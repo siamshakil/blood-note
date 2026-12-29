@@ -116,6 +116,17 @@ pub fn check_open_path(path: str) -> () fails { win.Error } {
     if !is_picture_name(p) { fail win.Error.Refused { why: "not a picture" } }
 }
 
+/// Whether Windows may be given this address: only for the browser or mail, so that a link in a
+/// note can never start a program or open a file.
+pub fn check_web_address(address: str) -> () fails { win.Error } {
+    let start = std.text.lower(address)
+    if !start.starts_with("https://") && !start.starts_with("http://") && !start.starts_with("mailto:") { fail win.Error.Refused { why: "not a web address" } }
+    for i in 0..address.len() {
+        let b = address.byte(i)
+        if b <= 32u8 || b == 127u8 || b == 34u8 { fail win.Error.Refused { why: "bad character" } }
+    }
+}
+
 /// Explorer wants the quotes around the path only.
 pub fn select_argument(path: str) -> str fails { win.Error } {
     let p = native_path(path)

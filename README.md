@@ -27,7 +27,7 @@ It will help if you are preparing for competency exams like IELTS or GRE. It als
 - **Outline (Ctrl+Shift+O):** the headings of the note, to click on.
 - **Scratchpad:** a note of your choice that opens at every start and saves itself.
 - **Calc:** define a value once in a `table` block and use it anywhere, also from other notes. F9 calculates. You can also set variables in the note's text.
-- **Links:** `[[note]]` opens with Ctrl+click. A box suggests notes, images and variables while you type.
+- **Links:** `[[note]]`, `[text](note.md)` and web addresses open with Ctrl+click. A box suggests notes, images and variables while you type.
 - **Images:** a preview when the mouse rests on a link. Click to view it in a pane with zoom.
 - **Versions (F6):** try different directions of a note in branches, go from one to the other, compare them word by word while you write, and merge them. Something like Git, but in its simplest form.
 - **Your own shortcuts:** nearly every shortcut can be changed.

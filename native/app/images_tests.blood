@@ -78,7 +78,7 @@ priv fn caption(s: app.App) -> str {
     ""
 }
 
-priv fn open_link(mut s: app.App, what: str) needs { std.sys.Fs, editor.Measure, std.sys.Clock } {
+priv fn open_link(mut s: app.App, what: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
     let text: str = s.tabs[s.active].ed.text()
     let at = text.find(what) catch { std.NotFound => { 0 } }
     if link_at(text, at + 1) is .Some(link) { s.follow(s.active, link) }

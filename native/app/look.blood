@@ -95,7 +95,7 @@ priv fn mark_one(mut s: app.App, i: u64) {
     // While a long text waits for its pause, the marks move with the edits.
     if s.tabs[i].behind { return }
     let links: Vec<editor.Colored> = []
-    for span in vault.links.find_all(s.tabs[i].doc.text) {
+    for span in vault.links.find_every(s.tabs[i].doc.text) {
         links.push(colored(span.start, span.end, p.accent.color()))
     }
     let lines: Vec<vault.headings.Line> = []
