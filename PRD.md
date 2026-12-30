@@ -386,7 +386,7 @@ blood build app.main -o out/BloodNote.exe
 Copy-Item tools/ripgrep/* out/
 ```
 
-Version 1.2.0 had 323 tests. There are 344 now.
+Version 1.2.0 had 323 tests. There are 346 now.
 
 ## 8. Future ideas
 

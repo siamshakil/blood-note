@@ -404,6 +404,8 @@ pub struct App {
     pub in_tree: bool = false
     pub hunt: app.Hunting = app.Hunting {}
     pub tags: app.Tags = app.Tags {}
+    /// The tag or snippet being typed.
+    pub word: Option<app.Word> = .None
     pub outline: app.Outline = app.Outline {}
     pub pinned: app.Pinned = app.Pinned {}
     /// The shortcut that waits for a key, what is wrong with the last one, and that key with

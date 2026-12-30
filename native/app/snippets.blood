@@ -23,10 +23,10 @@ priv fn snippets_text(s: app.App) -> str needs { std.sys.Fs } {
 pub fn App.suggest_snippets(mut s: app.App, i: u64, before: str) -> bool needs { std.sys.Fs } {
     let .Some(start) = vault.snippets.typed_at(before) else { return false }
     if s.is_snippets(i) { return false }
-    s.sync(i)
+    let at = s.tabs[i].ed.caret() - before.len() + start
+    if s.word_in_code(i, at) { return false }
     let known = vault.snippets.read(snippets_text(s))
-    let caret = s.tabs[i].ed.caret()
-    s.suggestions = vault.snippets.suggest(s.tabs[i].doc.id, s.tabs[i].doc.text, caret - before.len() + start, caret, known.view_of(), s.today, s.clock)
+    s.suggestions = vault.snippets.suggest(s.tabs[i].doc.id, before[start..before.len()].clone(), at, known.view_of(), s.today, s.clock)
     s.suggestions.is_some()
 }
 

@@ -23,7 +23,11 @@ test "a tag being typed is found" {
 
 test "tags are suggested, each once" {
     let text = "#Work #site #w"
-    let .Some(found) = suggest(1, text, 12, 14, ["#work", "#wood", "#homework", "#x"]) else {
+    // Not the one that is being typed.
+    let known = names(text, .Some(12))
+    assert std.text.join(known, ",") == "#Work,#site"
+    for name in ["#work", "#wood", "#homework", "#x"] { known.push(name.clone()) }
+    let .Some(found) = suggest(1, text, 0, 12, 14, known.view_of()) else {
         assert false
         return
     }
@@ -31,6 +35,11 @@ test "tags are suggested, each once" {
     for item in found.items { labels.push(item.label.clone()) }
     assert std.text.join(labels, ",") == "#Work,#wood,#homework"
     assert found.range.start == 12 && found.range.end == 14
-    assert suggest(1, "#only", 0, 5, ["#only"]).is_none()
-    assert suggest(1, "```\n#on\n```", 4, 7, ["#only"]).is_none()
+    assert suggest(1, "#only", 0, 0, 5, ["#only"]).is_none()
+    // The place in the note follows from where the line starts.
+    let .Some(later) = suggest(1, "a #on", 100, 2, 5, ["#only"]) else {
+        assert false
+        return
+    }
+    assert later.range.start == 102 && later.range.end == 105
 }

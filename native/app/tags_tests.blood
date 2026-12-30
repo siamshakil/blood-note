@@ -62,3 +62,44 @@ test "typing a tag suggests those of the note, the open notes and the vault" {
         assert text_of(s) == "#site \n#silent\n"
     }
 }
+
+test "a long note is read once for a tag, and not at every key" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let long = "\n#site\n```\n#sixth\n\n```\n"
+        while long.len() < SMALL_TEXT { long.push("Some words in a long note.\n") }
+        put("/vault/a.md", long)
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/vault/a.md")
+        s.settle()
+        input(mut s, .Focus)
+        s.tabs[s.active].ed.set_selection(0, 0)
+        typed(mut s, "#s")
+        assert tag_labels(s) == "#site" && !s.tabs[s.active].behind
+        typed(mut s, "i")
+        typed(mut s, "t")
+        // The note's text waits for a pause, as with other typing.
+        assert tag_labels(s) == "#site" && s.tabs[s.active].behind
+        press_key(mut s, .Enter)
+        assert text_of(s).starts_with("#site\n#site\n")
+        // Another place is looked at again: this one is in a code block.
+        let inside = text_of(s).len() - long.len() + 18
+        s.tabs[s.active].ed.set_selection(inside, inside)
+        typed(mut s, "#s")
+        assert text_of(s)[inside - 1..inside + 3] == "\n#s\n" && s.suggestions.is_none()
+        typed(mut s, "i")
+        assert s.suggestions.is_none()
+        typed(mut s, " ")
+        assert s.word.is_none()
+    }
+}
+
+test "no snippets in a code block" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "```\n:")
+        assert s.suggestions.is_none()
+        typed(mut s, "d")
+        assert s.suggestions.is_none()
+    }
+}

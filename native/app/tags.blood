@@ -83,21 +83,35 @@ pub fn App.tags_done(mut s: app.App, folder: str, move known: Vec<str>) needs { 
     if s.active_id() == id && s.tabs[s.active].ed.caret() == caret && s.editing == .Some(id) && s.dialog.is_none() { s.suggest_at_cursor(s.active) }
 }
 
+// The tags of the open notes, without the one being typed at `start`.
+priv fn open_tags(mut s: app.App, i: u64, start: u64) -> Vec<str> {
+    if s.word is .Some(word) && word.tags is .Some(tags) { return tags.clone() }
+    s.sync_all()
+    let out: Vec<str> = vault.tags.names(s.tabs[i].doc.text, .Some(start))
+    for k in 0..s.tabs.len() {
+        if k == i { continue }
+        for name in vault.tags.names(s.tabs[k].doc.text, .None) { out.push(name.clone()) }
+    }
+    if std.mem.take(mut s.word) is .Some(word) {
+        word.tags = .Some(out.clone())
+        s.word = .Some(move word)
+    }
+    out
+}
+
 /// Suggests tags if one is being typed. `before` is the line up to the cursor. True if so.
 pub fn App.suggest_tags(mut s: app.App, i: u64, before: str) -> bool needs { std.sys.Fs } {
     let .Some(start) = vault.tags.typed_at(before) else { return false }
     if !is_markdown(s.tabs[i].doc.name()) { return false }
     list_tags(mut s, i)
-    s.sync_all()
-    let known: Vec<str> = []
-    for k in 0..s.tabs.len() {
-        if k == i { continue }
-        let text = s.tabs[k].doc.text
-        for tag in vault.tags.find(text) { known.push(text[tag.start..tag.end].clone()) }
-    }
-    for tag in s.tags.known { known.push(tag.clone()) }
     let caret = s.tabs[i].ed.caret()
-    s.suggestions = vault.tags.suggest(s.tabs[i].doc.id, s.tabs[i].doc.text, caret - before.len() + start, caret, known.view_of())
+    let offset = caret - before.len()
+    if s.word_in_code(i, offset + start) { return false }
+    let known = open_tags(mut s, i, offset + start)
+    for tag in s.tags.known { known.push(tag.clone()) }
+    let whole = s.tabs[i].ed.paragraph_at(caret)
+    let line = s.tabs[i].ed.slice(whole)
+    s.suggestions = vault.tags.suggest(s.tabs[i].doc.id, line, offset, start, before.len(), known.view_of())
     s.suggestions.is_some()
 }
 

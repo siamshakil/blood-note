@@ -14,6 +14,37 @@ priv fn may_suggest(mut s: app.App, i: u64) -> bool {
     before.contains("[[") || before.contains("{") || before.contains("=")
 }
 
+/// A tag or the name of a snippet that is being typed, with what the text around it has. That is
+/// kept while it is typed, as reading a long note at every key would hold up the typing.
+pub struct Word {
+    pub doc: u64
+    pub start: u64
+    /// The revision of the text it was last seen in.
+    pub seen: u64
+    pub in_code: bool
+    /// The tags of the open notes, once they are needed.
+    pub tags: Option<Vec<str>> = .None
+}
+
+/// Makes `s.word` the one that starts at `start`. True if it is in a code block.
+pub fn App.word_in_code(mut s: app.App, i: u64, start: u64) -> bool {
+    let id = s.tabs[i].doc.id
+    let now = s.tabs[i].ed.revision()
+    if std.mem.take(mut s.word) is .Some(word) {
+        // After more than one change, something else may have changed too.
+        if word.doc == id && word.start == start && now - word.seen <= 1 {
+            let inside = word.in_code
+            word.seen = now
+            s.word = .Some(move word)
+            return inside
+        }
+    }
+    s.sync(i)
+    let inside = vault.headings.is_in_code(s.tabs[i].doc.text, start)
+    s.word = .Some(app.Word { doc: id, start, seen: now, in_code: inside })
+    inside
+}
+
 priv fn open_docs(mut s: app.App) -> Vec<vault.suggest.Doc> {
     s.sync_all()
     let out: Vec<vault.suggest.Doc> = []
@@ -36,6 +67,8 @@ pub fn App.suggest_at_cursor(mut s: app.App, i: u64) needs { std.sys.Fs } {
     let start = s.tabs[i].ed.para_start(para)
     let before = s.tabs[i].ed.slice(core.TextRange { start, end: sel.end })
     if s.suggest_tags(i, before) || s.suggest_snippets(i, before) { return }
+    // Kept if it only has nothing that fits.
+    if s.word is .Some(word) && word.seen != s.tabs[i].ed.revision() { s.word = .None }
     if !may_suggest(mut s, i) { return }
     let docs = open_docs(mut s)
     s.finder.begin()

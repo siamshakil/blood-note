@@ -139,11 +139,10 @@ priv fn shown(body: str) -> str {
     if at < line.len() { "${line[0..at]}…" } else { line }
 }
 
-/// The snippets that fit the name being typed, those that start with it first. `start` is where
-/// the `:` is, and `at` where the cursor is.
-pub fn suggest(doc: u64, text: str, start: u64, at: u64, known: [Snippet], date: str, time: str) -> Option<vault.suggest.Suggestions> {
-    if vault.headings.is_in_code(text, at) { return .None }
-    let wanted: str = std.text.lower(text[start + 1..at]).clone()
+/// The snippets that fit what is `typed`, a `:` and the start of a name. Those that start with it
+/// come first. `start` is where the `:` is in the note.
+pub fn suggest(doc: u64, typed: str, start: u64, known: [Snippet], date: str, time: str) -> Option<vault.suggest.Suggestions> {
+    let wanted: str = std.text.lower(typed[1..typed.len()]).clone()
     let items: Vec<vault.suggest.Suggestion> = []
     for starts in [true, false] {
         for one in known {
@@ -154,5 +153,5 @@ pub fn suggest(doc: u64, text: str, start: u64, at: u64, known: [Snippet], date:
         }
     }
     if items.is_empty() { return .None }
-    .Some(vault.suggest.Suggestions { doc, range: vault.util.Span { start, end: at }, items })
+    .Some(vault.suggest.Suggestions { doc, range: vault.util.Span { start, end: start + typed.len() }, items })
 }

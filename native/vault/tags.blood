@@ -91,20 +91,25 @@ pub fn typed_at(before: str) -> Option<u64> {
     if marks % 2 == 1 { .None } else { .Some(start) }
 }
 
-/// What fits a tag that is being typed at `at`, with its `#` at `start`: the tags of this text and
-/// `known` ones, those that start with it first.
-pub fn suggest(doc: u64, text: str, start: u64, at: u64, known: [str]) -> Option<vault.suggest.Suggestions> {
-    if vault.headings.is_in_code(text, at) { return .None }
-    let end: u64 = at
-    while end < text.len() && is_tag_char(vault.util.char_at(text, end)) { end += vault.util.char_len(text, end) }
-    let wanted: str = std.text.lower(text[start + 1..at]).clone()
-    let names: Vec<str> = []
+/// The tags of a text, each once, without the one at `typed`.
+pub fn names(text: str, typed: Option<u64>) -> Vec<str> {
+    let out: Vec<str> = []
     let seen: Set<str> = []
     for tag in find(text) {
-        // Not the one being typed.
-        if tag.start != start { names.push(text[tag.start..tag.end].clone()) }
+        if typed == .Some(tag.start) { continue }
+        let name: str = text[tag.start..tag.end].clone()
+        if seen.insert(std.text.lower(name).clone()) { out.push(name) }
     }
-    for tag in known { names.push(tag.clone()) }
+    out
+}
+
+/// Which of the `names` fit a tag that is being typed, those that start with it first. `line` has
+/// its `#` at `from` and the cursor at `at`, and starts at `offset` in the note.
+pub fn suggest(doc: u64, line: str, offset: u64, from: u64, at: u64, names: [str]) -> Option<vault.suggest.Suggestions> {
+    let end: u64 = at
+    while end < line.len() && is_tag_char(vault.util.char_at(line, end)) { end += vault.util.char_len(line, end) }
+    let wanted: str = std.text.lower(line[from + 1..at]).clone()
+    let seen: Set<str> = []
     let first: Vec<str> = []
     let later: Vec<str> = []
     for name in names {
@@ -120,6 +125,6 @@ pub fn suggest(doc: u64, text: str, start: u64, at: u64, known: [str]) -> Option
         if items.len() == 8 { break }
         items.push(vault.suggest.Suggestion { label: name.clone(), detail: "", insert: name.clone() })
     }
-    if items.is_empty() || items.len() == 1 && items[0].insert == text[start..end] { return .None }
-    .Some(vault.suggest.Suggestions { doc, range: vault.util.Span { start, end }, items })
+    if items.is_empty() || items.len() == 1 && items[0].insert == line[from..end] { return .None }
+    .Some(vault.suggest.Suggestions { doc, range: vault.util.Span { start: offset + from, end: offset + end }, items })
 }

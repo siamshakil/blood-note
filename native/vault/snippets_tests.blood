@@ -19,18 +19,17 @@ test "only a colon that starts a word lists snippets" {
 
 test "snippets are listed by name and filled in" {
     let known = read(":update\nU\n:date\non {date} at {time}\n:box\n[{cursor}] {cursor}end")
-    let .Some(all) = suggest(1, ":", 0, 1, known.view_of(), "2026-12-30", "14:05") else {
+    let .Some(all) = suggest(1, ":", 0, known.view_of(), "2026-12-30", "14:05") else {
         assert false
         return
     }
     assert all.items.len() == 3 && all.items[0].label == "update"
     assert all.items[2].insert == "[] end" && all.items[2].back == 5
-    let .Some(some) = suggest(1, "a :DAT", 2, 6, known.view_of(), "2026-12-30", "14:05") else {
+    let .Some(some) = suggest(1, ":DAT", 2, known.view_of(), "2026-12-30", "14:05") else {
         assert false
         return
     }
     assert some.items.len() == 2 && some.items[0].label == "date" && some.items[1].label == "update"
     assert some.items[0].insert == "on 2026-12-30 at 14:05" && some.range.start == 2 && some.range.end == 6
-    assert suggest(1, ":zz", 0, 3, known.view_of(), "", "").is_none()
-    assert suggest(1, "```\n:d\n```", 4, 6, known.view_of(), "", "").is_none()
+    assert suggest(1, ":zz", 0, known.view_of(), "", "").is_none()
 }
