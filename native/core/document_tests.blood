@@ -214,6 +214,22 @@ test "recovered text is unsaved and remembers its file" {
     }
 }
 
+test "recovered text is not joined with a file changed after the crash" {
+    provide { std.sys.MemFs } {
+        let path = "/recover"
+        put(path, "one\ntwo\nthree")?
+        let doc = open_ok(1, path)?
+        doc.text.push(" more")
+        doc.text_changed()
+        let unsaved = doc.to_unsaved()
+        put(path, "new one\ntwo\nthree")?
+        let back = Document.recovered(2, 1, unsaved)
+        let .Changed { outside } = back.outside() else { assert false; return }
+        assert back.joined(outside).is_none()
+        assert text_of(path)? == "new one\ntwo\nthree"
+    }
+}
+
 test "tomatoes line up below the text" {
     let doc = Document.untitled(1, 1)
     doc.text.push("some words")

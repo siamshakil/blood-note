@@ -70,7 +70,7 @@ priv fn App.take_outside(mut s: app.App, i: u64, now: str) -> bool needs { std.s
             let .Some(text) = s.tabs[i].doc.joined(outside) else {
                 s.tabs[i].watch.clash = true
                 s.tabs[i].auto.held = true
-                s.tell_outside("$name was changed in the same lines by another program. Ctrl+S to choose")
+                s.tell_outside("$name: another program changed the same lines. Ctrl+S to choose")
                 return true
             }
             let visible = s.tabs[i].doc.text != text

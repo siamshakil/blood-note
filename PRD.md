@@ -121,12 +121,15 @@ A note can be worked on with what belongs to it: images are shown next to the te
 - **Autosave:** in the menu under Settings, off at first. Saves notes that have a file:
   - 1.5 seconds after the last change, and at least every 10 seconds while typing goes on
   - when the window is left, and when the note or the app is closed, which then doesn't ask
-  - It never asks and never overwrites: if another program changed the file, or it is gone, the note stays unsaved and a notice says so. Ctrl+S then decides.
+  - It saves joined changes without asking. If the changes can't be joined or the file is gone, autosave pauses for that note. A notice says so. Ctrl+S then decides.
   - If saving fails, a notice says so once, and it is tried again every 30 seconds.
   - New notes without a file are not saved by it.
 - **Scratchpad:** "Use note as scratchpad", in the menu under Settings, chooses the active note. It opens at every start without a file on the command line, and is made again if it is missing. It is always saved as with autosave, also if that is off. "Open scratchpad" in the menu opens it, and "Stop using as scratchpad" ends it.
 - **Safe saving:** writes a new file and then swaps it in, so a crash while saving leaves the old or the new text, never half of one.
-- **Changes by other programs:** if the file was changed since it was opened, saving asks first: Save as, Overwrite, Cancel.
+- **Changes by other programs:** Blood Note notices a change within about a second. If the other program is still writing, Blood Note waits.
+  - If there is no unsaved text, the note takes the change. The cursor stays with the text. Ctrl+Z undoes the change in one step.
+  - If there is unsaved text, Blood Note joins the changes. If both changed the same lines, the text stays as it is. Saving then offers Save as, Overwrite, Load file or Cancel.
+  - A notice says what happened. If the user is in another window, the notice appears on coming back.
 - A file can only be open in one tab.
 - Keeps a file's line endings (Windows or Unix) and byte order mark.
 - Refuses files that are not UTF-8 text, so they cannot be damaged by saving.
@@ -334,7 +337,7 @@ Theme, font, text size, line length, wrapping, line numbers, motion, word goal, 
 
 - Blood is a young language that changes often. Keep copies of important notes.
 - A crash can lose the last five seconds or so of typing.
-- Changes by other programs are noticed when saving, not at the moment they happen.
+- When another program changes a file, Calc results are not calculated again. Press F9 to update them.
 - Arabic and Hebrew are shown with the letters in the wrong order, and emoji in one colour.
 - Some installed fonts can't be loaded. The app then says so and uses the usual one.
 - A tab has to be double-clicked quickly to rename it.

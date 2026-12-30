@@ -298,3 +298,12 @@ and the vault. Not in code blocks, and not a heading.
 
 `{set name = "text"}`, also over several lines, and `{place name}`, after which calculating writes
 the text into the note.
+
+## 19. Changes by other programs come in by themselves
+
+**Files:** new `app/reload.blood`, `core/document.blood`
+
+- [x] About a second after another program has written an open file, the note shows it. One step of
+  undo, and the cursor stays. A notice says so, also after coming back to the window.
+- [x] Unsaved text is joined with it. If both changed the same lines, the note stays as it is and
+  saving asks: *Save as*, *Overwrite*, *Load file* or *Cancel*.

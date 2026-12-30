@@ -1,0 +1,199 @@
+namespace app
+
+priv fn looks(mut s: app.App) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    later(mut s, LOOK_NS)
+    later(mut s, LOOK_NS)
+    later(mut s, LOOK_NS)
+}
+
+test "a change by another program can be undone" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "one\ntwo\nthree")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        put("/n/a.md", "one\ntwo 2\nthree")
+        looks(mut s)
+        assert text_of(s) == "one\ntwo 2\nthree" && !s.tabs[0].dirty()
+        assert s.notice.contains("a.md")
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == "one\ntwo\nthree" && s.tabs[0].dirty()
+    }
+}
+
+test "the cursor stays with the text when another program adds a line" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "one\ntwo")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        s.tabs[0].ed.set_selection(4, 4)
+        put("/n/a.md", "zero\none\ntwo")
+        looks(mut s)
+        assert s.tabs[0].ed.caret() == 9
+    }
+}
+
+test "changes to different lines are joined and saved together" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "one\ntwo\nthree\nfour")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        typed(mut s, "my ")
+        put("/n/a.md", "one\ntwo\nthree\nfour more")
+        looks(mut s)
+        assert text_of(s) == "my one\ntwo\nthree\nfour more"
+        assert s.tabs[0].dirty() && s.dialog.is_none()
+        assert file("/n/a.md") == "one\ntwo\nthree\nfour more"
+        hit_ctrl(mut s, 's')
+        assert s.dialog.is_none()
+        assert file("/n/a.md") == "my one\ntwo\nthree\nfour more"
+    }
+}
+
+test "changes to the same line wait for a choice when saving" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "old")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        typed(mut s, "my ")
+        put("/n/a.md", "theirs")
+        looks(mut s)
+        assert text_of(s) == "my old" && s.dialog.is_none()
+        assert s.notice.contains("to choose")
+        hit_ctrl(mut s, 's')
+        assert s.dialog.is_some()
+        assert file("/n/a.md") == "theirs"
+    }
+}
+
+test "loading the file instead of saving can be undone" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "old")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        typed(mut s, "my ")
+        put("/n/a.md", "theirs")
+        looks(mut s)
+        hit_ctrl(mut s, 's')
+        assert s.dialog.is_some()
+        s.answer(.Load)
+        assert text_of(s) == "theirs" && !s.tabs[0].dirty()
+        assert s.dialog.is_none()
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == "my old"
+    }
+}
+
+test "overwrite saves the text in the note" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "old")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        typed(mut s, "my ")
+        put("/n/a.md", "theirs")
+        looks(mut s)
+        hit_ctrl(mut s, 's')
+        assert s.dialog.is_some()
+        s.answer(.Save)
+        assert file("/n/a.md") == "my old"
+    }
+}
+
+test "autosave saves the joined text" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "one\ntwo\nthree\nfour")
+        let s = start()
+        s.now_ns = 1000000000
+        send(mut s, .Autosave)
+        s.open_path("/n/a.md")
+        typed(mut s, "my ")
+        put("/n/a.md", "one\ntwo\nthree\nfour more")
+        looks(mut s)
+        assert s.dialog.is_none()
+        later(mut s, AUTOSAVE_PAUSE_NS)
+        assert s.dialog.is_none()
+        later(mut s, AUTOSAVE_PAUSE_NS)
+        assert file("/n/a.md") == "my one\ntwo\nthree\nfour more" && s.dialog.is_none()
+    }
+}
+
+test "a change comes in at once but the notice waits until the user is back" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "old")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        s.window_active = false
+        put("/n/a.md", "new text")
+        looks(mut s)
+        assert text_of(s) == "new text" && s.notice.is_empty()
+        s.window_active = true
+        s.tell_back()
+        assert s.notice.contains("a.md")
+    }
+}
+
+test "removing the file leaves the note alone" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "old")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        let gone = try std.sys.Fs.remove("/n/a.md")
+        assert gone.is_ok()
+        looks(mut s)
+        assert text_of(s) == "old" && s.dialog.is_none()
+    }
+}
+
+test "a change waits until the other program has finished writing" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "old")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        put("/n/a.md", "part")
+        later(mut s, LOOK_NS)
+        put("/n/a.md", "part and more")
+        later(mut s, LOOK_NS)
+        assert text_of(s) == "old"
+        looks(mut s)
+        assert text_of(s) == "part and more"
+    }
+}
+
+test "a change waits until the dialog is closed" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "old")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        s.dialog = .Some(.Error { message: "x" })
+        put("/n/a.md", "new text")
+        looks(mut s)
+        assert text_of(s) == "old"
+        s.dialog = .None
+        looks(mut s)
+        assert text_of(s) == "new text"
+    }
+}
+
+test "other line endings are taken over without a word" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "one\ntwo")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        put("/n/a.md", "one\r\ntwo")
+        looks(mut s)
+        assert text_of(s) == "one\ntwo" && !s.tabs[0].dirty() && s.notice.is_empty()
+        typed(mut s, "my ")
+        hit_ctrl(mut s, 's')
+        assert s.dialog.is_none() && file("/n/a.md") == "my one\r\ntwo"
+    }
+}

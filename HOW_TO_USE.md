@@ -48,8 +48,9 @@ The buttons at the bottom right, above the status bar, are from left to right: c
 
 - `.txt` and `.md` files can be opened. In `.md` files, [headings and lines](#writing) are shown as such. Other Markdown is shown as plain text.
 - A dot on the tab means there are unsaved changes. You are asked before they are lost.
-- If another program changed the file in the meantime, you are asked before it is overwritten.
-- **Autosave** is in the menu under Settings, and off at first. It saves notes that have a file when you pause, leave the window or close them. If another program changed or removed the file, it stops for that note and tells you; Ctrl+S then decides. Calculated results are saved too, also those from opening a note.
+- About a second after another program finishes writing, the note takes the changes. Your cursor stays with the text. Ctrl+Z undoes the change in one step. A notice tells you what happened, also when you come back to the window. Press F9 to update Calc results.
+- Blood Note joins the changes with your unsaved text. If you both changed the same lines, your text stays as it is. A notice tells you to press Ctrl+S to choose Save as, Overwrite, Load file or Cancel.
+- **Autosave** is in the menu under Settings, and off at first. It saves notes that have a file when you pause, leave the window or close them. It saves joined changes too. If the changes can't be joined or the file is gone, it pauses for that note and tells you. Press Ctrl+S to decide. Calculated results are saved too, also those from opening a note.
 - After a crash or power cut, unsaved text is back at the next start. Save it then, as it isn't in the file yet.
 
 ## Scratchpad
