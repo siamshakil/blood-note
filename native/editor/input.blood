@@ -149,6 +149,7 @@ priv fn key_delete(mut ed: editor.Editor, forward: bool, ctrl: bool, now_ns: u64
             if result_at(ed, c) is .Some(r) { sel.end = r.end }
         } else {
             sel.start = if ctrl { word_left(mut ed, c) } else { left_of(mut ed, c) }
+            if !ctrl { if empty_pair(mut ed) is .Some(both) { sel = both } }
             // Joining lines takes the result of the line above with it.
             let p = ed.para_at(c)
             if p > 0 && c == ed.starts[p] {
@@ -413,7 +414,7 @@ pub fn Editor.handle(mut ed: editor.Editor, move input: editor.Input) -> Vec<edi
             ed.last_tick = time_ns
             ed.composing = ""
             if !text.is_empty() {
-                ed.insert(text, time_ns)
+                if !type_pair(mut ed, text, time_ns) { ed.insert(text, time_ns) }
                 reveal(mut ed, ed.caret, false, false)
             }
         }

@@ -39,7 +39,7 @@ test "suggestions_close_without_side_effects" {
         assert s.suggestions.is_some()
         send(mut s, .Escape)
         assert s.suggestions.is_none()
-        assert text_of(s).ends_with("{len")
+        assert text_of(s).ends_with("{len}")
         // Esc closed the box, not the search bar.
         ctrl_f(mut s)
         send(mut s, .Escape)
@@ -96,5 +96,52 @@ test "variables_set_in_the_text_are_suggested_and_calculated" {
         press_key(mut s, .F { n: 9u8 })
         assert text_of(s) == "Use {set thk = 8} mm, {set area = thk * 20 ==> 160} and {area = 160}"
         assert s.notice == "Calc: 2 values updated"
+    }
+}
+
+test "texts are suggested to be placed" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        typed(mut s, "{set FN_1 = \"any text\"}{set fn = 3}\n")
+        slowly(mut s, "{f")
+        let found = labels(s)
+        assert found.len() == 2 && found[0] == "fn" && found[1] == "FN_1"
+        press_key(mut s, .Down)
+        press_key(mut s, .Enter)
+        assert text_of(s).ends_with("\n{place FN_1}") && s.tabs[s.active].ed.caret() == text_of(s).len()
+        // With the word written out, also as soon as there is a space after it.
+        slowly(mut s, " {place ")
+        assert labels(s).len() == 1 && labels(s)[0] == "FN_1"
+        press_key(mut s, .Tab)
+        assert text_of(s).ends_with("{place FN_1} {place FN_1}") && s.suggestions.is_none()
+        // Not in formulas, and not in code.
+        slowly(mut s, " {set b = f")
+        assert labels(s).len() == 1 && labels(s)[0] == "fn"
+        send(mut s, .Escape)
+        typed(mut s, "\n```\n{place ")
+        assert s.suggestions.is_none()
+    }
+}
+
+test "a choice goes past the signs that were added" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/.obsidian/app.json", "{}")
+        put("/vault/part.md", "```table\nbend = 3\n```\n")
+        put("/vault/plate.md", "")
+        let s = start()
+        s.open_path("/vault/plate.md")
+        s.settle()
+        slowly(mut s, "[[pa")
+        assert text_of(s) == "[[pa]]"
+        press_key(mut s, .Enter)
+        slowly(mut s, " ")
+        assert text_of(s) == "[[part]] "
+        // In a formula, the note's variables come next.
+        slowly(mut s, "{[[pa")
+        press_key(mut s, .Enter)
+        assert text_of(s) == "[[part]] {[[part]].}" && labels(s).len() == 1 && labels(s)[0] == "bend"
+        press_key(mut s, .Enter)
+        slowly(mut s, "!")
+        assert text_of(s) == "[[part]] {[[part]].bend}!"
     }
 }

@@ -1,0 +1,66 @@
+namespace editor
+
+// One key after the other. `<` is Backspace.
+priv fn keys(mut ed: editor.Editor, text: str) needs { editor.Measure } {
+    for c in text.chars() {
+        let one = std.text.from_scalar(c)
+        if one == "<" { tap(mut ed, .Backspace, ui.Mods {}) } else { let _ = ed.handle(.Text { text: one, time_ns: 1000000000 }) }
+    }
+}
+
+// The text after typing at `|`, with `|` where the caret is then.
+priv fn after(text: str, typed: str) -> str needs { editor.Measure } {
+    let at = std.text.find_byte_in(text, 0, text.len(), '|')
+    let ed = Editor.new("${text[0..at]}${text[at + 1..text.len()]}")
+    ed.resize(400.0, 200.0)
+    ed.set_selection(at, at)
+    keys(mut ed, typed)
+    let out = ed.text()
+    "${out[0..ed.caret()]}|${out[ed.caret()..out.len()]}"
+}
+
+test "brackets and quotes come in pairs" {
+    provide { editor.Measure.Fixed } {
+        assert after("|", "(") == "(|)" && after("|", "{") == "{|}" && after("|", "`") == "`|`" && after("|", "\"") == "\"|\""
+        assert after("|", "[[") == "[[|]]" && after("|", "{[[a]].b}.") == "{[[a]].b}.|"
+        assert after("see |, then", "(a)") == "see (a)|, then" && after("a |\nb", "(") == "a (|)\nb"
+        assert after("|", "- [ ] x") == "- [ ] x|"
+        // The three of a code block, and a code word.
+        assert after("|", "```") == "```|" && after("|", "`a` b") == "`a` b|"
+        // Not before a word, and quotes not after one.
+        assert after("|word", "(") == "(|word" && after("5|", "\"") == "5\"|" && after("don|", "`") == "don`|"
+        assert after("বাংলা|", "\"") == "বাংলা\"|" && after("বাংলা |", "(ক)") == "বাংলা (ক)|"
+    }
+}
+
+test "only a sign that was added is gone past or removed" {
+    provide { editor.Measure.Fixed } {
+        assert after("(a|)", ")") == "(a)|)" && after("(|)", "<") == "|)"
+        assert after("|", "(<") == "|" && after("|", "[[<") == "[|]" && after("|", "[[<<") == "|"
+        assert after("|", "(a<<") == "|" && after("|", "(a<b)") == "(b)|"
+        // More pairs than are remembered.
+        let many = after("|", "((((((((((((((((((((((((((((((((((((((((")
+        assert many.len() == 81
+    }
+}
+
+test "a selection is put between signs and stays selected" {
+    provide { editor.Measure.Fixed } {
+        let ed = Editor.new("one two\nthree")
+        ed.resize(400.0, 200.0)
+        ed.set_selection(4, 7)
+        keys(mut ed, "[[")
+        assert ed.text() == "one [[two]]\nthree" && ed.slice(ed.selection()) == "two"
+        assert ed.undo() && ed.undo() && ed.text() == "one two\nthree" && ed.slice(ed.selection()) == "two"
+        // Backwards and over two lines.
+        ed.set_selection(13, 4)
+        keys(mut ed, "`")
+        assert ed.text() == "one `two\nthree`" && ed.anchor() == 14 && ed.caret() == 5
+        // Other signs are written over it, as are pasted ones.
+        keys(mut ed, ")")
+        assert ed.text() == "one `)`"
+        ed.set_selection(0, 3)
+        ed.insert("(", 1000000000)
+        assert ed.text() == "( `)`"
+    }
+}

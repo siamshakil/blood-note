@@ -105,6 +105,8 @@ pub struct Editor {
     priv backs: editor.Layer
     priv protected: editor.Layer
     priv markers: Vec<u64> = []
+    // Closing signs that were added by `type_pair`, in the order they were.
+    priv closers: Vec<u64> = []
 
     priv motion: core.motion.Motion
     priv glide: core.motion.Glide
@@ -294,6 +296,7 @@ priv fn apply_changes(mut ed: editor.Editor, changes: Vec<editor.Change>) {
     ed.backs.shift(m)
     ed.protected.shift(m)
     for x in mut ed.markers { x = m.at(x, true) }
+    for x in mut ed.closers { x = m.at(x, true) }
     ed.hover = .None
     ed.rev += 1
     ed.stale = true

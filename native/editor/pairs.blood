@@ -1,0 +1,93 @@
+namespace editor
+
+// Signs that come in pairs: brackets, quotes and backticks.
+
+// Of the closing signs that were added, only the last ones are remembered.
+const MOST_CLOSERS: u64 = 32
+
+priv fn closer_of(open: u8) -> Option<str> {
+    if open == '(' { return .Some(")") }
+    if open == '[' { return .Some("]") }
+    if open == '{' { return .Some("}") }
+    if open == '`' { return .Some("`") }
+    if open == '"' { return .Some("\"") }
+    .None
+}
+
+// Whether a pair fits before what comes next: nothing, a space, or a sign that ends something.
+priv fn ends_here(next: str) -> bool {
+    if next.is_empty() { return true }
+    let b = next.byte(0)
+    b == ')' || b == ']' || b == '}' || b == '"' || b == '.' || b == ',' || b == ';' || b == ':' || b == '!' || b == '?' || class_at(next, 0) == 0
+}
+
+/// Remembers that the sign at `at` was added, so that typing it goes past it.
+pub fn Editor.add_closer(mut ed: editor.Editor, at: u64) {
+    if ed.closers.len() >= MOST_CLOSERS {
+        let kept: Vec<u64> = []
+        for i in 1..ed.closers.len() { kept.push(ed.closers[i]) }
+        ed.closers = move kept
+    }
+    ed.closers.push(at)
+}
+
+priv fn drop_closer(mut ed: editor.Editor, at: u64) {
+    let kept: Vec<u64> = []
+    for x in ed.closers { if x != at { kept.push(x) } }
+    ed.closers = move kept
+}
+
+// Writes the signs around the selection, which stays selected.
+priv fn enclose(mut ed: editor.Editor, open: str, close: str) {
+    let sel = ed.selection()
+    let anchor = ed.anchor + 1
+    let caret = ed.caret + 1
+    let edits: Vec<editor.Edit> = []
+    edits.push(Edit { range: core.TextRange { start: sel.start, end: sel.start }, text: open.clone() })
+    edits.push(Edit { range: core.TextRange { start: sel.end, end: sel.end }, text: close.clone() })
+    ed.apply_edits(edits)
+    ed.set_selection(anchor, caret)
+}
+
+/// Types one sign as a pair, around the selection or the caret, or goes past one that was added.
+/// False if it is to be typed as usual.
+priv fn type_pair(mut ed: editor.Editor, text: str, now_ns: u64) -> bool {
+    if text.len() != 1 { return false }
+    if !collapsed(ed) {
+        let .Some(close) = closer_of(text.byte(0)) else { return false }
+        enclose(mut ed, text, close)
+        return true
+    }
+    let at = ed.caret
+    let p = ed.para_at(at)
+    let rel = at - ed.starts[p]
+    let line = ed.paras[p].text.clone()
+    let next: str = line[rel..line.len()].clone()
+    if ed.closers.contains(at) && next.starts_with(text) {
+        drop_closer(mut ed, at)
+        move_caret(mut ed, at + 1, false, false)
+        return true
+    }
+    let .Some(close) = closer_of(text.byte(0)) else { return false }
+    if !ends_here(next) { return false }
+    // After a word, a quote or backtick ends something, such as in 5". After another one it is
+    // the next of a row, such as the three of a code block.
+    if close == text && rel > 0 {
+        let before = std.text.prev_grapheme(line, rel)
+        if class_at(line, before) == 1 || line[before..rel] == text { return false }
+    }
+    let changes: Vec<editor.Change> = []
+    changes.push(Change { at, old: "", new: "$text$close" })
+    commit(mut ed, move changes, .Some(at + 1), now_ns, true)
+    ed.add_closer(at + 1)
+    true
+}
+
+/// What Backspace removes if the caret is between a pair with nothing in it: both signs.
+priv fn empty_pair(mut ed: editor.Editor) -> Option<core.TextRange> {
+    let at = ed.caret
+    if at == 0 || !ed.closers.contains(at) { return .None }
+    let both = core.TextRange { start: ed.floor(at - 1), end: ed.floor(at + 1) }
+    let signs = ed.slice(both)
+    if signs.len() == 2 && closer_of(signs.byte(0)) == .Some(signs[1..2].clone()) { .Some(both) } else { .None }
+}

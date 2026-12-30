@@ -207,6 +207,31 @@ priv fn blanked(text: str, found: Scan) -> str {
     out
 }
 
+/// The names of the texts that are set in a note.
+pub fn names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !needs_scan(text) { return out }
+    for one in scan(text, []).settings { if !out.contains(one.name) { out.push(one.name.clone()) } }
+    out
+}
+
+/// The name in a `{place name}` that is being typed at `at`, with the bracket after it if there is one.
+pub fn typed_at(text: str, at: u64) -> Option<vault.util.Span> {
+    let line: u64 = at
+    while line > 0 && text.byte(line - 1) != '\n' { line -= 1 }
+    let before: str = text[line..at].clone()
+    let .Ok(open) = (try std.text.rfind(before, "{")) else { return .None }
+    let .Some(start) = after_word(before, open, "place") else { return .None }
+    if name_end(before, start) != before.len() { return .None }
+    let marks: u64 = 0
+    for i in 0..open { if before.byte(i) == '`' { marks += 1 } }
+    if marks % 2 == 1 || vault.headings.is_in_code(text, at) { return .None }
+    let end: u64 = name_end(text, at)
+    let bracket: u64 = skip_blank(text, end)
+    if bracket < text.len() && text.byte(bracket) == '}' { end = bracket + 1 }
+    .Some(vault.util.Span { start: line + start, end })
+}
+
 /// Works out what to write after each `{place name}`. `before` are texts that were written earlier.
 pub fn place(text: str, before: Vec<str>) -> Placed {
     let out = Placed {}

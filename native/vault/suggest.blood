@@ -90,6 +90,32 @@ priv fn link_items(docs: [Doc], index: u64, typing: vault.calc.Typing, typed: st
     out
 }
 
+// The texts of this note, for `{place name}`.
+priv fn text_items(text: str, before: str) -> Vec<Suggestion> {
+    let out: Vec<Suggestion> = []
+    for name in vault.texts.names(text) { out.push(Suggestion { insert: "$before$name}", label: name.clone(), detail: "text" }) }
+    out
+}
+
+// A sign that closes what is being typed and is there already is written again, so that the cursor
+// ends up after it.
+priv fn past_closed(text: str, mut typing: vault.calc.Typing) {
+    if !typing.ending.is_empty() { return }
+    let rest: view str = text[typing.range.end..text.len()]
+    match typing.wanted {
+        .Note => {
+            if !rest.starts_with("]]") || typing.is_formula && rest.starts_with("]].") { return }
+            typing.ending = if typing.is_formula { "]]." } else { "]]" }
+            typing.range.end += 2
+        }
+        .Variable { link: _ } => {
+            if typing.defines.is_some() || !rest.starts_with("}") { return }
+            typing.ending = "}"
+            typing.range.end += 1
+        }
+    }
+}
+
 priv struct Sorted {
     other: bool
     later: bool
@@ -126,7 +152,14 @@ priv fn variable_items(docs: [Doc], index: u64, typing: vault.calc.Typing, link:
                 items.push(variable_suggestion(name, docs[i].name, .Some(to.clone()), typing.ending))
             }
         }
+        // A text has no value, so it is not for formulas.
+        if typing.defines.is_none() { for item in text_items(docs[index].text, "place ") { items.push(item.clone()) } }
     }
+    fitting(items, typed)
+}
+
+// Those that have what is typed in their name, and the ones that start with it first.
+priv fn fitting(items: Vec<Suggestion>, typed: str) -> Vec<Suggestion> {
     let wanted: str = std.text.lower(typed)
     let sorted: Vec<Sorted> = []
     for item in items {
@@ -147,20 +180,28 @@ priv fn variable_items(docs: [Doc], index: u64, typing: vault.calc.Typing, link:
 /// What fits the text before the cursor, which is a place in bytes. `was_open` is whether the box
 /// was open already, as the vault is only listed again when it opens.
 pub fn suggest(docs: [Doc], index: u64, at: u64, was_open: bool, mut finder: vault.links.Finder) -> Option<Suggestions> needs { std.sys.Fs } {
+    if vault.texts.typed_at(docs[index].text, at) is .Some(place) {
+        return boxed(docs[index], place, fitting(text_items(docs[index].text, ""), docs[index].text[place.start..at].clone()))
+    }
     let .Some(typing) = vault.calc.typing_at(docs[index].text, at) else { return .None }
+    past_closed(docs[index].text, mut typing)
     let typed: str = docs[index].text[typing.range.start..at].clone()
     let items: Vec<Suggestion> = []
     match typing.wanted {
         .Note => items = link_items(docs, index, typing, typed, was_open, mut finder),
         .Variable { link } => items = variable_items(docs, index, typing, link, typed, mut finder),
     }
+    boxed(docs[index], typing.range, move items)
+}
+
+priv fn boxed(doc: Doc, range: vault.util.Span, move items: Vec<Suggestion>) -> Option<Suggestions> {
     if items.is_empty() { return .None }
     while items.len() > MAX_ITEMS {
         let _ = items.pop() catch { NotFound { .. } => break }
     }
-    let done: bool = items.len() == 1 && items[0].insert == docs[index].text[typing.range.start..typing.range.end]
+    let done: bool = items.len() == 1 && items[0].insert == doc.text[range.start..range.end]
     if done { return .None }
-    .Some(Suggestions { doc: docs[index].id, range: typing.range, items })
+    .Some(Suggestions { doc: doc.id, range, items })
 }
 
 /// Whether the selected suggestion would change anything. If not, Enter is a new line.
