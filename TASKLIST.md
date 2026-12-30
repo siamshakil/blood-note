@@ -307,3 +307,11 @@ the text into the note.
   undo, and the cursor stays. A notice says so, also after coming back to the window.
 - [x] Unsaved text is joined with it. If both changed the same lines, the note stays as it is and
   saving asks: *Save as*, *Overwrite*, *Load file* or *Cancel*.
+
+## 20. A button for sheets
+
+**Files:** new `app/sheet_app.blood`
+
+- [x] *Open a sheet*, in the lower bar and the menu, starts the program chosen under Settings,
+  *Sheet app…*. None is built in: the first time, it asks for the `.exe`.
+- [x] A program that is gone gives a message with its path.

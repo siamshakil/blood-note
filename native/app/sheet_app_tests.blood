@@ -1,0 +1,47 @@
+namespace app
+
+priv fn started() -> Vec<str> needs { win.Control } {
+    win.Control.log().filter { line => line.starts_with("start_program") }
+}
+
+test "the_sheet_button_asks_once_and_then_starts_the_program" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/my apps/Sheet 1.exe", "")
+        put("C:/my apps/Other.exe", "")
+        let s = start()
+        // Cancelled: nothing is kept and nothing starts.
+        click(mut s, "Open a sheet")
+        assert s.settings.sheet_app.is_empty() && started().is_empty() && s.dialog.is_none()
+
+        win.Control.answer_program(.Some("C:/my apps/Sheet 1.exe"))
+        click(mut s, "Open a sheet")
+        assert s.settings.sheet_app == "C:/my apps/Sheet 1.exe" && s.sheet_app_name() == "Sheet 1"
+        assert started().len() == 1
+
+        // Not asked again, also after a restart.
+        win.Control.answer_program(.Some("C:/my apps/Other.exe"))
+        let next = start()
+        next.settings = parse_settings(std.json.encode(s.settings))
+        send(mut next, .OpenSheet)
+        assert started() == ["start_program C:/my apps/Sheet 1.exe", "start_program C:/my apps/Sheet 1.exe"]
+
+        // Choosing another one only changes the setting.
+        send(mut next, .PickSheetApp)
+        assert next.sheet_app_name() == "Other" && started().len() == 2
+        assert win.Control.log().contains("pick_program C:/my apps")
+    }
+}
+
+test "a_sheet_program_that_is_gone_gives_a_message" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        assert parse_settings("{}").sheet_app.is_empty() && s.sheet_app_name().is_empty()
+        s.settings.sheet_app = "C:/apps/Gone.exe"
+        send(mut s, .OpenSheet)
+        assert s.dialog is .Some(.Error { message }) && message.contains("C:/apps/Gone.exe") && message.contains("Settings")
+        s.dialog = .None
+        s.settings.sheet_app = "C:/apps/note.md"
+        send(mut s, .OpenSheet)
+        assert s.dialog.is_some() && started().is_empty()
+    }
+}

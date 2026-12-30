@@ -104,6 +104,17 @@ pub fn is_picture_name(name: str) -> bool {
 /// Whether this path may be handed to its default program: an absolute picture path with
 /// nothing that makes Windows run something else. Existence is checked separately.
 pub fn check_open_path(path: str) -> () fails { win.Error } {
+    check_plain_path(path)?
+    if !is_picture_name(path) { fail win.Error.Refused { why: "not a picture" } }
+}
+
+/// The same for a program.
+pub fn check_program_path(path: str) -> () fails { win.Error } {
+    check_plain_path(path)?
+    if !std.text.lower(path).ends_with(".exe") { fail win.Error.Refused { why: "not a program" } }
+}
+
+fn check_plain_path(path: str) -> () fails { win.Error } {
     let p = native_path(path)
     if has_nul(p) || p.contains("\"") { fail win.Error.Refused { why: "bad character" } }
     if !is_absolute_path(p) { fail win.Error.Refused { why: "not an absolute path" } }
@@ -113,7 +124,6 @@ pub fn check_open_path(path: str) -> () fails { win.Error } {
     }
     // Windows drops trailing dots and spaces, so the extension checked would not be the one opened.
     if p.ends_with(".") || p.ends_with(" ") { fail win.Error.Refused { why: "trailing dot or space" } }
-    if !is_picture_name(p) { fail win.Error.Refused { why: "not a picture" } }
 }
 
 /// Whether Windows may be given this address: only for the browser or mail, so that a link in a

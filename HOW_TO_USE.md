@@ -7,6 +7,7 @@ Everything Blood Note can do, and how to do it. For a short overview, see the [R
 - [First steps](#first-steps)
 - [Files and tabs](#files-and-tabs)
 - [Scratchpad](#scratchpad)
+- [Sheets](#sheets)
 - [Writing](#writing)
 - [Outline](#outline)
 - [Word count and goal](#word-count-and-goal)
@@ -61,6 +62,12 @@ A note for quick thoughts that is there whenever you start the program.
 2. Choose **Use note as scratchpad** in the menu under Settings.
 
 From then on, it opens at every start, and it always saves itself, also with autosave off. If you open a certain file from Windows, you get that file instead. **Open scratchpad** in the menu brings it back at any time, and **Stop using as scratchpad** under Settings, while that note is open, ends it. The note itself stays.
+
+## Sheets
+
+**Open a sheet**, in the lower bar and in the menu, starts your spreadsheet program, for example [Blood Sheet](https://github.com/siamshakil/blood-sheet). The first time, it asks for the program's `.exe` file.
+
+To use another program, choose **Sheet app…** in the menu under Settings.
 
 ## Writing
 
@@ -327,7 +334,7 @@ You can use F1 to F12 (not F11), and Ctrl or Alt with a letter, digit or sign. C
 
 ## All shortcuts
 
-These are the usual ones. New version, Clear results, Swap panes and Open scratchpad have none, but you can give them one.
+These are the usual ones. New version, Clear results, Swap panes, Open scratchpad and Open a sheet have none, but you can give them one.
 
 | Shortcut | Action |
 |---|---|

@@ -26,6 +26,7 @@ It will help if you are preparing for competency exams like IELTS or GRE. It als
 - **Autosave:** if you turn it on. It never overwrites what another program changed.
 - **Outline (Ctrl+Shift+O):** the headings of the note, to click on.
 - **Scratchpad:** a note of your choice that opens at every start and saves itself.
+- **Sheets:** a button starts the spreadsheet program you choose.
 - **Calc:** define a value once in a `table` block and use it anywhere, also from other notes. F9 calculates. You can also set variables in the note's text.
 - **Links:** `[[note]]`, `[text](note.md)` and web addresses open with Ctrl+click. A box suggests notes, images and variables while you type.
 - **Images:** a preview when the mouse rests on a link. Click to view it in a pane with zoom.

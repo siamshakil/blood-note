@@ -76,31 +76,30 @@ fn item_path(item: u64) -> str needs { win.Api, win.Com } fails { win.Error } {
     path
 }
 
-/// IFileDialog::SetFileTypes with TempoWriter's two filters. The dialog copies them.
-fn set_filters(dialog: u64) -> () needs { win.Api, win.Com } fails { win.Error } {
-    let texts = ["Text files", "*.md;*.txt", "All files", "*.*"]
-    let table = win.Api.task_alloc(32u64)
+/// IFileDialog::SetFileTypes, with a name and a pattern for each filter. The dialog copies them.
+fn set_filters(dialog: u64, texts: [str]) -> () needs { win.Api, win.Com } fails { win.Error } {
+    let table = win.Api.task_alloc(texts.len() * 8u64)
     if table == 0u64 { fail win.Error.Failed { op: "CoTaskMemAlloc", code: 0u64 } }
     defer win.Api.task_free(table)
     let made: Vec<u64> = []
-    for i in 0..4u64 {
+    for i in 0..texts.len() {
         let text = native_text(texts[i])
         made.push(text)
         let value = text
         win.Api.poke_word(table + i * 8u64, mut value, 8u64)
     }
-    let hr = if made.contains(0u64) { -1i32 } else { win.Com.call_filters(method(dialog, 4u64), dialog, 2u32, table) }
-    for i in 0..4u64 { win.Api.task_free(made[i]) }
+    let hr = if made.contains(0u64) { -1i32 } else { win.Com.call_filters(method(dialog, 4u64), dialog, (texts.len() / 2).to_u32(), table) }
+    for i in 0..made.len() { win.Api.task_free(made[i]) }
     hresult(hr, "SetFileTypes")?
 }
 
 /// Options, filters, default ending and start folder. A folder that does not exist is ignored.
-fn prepare(dialog: u64, add: u32, folder: Option<str>) -> () needs { win.Api, win.Com } fails { win.Error } {
+fn prepare(dialog: u64, add: u32, folder: Option<str>, ending: str, filters: [str]) -> () needs { win.Api, win.Com } fails { win.Error } {
     let options = 0u32
     hresult(win.Com.get_flags(method(dialog, 10u64), dialog, mut options), "GetOptions")?
     hresult(win.Com.call_flags(method(dialog, 9u64), dialog, options | add), "SetOptions")?
-    set_filters(dialog)?
-    let extension = win.wide("md")
+    set_filters(dialog, filters)?
+    let extension = win.wide(ending)
     hresult(win.Com.call_text(method(dialog, 22u64), dialog, extension.view_of()), "SetDefaultExtension")?
     if folder is .Some(f) {
         if !win.has_nul(f) && !f.is_empty() {
@@ -141,16 +140,28 @@ fn show(dialog: u64, owner: u64) -> bool needs { win.Api, win.Com } fails { win.
     true
 }
 
+const NOTES: [str; 4] = ["Text files", "*.md;*.txt", "All files", "*.*"]
+
 /// Several files at once. Empty if the user cancelled.
 pub fn ask_open(owner: Option<win.Hwnd>, folder: Option<str>) -> Vec<str> needs { win.Api, win.Com } fails { win.Error } {
+    // NOCHANGEDIR, FORCEFILESYSTEM, ALLOWMULTISELECT, PATHMUSTEXIST, FILEMUSTEXIST
+    ask_files(owner, 0x1a48u32, folder, "md", NOTES)?
+}
+
+/// One program. `.None` if the user cancelled.
+pub fn ask_program(owner: Option<win.Hwnd>, folder: Option<str>) -> Option<str> needs { win.Api, win.Com } fails { win.Error } {
+    // The same without ALLOWMULTISELECT.
+    ask_files(owner, 0x1848u32, folder, "exe", ["Programs", "*.exe"])?.get_cloned(0)
+}
+
+fn ask_files(owner: Option<win.Hwnd>, options: u32, folder: Option<str>, ending: str, filters: [str]) -> Vec<str> needs { win.Api, win.Com } fails { win.Error } {
     let started = com_start()
     defer com_end(started)
     let clsid = guid(0xdc1c5a9cu32, 0xe88au16, 0x4ddeu16, [0xa5u8, 0xa1u8, 0x60u8, 0xf8u8, 0x2au8, 0x20u8, 0xaeu8, 0xf7u8])
     let iid = guid(0xd57c7288u32, 0xd4adu16, 0x4768u16, [0xbeu8, 0x02u8, 0x9du8, 0x96u8, 0x95u8, 0x32u8, 0xd9u8, 0x60u8])
     let dialog = create(clsid.view_of(), iid.view_of())?
     defer release(dialog)
-    // NOCHANGEDIR, FORCEFILESYSTEM, ALLOWMULTISELECT, PATHMUSTEXIST, FILEMUSTEXIST
-    prepare(dialog, 0x1a48u32, folder)?
+    prepare(dialog, options, folder, ending, filters)?
     let out: Vec<str> = []
     if !show(dialog, win.owner_raw(owner))? { return out }
     let items = 0u64
@@ -176,7 +187,7 @@ pub fn ask_save(owner: Option<win.Hwnd>, suggested: str, folder: Option<str>) ->
     let dialog = create(clsid.view_of(), iid.view_of())?
     defer release(dialog)
     // OVERWRITEPROMPT, NOCHANGEDIR, FORCEFILESYSTEM, PATHMUSTEXIST
-    prepare(dialog, 0x84au32, folder)?
+    prepare(dialog, 0x84au32, folder, "md", NOTES)?
     if !suggested.is_empty() && !win.has_nul(suggested) {
         let name = win.wide(suggested)
         // IFileDialog::SetFileName

@@ -293,6 +293,8 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         .ResetKeys => s.settings.keys = []
         .ToggleScratchpad => s.toggle_scratchpad()
         .OpenScratchpad => s.open_scratchpad()
+        .OpenSheet => s.open_sheet()
+        .PickSheetApp => { let _ = s.pick_sheet_app() }
         .Hunt => s.open_hunt()
         .CloseHunt => s.close_hunt()
         .HuntStep { down } => s.hunt_step(down)

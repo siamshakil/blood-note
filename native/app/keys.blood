@@ -65,6 +65,7 @@ pub fn bindings() -> Vec<app.Binding> {
     out.push(bound("date", "Insert the date", ctrl(';', .InsertDate)))
     out.push(bound("set-word", "Word to {set word = }", alt('s', .SetWord)))
     out.push(app.Binding { id: "scratchpad", name: "Open scratchpad", key: .None, command: .OpenScratchpad })
+    out.push(app.Binding { id: "sheet", name: "Open a sheet", key: .None, command: .OpenSheet })
     out
 }
 

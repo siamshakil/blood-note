@@ -11,6 +11,10 @@ pub service Desktop {
     fn open_files(owner: Option<win.Hwnd>, folder: Option<str>) -> Vec<str> fails { win.Error };
     /// `.None` if cancelled.
     fn save_file(owner: Option<win.Hwnd>, suggested: str, folder: Option<str>) -> Option<str> fails { win.Error };
+    /// Asks for a program. `.None` if cancelled.
+    fn pick_program(owner: Option<win.Hwnd>, folder: Option<str>) -> Option<str> fails { win.Error };
+    /// Starts a program that the user has chosen. Never call it with something from a note.
+    fn start_program(path: str) fails { win.Error };
     fn clipboard_image(owner: Option<win.Hwnd>) -> Option<win.ClipImage> fails { win.Error };
     fn clipboard_has_text() -> bool;
     fn font_families() -> Vec<str>;
@@ -55,6 +59,8 @@ pub layer Live: win.Desktop needs { win.Api, win.Com, std.sys.Clock } {
     fn find_window(title: str) -> Option<win.Hwnd> { win.find_own_window(title) }
     fn open_files(owner: Option<win.Hwnd>, folder: Option<str>) -> Vec<str> fails { win.Error } { win.ask_open(owner, folder)? }
     fn save_file(owner: Option<win.Hwnd>, suggested: str, folder: Option<str>) -> Option<str> fails { win.Error } { win.ask_save(owner, suggested, folder)? }
+    fn pick_program(owner: Option<win.Hwnd>, folder: Option<str>) -> Option<str> fails { win.Error } { win.ask_program(owner, folder)? }
+    fn start_program(path: str) fails { win.Error } { win.start_program_file(path)? }
     fn clipboard_image(owner: Option<win.Hwnd>) -> Option<win.ClipImage> fails { win.Error } { win.read_clipboard_image(owner)? }
     fn clipboard_has_text() -> bool { win.has_clipboard_text() }
     fn font_families() -> Vec<str> { win.installed_families() }

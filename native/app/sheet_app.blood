@@ -1,0 +1,39 @@
+namespace app
+
+// The button for sheets starts another program. Which one is only known from the settings.
+
+/// Such as `BloodSheet`, or nothing.
+pub fn App.sheet_app_name(s: app.App) -> str {
+    let name = vault.util.file_name(s.settings.sheet_app) ?? ""
+    if std.text.lower(name).ends_with(".exe") { return name[..name.len() - 4].clone() }
+    name
+}
+
+/// Starts the sheet program. The first time, it asks which one that is.
+pub fn App.open_sheet(mut s: app.App) needs { win.Desktop } {
+    s.menu = .None
+    if s.settings.sheet_app.is_empty() && !s.pick_sheet_app() { return }
+    let path = s.settings.sheet_app.clone()
+    try {
+        win.Desktop.start_program(path)?
+    } catch {
+        win.Error.Missing => { s.dialog = .Some(.Error { message: "The sheet app is no longer here:\n$path\n\nChoose it again: menu, Settings, Sheet app." }) }
+        e => { s.dialog = .Some(.Error { message: "Could not start the sheet app:\n$path\n$e" }) }
+    }
+}
+
+/// Asks for the sheet program. False if none was chosen.
+pub fn App.pick_sheet_app(mut s: app.App) -> bool needs { win.Desktop } {
+    s.menu = .None
+    let folder = vault.util.parent(s.settings.sheet_app)
+    let chosen: Option<str> = .None
+    try {
+        chosen = win.Desktop.pick_program(s.window, folder)?
+    } catch {
+        e => { s.dialog = .Some(.Error { message: "The open dialog could not be opened.\n$e" }) }
+    }
+    let .Some(path) = chosen else { return false }
+    s.settings.sheet_app = path.clone()
+    s.notify("The sheet button starts ${s.sheet_app_name()}")
+    true
+}

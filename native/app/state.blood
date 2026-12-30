@@ -212,6 +212,9 @@ pub enum Command {
     ReplaceKey
     ResetKeys
     OpenScratchpad
+    /// Starts the program for sheets.
+    OpenSheet
+    PickSheetApp
     /// Search across notes.
     Hunt
     CloseHunt

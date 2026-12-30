@@ -24,7 +24,10 @@ priv fn menu_rows(s: app.App, mut out: Vec<app.Item>, x: f32, bottom: f32, rows:
     let lines: u64 = 0
     let gaps: u64 = 0
     for r in rows { if r.label.is_empty() { gaps += 1 } else { lines += 1 } }
-    let h = lines.to_f64().to_f32() * 29.0 + gaps.to_f64().to_f32() * 9.0 + 12.0
+    let others = gaps.to_f64().to_f32() * 9.0 + 12.0
+    // In a very low window, the rows are a little lower so that all of them fit.
+    let row = std.f32.min(29.0, (bottom - 8.0 - others) / lines.to_f64().to_f32())
+    let h = lines.to_f64().to_f32() * row + others
     let y = std.f32.max(bottom - h, 4.0)
     sheet(s, mut out, rect(x, y, 236.0, h))
     let at = y + 6.0
@@ -34,8 +37,8 @@ priv fn menu_rows(s: app.App, mut out: Vec<app.Item>, x: f32, bottom: f32, rows:
             at += 9.0
             continue
         }
-        add_button(mut out, app.Btn { at: rect(x + 6.0, at, 224.0, 29.0), label: r.label.clone(), text: r.label.clone(), icon: r.icon.clone(), hint: r.hint.clone(), command: r.command.clone(), style: .MenuRow, on: r.on })
-        at += 29.0
+        add_button(mut out, app.Btn { at: rect(x + 6.0, at, 224.0, row), label: r.label.clone(), text: r.label.clone(), icon: r.icon.clone(), hint: r.hint.clone(), command: r.command.clone(), style: .MenuRow, on: r.on })
+        at += row
     }
 }
 
@@ -93,6 +96,7 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
     rows.push(menu_row("Versions", ICON_HISTORY, s.key_for("versions"), .ToggleVersions))
     rows.push(menu_row("Calculate", ICON_CALC, s.key_for("calc"), .Calc))
     rows.push(menu_row("Clear results", ICON_CLEAR, s.key_for("clear"), .ClearResults))
+    rows.push(menu_row("Open a sheet", ICON_SHEET, s.key_for("sheet"), .OpenSheet))
     rows.push(line())
     rows.push(Row { label: "View", icon: ICON_VIEW, hint: ">", command: .Some(.Show { menu: .View }), on: s.menu == .View })
     rows.push(Row { label: "Settings", icon: ICON_SETTINGS, hint: ">", command: .Some(.Show { menu: .Settings }), on: s.menu == .Settings || s.menu == .Decimals })
@@ -126,6 +130,7 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         let places = if s.settings.decimals is .Some(n) { "$n" } else { "Auto" }
         sub.push(menu_row("Edit snippets", ICON_RENAME, "", .EditSnippets))
         sub.push(menu_row("Decimal places", ICON_CALC, places, .Show { menu: .Decimals }))
+        sub.push(menu_row("Sheet app…", ICON_SHEET, s.sheet_app_name(), .PickSheetApp))
         sub.push(line())
         let mine = s.is_scratchpad(s.active)
         if !s.settings.scratchpad.is_empty() && !mine { sub.push(menu_row("Open scratchpad", ICON_NEW, s.key_for("scratchpad"), .OpenScratchpad)) }

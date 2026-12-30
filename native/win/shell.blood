@@ -60,6 +60,13 @@ pub fn open_picture_file(path: str) -> () needs { win.Api } fails { win.Error } 
     launch(.None, win.native_path(path), .None)?
 }
 
+/// Starts a program. Anything that is not an `.exe` with its full path is refused.
+pub fn start_program_file(path: str) -> () needs { win.Api } fails { win.Error } {
+    win.check_program_path(path)?
+    if !win.file_exists(path) { fail win.Error.Missing }
+    launch(.Some("open"), win.native_path(path), .None)?
+}
+
 /// Opens a web or mail address in the user's browser or mail program. Anything else is refused.
 pub fn open_web_address(address: str) -> () needs { win.Api } fails { win.Error } {
     win.check_web_address(address)?

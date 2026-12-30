@@ -125,6 +125,7 @@ A note can be worked on with what belongs to it: images are shown next to the te
   - If saving fails, a notice says so once, and it is tried again every 30 seconds.
   - New notes without a file are not saved by it.
 - **Scratchpad:** "Use note as scratchpad", in the menu under Settings, chooses the active note. It opens at every start without a file on the command line, and is made again if it is missing. It is always saved as with autosave, also if that is off. "Open scratchpad" in the menu opens it, and "Stop using as scratchpad" ends it.
+- **Sheets:** "Open a sheet", in the lower bar and the menu, starts a program that the user chooses. No program is built in: the first use asks for an `.exe`, and "Sheet app" under Settings changes it. Only an `.exe` with its full path is started, and never one that a note names. If it is gone, a message says where it was.
 - **Safe saving:** writes a new file and then swaps it in, so a crash while saving leaves the old or the new text, never half of one.
 - **Changes by other programs:** Blood Note notices a change within about a second. If the other program is still writing, Blood Note waits.
   - If there is no unsaved text, the note takes the change. The cursor stays with the text. Ctrl+Z undoes the change in one step.
@@ -150,7 +151,7 @@ A note can be worked on with what belongs to it: images are shown next to the te
 
 - Font picker with search, listing every installed font. Applies to all tabs.
 - Text size from 10 to 72, in the Appearance window or with Ctrl+scroll.
-- **Menu:** files and tools are in the menu itself. View and Settings open when the mouse rests on them for 0.2 s, or with a click. The file tree, split view, full screen and zen mode are under View, and Appearance, Motion, Shortcuts, Autosave, Decimal places and the scratchpad are under Settings.
+- **Menu:** files and tools are in the menu itself. View and Settings open when the mouse rests on them for 0.2 s, or with a click. The file tree, split view, full screen and zen mode are under View, and Appearance, Motion, Shortcuts, Autosave, Decimal places, the sheet app and the scratchpad are under Settings.
 - **Motion window**, in the menu under Settings: distance, duration, soft start and soft stop of scrolling, with a curve of the speed, and the cursor's glide time (0 turns it off). The text can be scrolled while it is open, to try the settings.
 - Theme, text size, line length, wrapping, line numbers and font are together in the Appearance window, in the menu under Settings.
 - Full screen, which hides the title bar.
@@ -283,7 +284,7 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - Folders are kept, so the links still work after unzipping. For a note in a vault, there is an empty `.obsidian` folder in it, which marks where links start.
 
 ### 3.14 Remembered between runs
-Theme, font, text size, line length, wrapping, line numbers, motion, word goal, sound, autosave, decimal places, scratchpad, pinned notes, changed shortcuts, and window position and size. Stored in `%APPDATA%\Blood Note`.
+Theme, font, text size, line length, wrapping, line numbers, motion, word goal, sound, autosave, decimal places, scratchpad, sheet app, pinned notes, changed shortcuts, and window position and size. Stored in `%APPDATA%\Blood Note`.
 
 ## 4. Keyboard shortcuts
 
@@ -292,7 +293,7 @@ Theme, font, text size, line length, wrapping, line numbers, motion, word goal, 
 - Possible are F1 to F12 except F11, alone or with Shift, Ctrl or both; Ctrl, Ctrl+Shift or Alt with a letter; Ctrl or Alt with a digit or sign; and Ctrl+Tab and Ctrl+Shift+Tab.
 - Keys for editing text (Ctrl+A, C, X, V, Y and Z) are refused. Keys in use are named with what has them, and are only taken over when that is confirmed.
 - "Reset all" brings back those below. The menu and the tooltips show the keys in use.
-- New version, Clear results, Swap panes and Open scratchpad have no keys at first.
+- New version, Clear results, Swap panes, Open scratchpad and Open a sheet have no keys at first.
 
 | Shortcut | Action |
 |---|---|

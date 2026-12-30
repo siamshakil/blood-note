@@ -42,6 +42,14 @@ fn open_refused(path: str) -> bool {
     }
 }
 
+test "only programs with their full path may be started" {
+    assert (try win.check_program_path("C:\\my apps\\Sheet 1.0.EXE")).is_ok()
+    assert (try win.check_program_path("C:/apps/a.exe")).is_ok()
+    for path in ["", "a.exe", "C:\\x\\a.bat", "C:\\x\\a.exe.", "C:\\x\\a.txt:b.exe", "C:\\x\\a.exe /c", "https://x/a.exe"] {
+        assert (try win.check_program_path(path)).is_err()
+    }
+}
+
 test "only absolute pictures may be opened" {
     assert !open_refused("C:\\pictures\\a b.png")
     assert !open_refused("\\\\server\\share\\a.jpg")

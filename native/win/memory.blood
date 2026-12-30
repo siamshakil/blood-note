@@ -7,6 +7,7 @@ pub struct MemoryState {
     pub windows: Vec<(str, win.Hwnd)> = []
     pub open_answers: Vec<Vec<str>> = []
     pub save_answers: Vec<str> = []
+    pub program: Option<str> = .None
     pub image: Option<win.ClipImage> = .None
     pub text: bool = false
     pub fonts: Vec<win.FontEntry> = []
@@ -29,6 +30,8 @@ pub service Control {
     /// The files the next open dialog returns. Without an answer a dialog is cancelled.
     fn answer_open(files: Vec<str>);
     fn answer_save(file: str);
+    /// What choosing a program gives from now on.
+    fn answer_program(file: Option<str>);
     fn put_clipboard(image: Option<win.ClipImage>, text: bool);
     fn add_font(name: str, file: str);
     fn put_pointer(pointer: Option<win.Pointer>);
@@ -88,6 +91,15 @@ pub layer Memory: win.Desktop, win.Control needs { std.sys.Fs } {
             st.save_answers = rest
             .Some(first)
         })
+    }
+    fn pick_program(owner: Option<win.Hwnd>, folder: Option<str>) -> Option<str> fails { win.Error } {
+        note(state, "pick_program ${folder ?? ""}")
+        std.sync.Shared.with_mutex<win.MemoryState, Option<str>>(state, |mut st: win.MemoryState| -> Option<str> { st.program.clone() })
+    }
+    fn start_program(path: str) fails { win.Error } {
+        win.check_program_path(path)?
+        exists_or_fail(path)?
+        note(state, "start_program $path")
     }
     fn clipboard_image(owner: Option<win.Hwnd>) -> Option<win.ClipImage> fails { win.Error } {
         std.sync.Shared.with_mutex<win.MemoryState, Option<win.ClipImage>>(state, |mut st: win.MemoryState| -> Option<win.ClipImage> {
@@ -174,6 +186,9 @@ pub layer Memory: win.Desktop, win.Control needs { std.sys.Fs } {
     }
     fn answer_save(file: str) {
         std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.save_answers.push(file.clone()) })
+    }
+    fn answer_program(file: Option<str>) {
+        std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.program = file.clone() })
     }
     fn put_clipboard(image: Option<win.ClipImage>, text: bool) {
         std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () {
