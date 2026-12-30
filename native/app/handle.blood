@@ -133,7 +133,7 @@ pub fn App.handle(mut s: app.App, move msg: app.Msg) needs { std.sys.Fs, win.Des
         .Click { command } => {
             let searching = command is .FindNext || command is .FindPrevious || command is .Replace || command is .ReplaceAll
                 || command is .CopyMatches || command is .SearchMode { mode: _ } || command is .MatchCase
-            s.run(move command)
+            if s.ctrl && s.opens_note(command) { s.open_beside(move command) } else { s.run(move command) }
             let typing = s.menu != .None || s.renaming.is_some() || s.dialog.is_some() || s.focus == .Some(.Tree)
             if s.focus.is_none() && !typing { s.focus = .Some(if searching { app.Focus.Find } else { .Editor }) }
         }
@@ -211,6 +211,7 @@ pub fn App.tick(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop, editor.
     }
     if s.autosave() { changed = true }
     if s.hunt_tick() { changed = true }
+    if s.rest_on_menu() { changed = true }
     if s.timer.tick(s.now_ns) {
         s.time_up()
         changed = true

@@ -63,6 +63,7 @@ pub fn bindings() -> Vec<app.Binding> {
     out.push(bound("reset-timer", "Reset the timer", shifted(5u8, .ResetTimer)))
     out.push(bound("log-time", "Log time", ctrl('p', .LogTime)))
     out.push(bound("date", "Insert the date", ctrl(';', .InsertDate)))
+    out.push(bound("set-word", "Word to {set word = }", alt('s', .SetWord)))
     out.push(app.Binding { id: "scratchpad", name: "Open scratchpad", key: .None, command: .OpenScratchpad })
     out
 }

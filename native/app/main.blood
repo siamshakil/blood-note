@@ -382,6 +382,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
             if h.s.timer.is_running() { until = std.num.min(until, h.s.now_ns + 200000000) }
             if !h.s.notice.is_empty() { until = std.num.min(until, h.s.notice_until) }
             if h.s.copied_until > 0 { until = std.num.min(until, h.s.copied_until) }
+            if h.s.menu_rest is .Some(rest) { until = std.num.min(until, rest.1 + MENU_REST_NS) }
             if h.s.hunt.due > 0 { until = std.num.min(until, h.s.hunt.due) }
             if recovery_due { until = std.num.min(until, w.recovery_at) }
             if h.s.autosave_due() is .Some(at) { until = std.num.min(until, at) }

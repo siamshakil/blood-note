@@ -145,6 +145,8 @@ pub enum Command {
     Pomodoro
     LogTime
     InsertDate
+    /// Makes the selected word the name of a value: `{set word = }`.
+    SetWord
     Calc
     ClearResults
     SideBySide
@@ -341,6 +343,10 @@ pub struct App {
     pub notice: str = ""
     pub notice_until: u64 = 0
     pub menu: app.Menu = .None
+    /// The part of the menu the mouse rests on, and since when.
+    pub menu_rest: Option<(app.Menu, u64)> = .None
+    /// Whether that opened it, so that a click on it does not close it.
+    pub menu_rested: bool = false
     pub renaming: Option<u64> = .None
     pub rename_text: str = ""
     pub zen: bool = false

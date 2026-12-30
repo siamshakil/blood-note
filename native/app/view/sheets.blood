@@ -45,6 +45,40 @@ priv fn menu_row(label: str, icon: str, hint: str, command: app.Command) -> Row 
 
 priv fn line() -> Row { Row { label: "" } }
 
+/// How long the mouse rests on View or Settings before they open.
+pub const MENU_REST_NS: u64 = 200000000
+
+// The part of the menu under the mouse that can open and is not open yet.
+priv fn part_under_mouse(s: app.App) -> Option<app.Menu> {
+    if s.menu != .Main && s.menu != .View && s.menu != .Settings && s.menu != .Decimals { return .None }
+    let found: Option<app.Menu> = .None
+    // Later things lie on top.
+    for item in s.screen().over {
+        let .Press { button } = item else { continue }
+        let at = button.at
+        if s.mouse_x < at.x || s.mouse_x >= at.x + at.w || s.mouse_y < at.y || s.mouse_y >= at.y + at.h { continue }
+        found = if button.command is .Some(command) && command is .Show { menu } && (menu == .View || menu == .Settings) && menu != s.menu { .Some(menu) } else { .None }
+    }
+    found
+}
+
+/// Opens View or Settings once the mouse has rested on it. True if it did.
+pub fn App.rest_on_menu(mut s: app.App) -> bool {
+    let .Some(menu) = part_under_mouse(s) else {
+        s.menu_rest = .None
+        return false
+    }
+    if s.menu_rest is .Some(rest) && rest.0 == menu {
+        if s.now_ns < rest.1 + MENU_REST_NS { return false }
+        s.menu = menu
+        s.menu_rest = .None
+        s.menu_rested = true
+        return true
+    }
+    s.menu_rest = .Some((menu, s.now_ns))
+    false
+}
+
 priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
     let rows: Vec<Row> = []
     rows.push(menu_row("New", ICON_NEW, s.key_for("new"), .New))

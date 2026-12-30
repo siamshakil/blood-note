@@ -577,3 +577,117 @@ test "t8_t14_notes_are_calculated_when_the_app_starts" {
         assert !s.tabs[0].dirty()
     }
 }
+
+// Puts the mouse on a button and lets time pass.
+priv fn rest_on(mut s: app.App, label: str, ns: u64) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    for item in s.screen().over {
+        if item is .Press { button } && button.label == label { s.pointer_at(button.at.x + 5.0, button.at.y + 5.0) }
+    }
+    let _ = s.tick()
+    s.now_ns += ns
+    let _ = s.tick()
+}
+
+test "View and Settings open when the mouse rests on them" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        s.now_ns = 1000000000
+        rest_on(mut s, "View", MENU_REST_NS)
+        assert s.menu == .None && s.menu_rest.is_none()
+        click(mut s, "Menu")
+        // Only passing over it does nothing.
+        rest_on(mut s, "View", MENU_REST_NS / 2)
+        rest_on(mut s, "Calculate", MENU_REST_NS)
+        assert s.menu == .Main
+        rest_on(mut s, "View", MENU_REST_NS)
+        assert s.menu == .View && labelled(s, "Zen mode").is_some()
+        // It stays open for what is in it, and for the click of someone who is used to clicking.
+        rest_on(mut s, "Zen mode", MENU_REST_NS)
+        assert s.menu == .View
+        click(mut s, "View")
+        assert s.menu == .View
+        rest_on(mut s, "Settings", MENU_REST_NS)
+        assert s.menu == .Settings
+        // What opens a window waits for a click.
+        rest_on(mut s, "Appearance…", MENU_REST_NS)
+        rest_on(mut s, "Decimal places", MENU_REST_NS)
+        assert s.menu == .Settings
+        click(mut s, "Settings")
+        click(mut s, "Settings")
+        assert s.menu == .None
+    }
+}
+
+test "Ctrl+click on a note in a list opens it at the right" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "one")
+        put("/vault/b.md", "two")
+        put("/vault/c.md", "three")
+        put("/vault/sub/d.md", "four")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        send(mut s, .TogglePinned)
+        s.settings.pinned = ["/vault/b.md", "/vault/c.md", "/vault/a.md"]
+        send(mut s, .ToggleVersions)
+        s.ctrl = true
+        click(mut s, "Pinned b.md")
+        // The versions make room.
+        assert s.versions.is_none() && both_texts(s) == "one|two" && text_of(s) == "two"
+        // The next one takes the same place, and the note at the left stays.
+        click(mut s, "Pinned c.md")
+        assert both_texts(s) == "one|three" && s.tabs.len() == 3
+        // The one at the left is only gone to.
+        click(mut s, "Pinned a.md")
+        assert both_texts(s) == "one|three" && text_of(s) == "one"
+        send(mut s, .ToggleTree)
+        s.handle(.Click { command: .TreeClick { path: "/vault/b.md" } })
+        assert both_texts(s) == "one|two"
+        // A folder opens as usual.
+        s.handle(.Click { command: .TreeClick { path: "/vault/sub" } })
+        assert both_texts(s) == "one|two" && s.tree.rows.len() == 5
+        // A stacked split is put side by side, with the active note at the left.
+        send(mut s, .Stacked)
+        s.handle(.Click { command: .TreeClick { path: "/vault/c.md" } })
+        assert both_texts(s) == "two|three"
+        // Without Ctrl, it takes the place of the active note.
+        s.ctrl = false
+        s.handle(.Click { command: .TreeClick { path: "/vault/a.md" } })
+        assert both_texts(s) == "two|one"
+    }
+}
+
+// The notes of a split view, from left to right.
+priv fn both_texts(s: app.App) -> str {
+    let .Some(split) = s.split else { return "no split" }
+    let .Some(k) = s.index_of(split.other) else { return "nothing beside it" }
+    if split.stacked { return "stacked" }
+    let mine = text_of(s)
+    let other = s.tabs[k].ed.text()
+    if split.second { "$other|$mine" } else { "$mine|$other" }
+}
+
+test "Alt+S makes the selected word a name" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        let alt_s = ui.KeyIn.Char { ch: 's' }
+        typed(mut s, "The width is\n")
+        key(mut s, alt_s, ui.Mods { opt: true })
+        assert s.notice == "Select a word first"
+        s.tabs[s.active].ed.set_selection(4, 12)
+        key(mut s, alt_s, ui.Mods { opt: true })
+        assert s.notice.starts_with("A name can't have spaces") && text_of(s) == "The width is\n"
+        s.tabs[s.active].ed.set_selection(4, 9)
+        key(mut s, alt_s, ui.Mods { opt: true })
+        assert text_of(s) == "The {set width = } is\n"
+        // The value goes where the cursor is, and the bracket is gone past.
+        typed(mut s, "5")
+        typed(mut s, "}")
+        typed(mut s, "!")
+        assert text_of(s) == "The {set width = 5}! is\n"
+        s.tabs[s.active].ed.set_selection(0, 3)
+        key(mut s, alt_s, ui.Mods { opt: true })
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == "The {set width = 5}! is\n" && s.tabs[s.active].ed.slice(s.tabs[s.active].ed.selection()) == "The"
+    }
+}

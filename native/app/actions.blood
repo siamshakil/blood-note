@@ -169,6 +169,32 @@ pub fn App.insert_date(mut s: app.App) needs { win.Desktop, editor.Measure } {
     s.focus = .Some(.Editor)
 }
 
+/// Turns the selected word into `{set word = }`, with the cursor where its value goes.
+pub fn App.set_word(mut s: app.App) needs { editor.Measure } {
+    let i = s.active
+    let sel = s.tabs[i].ed.selection()
+    let word = s.tabs[i].ed.slice(sel)
+    if word.is_empty() {
+        s.notify("Select a word first")
+        return
+    }
+    for at in 0..word.len() {
+        if !word.is_char_boundary(at) { continue }
+        let c = word.byte(at)
+        if vault.util.is_space(vault.util.char_at(word, at)) || c == '{' || c == '}' || c == '=' || c == '"' {
+            s.notify("A name can't have spaces, quotes, brackets or =")
+            return
+        }
+    }
+    s.tabs[i].ed.replace(sel, "{set $word = }")
+    let at = sel.start + word.len() + 8
+    s.tabs[i].ed.set_selection(at, at)
+    s.tabs[i].ed.add_closer(at)
+    s.typed_in(i)
+    s.reveal(i, at)
+    s.focus = .Some(.Editor)
+}
+
 pub fn App.reveal(mut s: app.App, i: u64, at: u64) needs { editor.Measure } {
     s.tabs[i].ed.refresh()
     s.tabs[i].ed.scroll_to(at, false)

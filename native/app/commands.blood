@@ -93,6 +93,7 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         .Pomodoro => s.start_pomodoro()
         .LogTime => s.log_time()
         .InsertDate => s.insert_date()
+        .SetWord => s.set_word()
         .Calc => {
             s.menu = .None
             s.calculate_active()
@@ -196,6 +197,9 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
             s.marked = 0
         }
         .Show { menu } => {
+            let stays = s.menu_rested && s.menu == menu
+            s.menu_rested = false
+            if stays { return }
             s.menu = if s.menu == menu { app.Menu.None } else { menu }
             if s.menu == .None { s.focus = .Some(.Editor) }
             if s.menu == .Appearance {

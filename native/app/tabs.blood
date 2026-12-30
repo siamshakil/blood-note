@@ -167,6 +167,36 @@ pub fn App.swap_panes(mut s: app.App) {
     s.notify("Open two notes in split view to swap them")
 }
 
+/// Whether a click on something in a list opens a note. Folders of the tree do not.
+pub fn App.opens_note(s: app.App, command: app.Command) -> bool {
+    match command {
+        .OpenHit { row: _ } | .OpenPinned { path: _ } => true,
+        .TreeClick { path } => {
+            for row in s.tree.rows { if row.path == path { return row.open.is_none() } }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Opens a note of a list at the right of the active one. In a split view side by side, it takes
+/// the place of the note that is at the right already.
+pub fn App.open_beside(mut s: app.App, move command: app.Command) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    let left = s.active_id()
+    let ratio: f32 = 0.5
+    if s.split is .Some(split) && !split.stacked {
+        if split.second { left = split.other }
+        ratio = split.ratio
+    }
+    s.run(move command)
+    // The same note can't be on both sides, and one that did not open changes nothing.
+    if s.active_id() == left || s.index_of(left).is_none() { return }
+    if s.has_side_pane() { s.close_side_pane() }
+    s.split = .Some(app.Split { stacked: false, other: left, second: true, ratio })
+    s.look_stale = true
+    s.marked = 0
+}
+
 pub fn App.toggle_split(mut s: app.App, stacked: bool) {
     s.look_stale = true
     s.marked = 0
