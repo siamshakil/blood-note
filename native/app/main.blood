@@ -167,22 +167,34 @@ priv fn reader(jobs: std.sync.Channel<str>, out: std.sync.Channel<app.Read>) nee
 }
 
 // Searches all notes, so that a large vault doesn't interrupt typing.
-priv fn hunter(jobs: std.sync.Channel<app.Hunt>, out: std.sync.Channel<app.Caught>) needs { std.sys.Process } {
+priv fn hunter(jobs: std.sync.Channel<app.Hunt>, out: std.sync.Channel<app.Caught>) needs { std.sys.Process, std.sys.Fs } {
     let running = true
     while running {
         try {
             let job = jobs.recv()?
-            // Only the last one that was typed matters.
+            // Only the last one that was typed matters. The tags are listed after it.
+            let folder: Option<str> = .None
             while true {
+                if job.tags { folder = .Some(job.folder.clone()) }
                 match move jobs.try_recv() {
-                    .Ok(later) => job = move later,
+                    .Ok(later) => {
+                        if !later.tags || job.tags { job = move later } else { folder = .Some(later.folder.clone()) }
+                    },
                     .Err(_) => break,
                 }
             }
-            let result = hunt_files(job)
-            match move out.try_send(app.Caught { serial: job.serial, result: move result }) {
-                .Ok(_) => {}
-                .Err(_) => {}
+            if !job.tags {
+                let result = hunt_files(job)
+                match move out.try_send(app.Caught { serial: job.serial, result: move result }) {
+                    .Ok(_) => {}
+                    .Err(_) => {}
+                }
+            }
+            if folder is .Some(place) {
+                match move out.try_send(app.Caught { serial: 0, result: .Ok([]), tags: .Some((place.clone(), read_tags(place))) }) {
+                    .Ok(_) => {}
+                    .Err(_) => {}
+                }
             }
         } catch {
             std.sync.ChannelClosed { .. } => { running = false }
@@ -251,6 +263,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                     w.minute = local.minute
                     h.s.clock = win.clock_text(local.hour, local.minute)
                     h.s.year = local.year
+                    h.s.today = date_text(local)
                     r.invalidate(ui.app.MAIN)
                 }
                 next_minute = h.s.now_ns + (60u64 - std.num.min(local.second.to_u64(), 59)) * 1000000000
@@ -285,6 +298,10 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                 }
             }
             if h.s.tick() { dirty = true }
+            // Before the layout and the wait below, or a long or gliding paste would only go on
+            // at the next key or blink.
+            if !h.s.effects.is_empty() { dirty = true }
+            if !effects(mut r, mut h) { break }
             // Layout of long texts goes on in small steps.
             busy = false
             let moving = false
@@ -316,7 +333,6 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                 let cursor = h.s.cursor()
                 let _ = r.with_window(ui.app.MAIN, { mut window => let _ = window.set_cursor(cursor) })
             }
-            if !effects(mut r, mut h) { break }
             for path in std.mem.take(mut h.s.wanted) {
                 match move jobs.try_send(path.clone()) {
                     .Ok(_) => pending += 1,
@@ -324,7 +340,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                 }
             }
             for job in std.mem.take(mut h.s.hunt.jobs) {
-                match move hunts.try_send(app.Hunt { serial: job.serial, folder: job.folder.clone(), query: job.query.clone() }) {
+                match move hunts.try_send(app.Hunt { serial: job.serial, folder: job.folder.clone(), query: job.query.clone(), tags: job.tags }) {
                     .Ok(_) => {}
                     .Err(_) => h.s.hunt_done(app.Caught { serial: job.serial, result: .Err("the searcher is gone") }),
                 }
@@ -377,7 +393,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
             }
             let wait = if h.s.sliding() { 15u64 } else if busy || moving { 1u64 } else if until > h.s.now_ns { (until - h.s.now_ns) / 1000000 + 1 } else { 1u64 }
             // The workers can't wake the window, so look for their answers often.
-            r.set_idle_wait_ms(if pending > 0 || h.s.hunt.waiting { std.num.min(wait, 15) } else { wait })
+            r.set_idle_wait_ms(if pending > 0 || h.s.hunt.waiting || h.s.tags.waiting { std.num.min(wait, 15) } else { wait })
             running = turn(mut r, mut h)
         }
         h.s.sync_all()

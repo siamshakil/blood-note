@@ -23,6 +23,8 @@ pub struct Tab {
     pub version: str = ""
     pub version_of: str = ""
     pub version_seen: u64 = 0
+    /// The texts that `{place name}` wrote, to find them again when they have changed.
+    pub placed: Vec<str> = []
 }
 
 @derive(Copy)
@@ -100,6 +102,7 @@ pub enum Entry {
     Version
     Picture
     Hunt
+    Pinned
 }
 
 @derive(Copy, Eq)
@@ -181,6 +184,18 @@ pub enum Command {
     EqualPanes
     ToggleTree
     ToggleOutline
+    /// Opens the file of the snippets.
+    EditSnippets
+    /// Shows or hides the list of pinned notes.
+    TogglePinned
+    /// Pins the active note, or unpins it.
+    PinNote
+    AddPinned
+    RemovePinned
+    OpenPinned { path: str }
+    PinnedStep { down: bool }
+    PinnedEnter
+    LeavePinned
     GoToHeading { row: u64 }
     /// None for the usual way.
     Decimals { places: Option<u64> }
@@ -236,6 +251,7 @@ pub struct Fields {
     pub version: ui.TextField = ui.TextField {}
     pub picture: ui.TextField = ui.TextField {}
     pub hunt: ui.TextField = ui.TextField {}
+    pub pinned: ui.TextField = ui.TextField {}
 }
 
 /// Where a drag that began on a control is.
@@ -268,6 +284,7 @@ pub enum Msg {
     ScrollFonts { rows: i64 }
     ScrollTree { rows: i64 }
     ScrollOutline { rows: i64 }
+    ScrollPinned { rows: i64 }
     ScrollKeys { rows: i64 }
     ScrollHunt { rows: i64 }
     ScrollVersions { rows: i64 }
@@ -386,7 +403,9 @@ pub struct App {
     /// Whether the tree has the keyboard.
     pub in_tree: bool = false
     pub hunt: app.Hunting = app.Hunting {}
+    pub tags: app.Tags = app.Tags {}
     pub outline: app.Outline = app.Outline {}
+    pub pinned: app.Pinned = app.Pinned {}
     /// The shortcut that waits for a key, what is wrong with the last one, and that key with
     /// the shortcut that has it.
     pub capturing: Option<str> = .None
@@ -400,6 +419,8 @@ pub struct App {
     pub height: f32 = 700.0
     pub now_ns: u64 = 0
     pub clock: str = ""
+    /// The date, as snippets write it.
+    pub today: str = ""
     pub uncalculated: Vec<u64> = []
     pub finder: vault.links.Finder
     pub families: Vec<str> = []

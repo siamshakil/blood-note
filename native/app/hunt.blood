@@ -25,6 +25,8 @@ pub struct Hunt {
     pub serial: u64
     pub folder: str
     pub query: str
+    /// Lists the tags instead, for suggestions.
+    pub tags: bool = false
 }
 
 /// A place where the words are.
@@ -47,6 +49,8 @@ pub struct Hit {
 pub struct Caught {
     pub serial: u64
     pub result: Result<Vec<app.Hit>, str>
+    /// The tags and their folder, if those were asked for.
+    pub tags: Option<(str, Vec<str>)> = .None
 }
 
 /// A row of the panel: a note's name, or a place in it.
@@ -227,7 +231,7 @@ pub fn hunt_files(job: app.Hunt) -> Result<Vec<app.Hit>, str> needs { std.sys.Pr
 pub fn App.hunt_shown(s: app.App) -> bool { s.hunt.open && !s.zen }
 
 /// Whether the tree or the search is on the left.
-pub fn App.left_shown(s: app.App) -> bool { s.tree_shown() || s.hunt_shown() || s.outline_shown() }
+pub fn App.left_shown(s: app.App) -> bool { s.tree_shown() || s.hunt_shown() || s.outline_shown() || s.pinned_shown() }
 
 // Where the list starts, below the message. An error needs more lines.
 priv fn hunt_top(s: app.App) -> f32 { if s.hunt.error.is_empty() { HUNT_TOP } else { HUNT_TOP + 40.0 } }
@@ -238,15 +242,20 @@ priv fn hunt_room(s: app.App) -> u64 {
 
 /// Opens the panel, or goes back to its box. Selected words are searched for.
 pub fn App.open_hunt(mut s: app.App) {
-    s.menu = .None
-    if s.zen {
-        s.notify("There is no search across notes in zen mode")
-        return
-    }
     let range = s.tabs[s.active].ed.selection()
     if range.end > range.start && range.end - range.start <= 200 {
         let selected = s.tabs[s.active].ed.slice(range)
         if !selected.contains("\n") { s.hunt.query = move selected }
+    }
+    s.show_hunt()
+}
+
+/// Opens the panel and searches for what is in its box.
+pub fn App.show_hunt(mut s: app.App) {
+    s.menu = .None
+    if s.zen {
+        s.notify("There is no search across notes in zen mode")
+        return
     }
     s.hunt.open = true
     s.in_tree = false
@@ -305,7 +314,11 @@ pub fn App.hunt_tick(mut s: app.App) -> bool needs { std.sys.Fs } {
 }
 
 /// Takes the worker's answer, unless something else has been typed since.
-pub fn App.hunt_done(mut s: app.App, move caught: app.Caught) {
+pub fn App.hunt_done(mut s: app.App, move caught: app.Caught) needs { std.sys.Fs } {
+    if caught.tags is .Some(found) {
+        s.tags_done(found.0, found.1.clone())
+        return
+    }
     if caught.serial != s.hunt.serial || !s.hunt.waiting { return }
     s.hunt.waiting = false
     match caught.result {

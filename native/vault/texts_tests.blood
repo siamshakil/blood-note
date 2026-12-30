@@ -1,0 +1,42 @@
+namespace vault.texts
+
+priv fn placed(text: str, before: Vec<str>) -> str { vault.calc.apply(text, place(text, before).edits) }
+
+test "a text is written after its places and follows its value" {
+    let note = "{set FN_1 = \"text multiline\"}\nSee {place FN_1}, twice: { place FN_1 }\n"
+    let once = placed(note, [])
+    assert once == "{set FN_1 = \"text multiline\"}\nSee {place FN_1} : text multiline, twice: { place FN_1 } : text multiline\n"
+    assert place(once, []).edits.is_empty() && place(once, []).said.is_empty()
+    // The old value is known, so that only it is replaced.
+    let changed = once.replace("= \"text multiline\"", "= \"new\"").clone()
+    assert placed(changed, ["text multiline"]) == note.replace("\"text multiline\"", "\"new\"").replace("FN_1},", "FN_1} : new,").replace("FN_1 }", "FN_1 } : new")
+    // Without knowing it, nothing is touched, and the user is told.
+    let lost = place(changed, [])
+    assert lost.edits.is_empty() && lost.said.len() == 2 && lost.said[0].contains("changed by hand")
+    assert vault.calc.apply(once, clear(once, []).edits) == note
+}
+
+test "a text can have lines, quotes, brackets and code" {
+    let value = "Dear \"X\",\n\n```\n{a} {place T}\n{set b = \"2\"}"
+    let note = "{place T} end\n{set T = \"$value\"}\n{place T}"
+    // The first quote with a bracket after it ends the text.
+    let short = "Dear \"X\",\n\n```\n{a} {place T}\n{set b = \"2"
+    let once = placed(note, [])
+    assert once == "{place T} : $short end\n{set T = \"$value\"}\n{place T} : $short"
+    assert place(once, []).edits.is_empty()
+    assert place(once, []).rest.len() == once.len() && !place(once, []).rest.contains("{a}")
+    assert vault.calc.apply(once, clear(once, []).edits) == note
+}
+
+test "places in code and names without a text stay as they are" {
+    let note = "`{place A}`\n```\n{place A}\n{set A = \"no\"}\n```\n{place A} {place}\n{set A = 5}\n{set A = \"open"
+    let found = place(note, [])
+    assert found.edits.is_empty() && found.said.len() == 1 && found.said[0] == "There is no text \"A\""
+    assert found.rest == note
+    let twice = place("{set A = \"1\"} {set A = \"2\"}\n{place A}", [])
+    assert twice.said[0] == "\"A\" is already set on line 1" && twice.edits[0].text == " : 1"
+    // An empty text writes nothing. A longer word is not the old text.
+    assert placed("{set A = \"\"}{place A} : old.", ["old"]) == "{set A = \"\"}{place A}."
+    assert place("{set A = \"foo\"}{place A} : food", []).edits.is_empty()
+    assert placed("{set বা = \"বাংলা\"}{place বা}", []) == "{set বা = \"বাংলা\"}{place বা} : বাংলা"
+}

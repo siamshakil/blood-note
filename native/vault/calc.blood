@@ -27,6 +27,8 @@ pub struct Outcome {
     pub warnings: u64 = 0
     /// Names that formulas and values use, but that are not defined. They count as 0.
     pub undefined: Vec<str> = []
+    /// About texts that could not be placed.
+    pub said: Vec<str> = []
 }
 
 /// Another note: a key that is always the same for the same note, and its text.
@@ -209,6 +211,12 @@ priv fn set_head(s: str, open: u64, to: u64) -> Option<(u64, u64, u64)> {
     .Some((start, end, equals + 1))
 }
 
+// With a quote, it is a text and not a formula. Those are in `vault.texts`.
+priv fn is_quoted(s: str, after: u64, to: u64) -> bool {
+    let i: u64 = skip_blank(s, after, to)
+    i < to && s.byte(i) == '"'
+}
+
 // Each `{set name = expression}`. More words before the `=` make it ordinary text.
 priv fn settings(text: str, range: vault.util.Span) -> Vec<Setting> {
     let out: Vec<Setting> = []
@@ -219,6 +227,7 @@ priv fn settings(text: str, range: vault.util.Span) -> Vec<Setting> {
         let .Some(open) = next_byte(s, at, to, '{') else { break }
         at = open + 1
         let .Some((start, _, after)) = set_head(s, open, to) else { continue }
+        if is_quoted(s, after, to) { continue }
         let stop: u64 = brace_or_line_end(s, after, to)
         if stop >= to || s.byte(stop) != '}' { continue }
         at = stop + 1
@@ -235,6 +244,7 @@ priv fn open_setting(before: str) -> Option<vault.util.Span> {
         let .Some(open) = next_byte(before, at, to, '{') else { break }
         at = open + 1
         let .Some((start, end, after)) = set_head(before, open, to) else { continue }
+        if is_quoted(before, after, to) { continue }
         if brace_or_line_end(before, after, to) == to { return .Some(vault.util.Span { start, end }) }
     }
     .None

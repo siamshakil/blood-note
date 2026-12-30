@@ -1,0 +1,64 @@
+namespace app
+
+priv fn tag_labels(s: app.App) -> str {
+    let out: Vec<str> = []
+    if s.suggestions is .Some(found) { for item in found.items { out.push(item.label.clone()) } }
+    std.text.join(out, ",")
+}
+
+test "tags are coloured, and Ctrl+click searches for them" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "# Title\nsee #work here [[b #no]]\n```\n#no\n```")
+        put("/vault/a.txt", "#no")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        let ink = s.theme.result().color()
+        let shown: Vec<str> = []
+        for c in s.tabs[s.active].ed.text_colors() { if c.color == ink { shown.push(s.tabs[s.active].ed.slice(c.range)) } }
+        // The one in the link is a part of the link.
+        assert std.text.join(shown, ",") == "#work,[[b #no]]"
+        s.now_ns = 1000000000
+        assert s.tag_at(s.active, 13) == .Some("#work")
+        s.hunt.query = "#work"
+        s.show_hunt()
+        let _ = s.tick()
+        assert s.hunt_shown() && s.hunt.jobs.len() == 1 && s.hunt.jobs[0].query == "#work"
+        s.open_path("/vault/a.txt")
+        s.settle()
+        assert s.tag_at(s.active, 1).is_none()
+    }
+}
+
+test "typing a tag suggests those of the note, the open notes and the vault" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/.obsidian/app.json", "{}")
+        put("/vault/a.md", "#site \n")
+        put("/vault/b.md", "#sideways")
+        put("/vault/c.md", "#silent and #Site\n```\n#sixth\n```")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/vault/b.md")
+        s.open_path("/vault/a.md")
+        s.settle()
+        input(mut s, .Focus)
+        s.tabs[s.active].ed.set_selection(7, 7)
+        // A "#" alone may become a heading.
+        typed(mut s, "#")
+        assert s.suggestions.is_none()
+        typed(mut s, "si")
+        assert tag_labels(s) == "#sideways,#site"
+        assert s.hunt.jobs.len() == 1 && s.hunt.jobs[0].tags && s.hunt.jobs[0].folder == "/vault"
+        // The worker's answer comes while the box is open.
+        let found = tags_in("/vault/a.md\u{0}/vault/c.md\u{0}/vault/gone.md\u{0}")
+        s.hunt_done(app.Caught { serial: 0, result: .Ok([]), tags: .Some(("/vault", move found)) })
+        assert tag_labels(s) == "#sideways,#silent,#site"
+        typed(mut s, "l")
+        assert tag_labels(s) == "#silent" && s.hunt.jobs.len() == 1
+        press_key(mut s, .Enter)
+        assert text_of(s) == "#site \n#silent" && s.suggestions.is_none()
+        // What is typed out needs no box, so Enter is a new line.
+        press_key(mut s, .Enter)
+        assert text_of(s) == "#site \n#silent\n"
+    }
+}

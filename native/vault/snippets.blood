@@ -1,0 +1,158 @@
+/// Snippets: pieces of text with a name, which `:name` writes into a note. They are kept in a
+/// text, where a line `:name` starts each one.
+namespace vault.snippets
+
+/// What the file of a new user has.
+pub const FIRST: str = """
+Snippets for Blood Note. In a note, type : at the start of a word to choose one.
+
+A line with : and a name starts a snippet, and what follows is its text, up to the next one.
+{date} and {time} become the date and the time, and {cursor} is where the cursor goes.
+Everything above the first one is ignored, such as these lines.
+
+:date
+{date}
+
+:time
+{time}
+
+:now
+{date} {time}
+
+:task
+- [ ] {cursor}
+
+:meeting
+## Meeting {date}
+
+**Present:** {cursor}
+
+**Decisions:**
+
+**To do:**
+- [ ] 
+
+:table
+```table
+{cursor}
+```
+
+:code
+```
+{cursor}
+```
+"""
+
+/// One snippet, as it is in the file.
+@derive(Eq)
+pub struct Snippet {
+    pub name: str
+    pub body: str
+}
+
+priv fn is_name_char(c: u32) -> bool { c == '-' || vault.util.is_word(c) }
+
+// The name in a line that is `:name` and nothing else.
+priv fn name_of(line: str) -> Option<str> {
+    let name: str = vault.util.trim_end(line).clone()
+    if name.len() < 2 || name.byte(0) != ':' { return .None }
+    let at: u64 = 1
+    while at < name.len() {
+        if !is_name_char(vault.util.char_at(name, at)) { return .None }
+        at += vault.util.char_len(name, at)
+    }
+    .Some(name[1..name.len()].clone())
+}
+
+/// The snippets of a text, in their order. Empty lines around their texts are left out.
+pub fn read(text: str) -> Vec<Snippet> {
+    let out: Vec<Snippet> = []
+    let name: str = ""
+    let lines: Vec<str> = []
+    for span in vault.util.lines_inclusive(text, 0, text.len()) {
+        let end: u64 = span.end
+        while end > span.start && (text.byte(end - 1) == '\n' || text.byte(end - 1) == '\r') { end -= 1 }
+        let line: str = text[span.start..end].clone()
+        if name_of(line) is .Some(next) {
+            add(name, lines, mut out)
+            name = next
+            lines.clear()
+        } else {
+            lines.push(line)
+        }
+    }
+    add(name, lines, mut out)
+    out
+}
+
+priv fn add(name: str, lines: Vec<str>, mut out: Vec<Snippet>) {
+    if name.is_empty() { return }
+    let from: u64 = 0
+    let to: u64 = lines.len()
+    while from < to && vault.util.trim(lines[from]).is_empty() { from += 1 }
+    while to > from && vault.util.trim(lines[to - 1]).is_empty() { to -= 1 }
+    if from == to { return }
+    let kept: Vec<str> = []
+    for i in from..to { kept.push(lines[i].clone()) }
+    out.push(Snippet { name: name.clone(), body: std.text.join(kept, "\n") })
+}
+
+/// Where the `:` is of the name that is being typed at the end of this part of a line. It has to
+/// start a word, so that `10:30` and `https:` are left alone.
+pub fn typed_at(before: str) -> Option<u64> {
+    let at: u64 = before.len()
+    while at > 0 {
+        let from: u64 = vault.util.prev_start(before, at)
+        if !is_name_char(vault.util.char_at(before, from)) { break }
+        at = from
+    }
+    if at == 0 || before.byte(at - 1) != ':' { return .None }
+    let start: u64 = at - 1
+    if start > 0 && !vault.util.is_space(vault.util.char_at(before, vault.util.prev_start(before, start))) { return .None }
+    let marks: u64 = 0
+    for i in 0..start { if before.byte(i) == '`' { marks += 1 } }
+    if marks % 2 == 1 { .None } else { .Some(start) }
+}
+
+// The text to write, and how much of it comes after the cursor.
+priv fn filled(body: str, date: str, time: str) -> (str, u64) {
+    let text: str = body.replace("{date}", date).replace("{time}", time).clone()
+    match std.text.find_sub_in(text, 0, text.len(), "{cursor}") {
+        .None => (text, 0),
+        .Some(at) => {
+            let after: str = text[at + 8..text.len()].clone()
+            let rest: str = after.replace("{cursor}", "").clone()
+            ("${text[0..at]}$rest", rest.len())
+        },
+    }
+}
+
+// The start of a snippet's text, for the list.
+priv fn shown(body: str) -> str {
+    let line: str = body[0..std.text.find_byte_in(body, 0, body.len(), '\n')].clone()
+    let at: u64 = 0
+    let count: u64 = 0
+    while at < line.len() && count < 12 {
+        at += vault.util.char_len(line, at)
+        count += 1
+    }
+    if at < line.len() { "${line[0..at]}…" } else { line }
+}
+
+/// The snippets that fit the name being typed, those that start with it first. `start` is where
+/// the `:` is, and `at` where the cursor is.
+pub fn suggest(doc: u64, text: str, start: u64, at: u64, known: [Snippet], date: str, time: str) -> Option<vault.suggest.Suggestions> {
+    if vault.headings.is_in_code(text, at) { return .None }
+    let wanted: str = std.text.lower(text[start + 1..at]).clone()
+    let items: Vec<vault.suggest.Suggestion> = []
+    for starts in [true, false] {
+        for one in known {
+            let low: str = std.text.lower(one.name).clone()
+            if !low.contains(wanted) || low.starts_with(wanted) != starts || items.len() == 8 { continue }
+            let (insert, back) = filled(one.body, date, time)
+            items.push(vault.suggest.Suggestion { label: one.name.clone(), detail: shown(one.body), insert, back })
+        }
+    }
+    if items.is_empty() { return .None }
+    .Some(vault.suggest.Suggestions { doc, range: vault.util.Span { start, end: at }, items })
+}

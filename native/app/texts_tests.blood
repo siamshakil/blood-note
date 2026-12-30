@@ -1,0 +1,42 @@
+namespace app
+
+test "F9 writes texts and numbers, and a new text takes the place of the old one" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "{set FN_1 = \"one\ntwo {thk}\"} {set thk = 8}\nA {place FN_1}, B {thk}\n")
+        let s = start()
+        // Notes are calculated when they open.
+        s.open_path("/vault/a.md")
+        s.settle()
+        assert text_of(s) == "{set FN_1 = \"one\ntwo {thk}\"} {set thk = 8}\nA {place FN_1} : one\ntwo {thk}, B {thk = 8}\n"
+        send(mut s, .Calc)
+        assert s.notice == "Calc: up to date"
+        // A longer text, with the cursor behind it staying where it is.
+        s.tabs[s.active].ed.replace(core.TextRange { start: 13, end: 16 }, "first")
+        let end = s.tabs[s.active].ed.len()
+        s.tabs[s.active].ed.set_selection(end, end)
+        send(mut s, .Calc)
+        assert text_of(s) == "{set FN_1 = \"first\ntwo {thk}\"} {set thk = 8}\nA {place FN_1} : first\ntwo {thk}, B {thk = 8}\n"
+        assert s.tabs[s.active].ed.caret() == s.tabs[s.active].ed.len()
+        hit_ctrl(mut s, 'z')
+        send(mut s, .Calc)
+        assert text_of(s).contains("} : first\ntwo {thk}, B")
+        send(mut s, .ClearResults)
+        assert text_of(s) == "{set FN_1 = \"first\ntwo {thk}\"} {set thk = 8}\nA {place FN_1}, B {thk}\n"
+    }
+}
+
+test "a placed text that was changed by hand is left alone" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "{set A = \"new\"}\n{place A} : mine\n{place B}")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        assert text_of(s) == "{set A = \"new\"}\n{place A} : mine\n{place B}"
+        send(mut s, .Calc)
+        assert s.notice.contains("changed by hand") && text_of(s).contains(": mine")
+        // Words in a text are not a formula, so nothing is suggested in it.
+        send(mut s, .New)
+        typed(mut s, "{set thk = 8}\n{set B = \"t")
+        assert s.suggestions.is_none()
+    }
+}

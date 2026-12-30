@@ -307,9 +307,10 @@ priv fn aim(mut c: Cursor, target: Rect, duration: f32) {
     }
 }
 
-// A critically damped spring: as quick as possible without swinging past the goal.
+// A critically damped spring: as quick as possible without swinging past the goal. It is stiff
+// enough to arrive in about the duration, not only to come near.
 priv fn advance(mut c: Corner, goal: Point, dt: f32) {
-    let stiffness = 6.0 / std.f32.max(c.duration, 0.001)
+    let stiffness = 9.0 / std.f32.max(c.duration, 0.001)
     let away = Point { x: c.pos.x - goal.x, y: c.pos.y - goal.y }
     let push = Point { x: (c.speed.x + away.x * stiffness) * dt, y: (c.speed.y + away.y * stiffness) * dt }
     let decay = std.f32.exp(0.0 - stiffness * dt)

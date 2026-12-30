@@ -77,6 +77,7 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         sub.push(menu_row(if pinned { "Unpin" } else { "Pin on top" }, if pinned { ICON_UNPIN } else { ICON_PIN }, s.key_for("pin"), .Pin))
         sub.push(menu_row("File tree", ICON_FOLDER, s.key_for("tree"), .ToggleTree))
         sub.push(menu_row("Outline", ICON_OUTLINE, s.key_for("outline"), .ToggleOutline))
+        sub.push(menu_row("Pinned notes", ICON_PINNED, s.key_for("pinned"), .TogglePinned))
         sub.push(menu_row("Full screen", ICON_FULL, "F11", .FullScreen))
         sub.push(menu_row("Zen mode", ICON_ZEN, s.key_for("zen"), .Zen))
         menu_rows(s, mut out, x, bottom - 30.0, sub)
@@ -89,6 +90,7 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         sub.push(line())
         sub.push(Row { label: "Autosave", icon: ICON_SAVE, hint: if s.settings.autosave { "On" } else { "Off" }, command: .Some(.Autosave), on: s.settings.autosave })
         let places = if s.settings.decimals is .Some(n) { "$n" } else { "Auto" }
+        sub.push(menu_row("Edit snippets", ICON_RENAME, "", .EditSnippets))
         sub.push(menu_row("Decimal places", ICON_CALC, places, .Show { menu: .Decimals }))
         sub.push(line())
         let mine = s.is_scratchpad(s.active)

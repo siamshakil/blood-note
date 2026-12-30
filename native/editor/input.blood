@@ -33,7 +33,7 @@ const NOTCH: f32 = 24.0
 
 /// Whether the widget uses this key. Everything else is left to the app's shortcuts.
 pub fn wants(key: ui.KeyIn, mods: ui.Mods) -> bool {
-    if mods.opt { return false }
+    if mods.opt { return on_lines(key, mods) }
     let ctrl = mods.cmd || mods.ctrl
     match key {
         .Left | .Right | .Home | .End | .Backspace | .Delete => true
@@ -43,6 +43,12 @@ pub fn wants(key: ui.KeyIn, mods: ui.Mods) -> bool {
         .Char { ch } => ctrl && !mods.shift && (ch == 'a' || ch == 'c' || ch == 'x' || ch == 'v' || ch == 'z' || ch == 'y')
         _ => false
     }
+}
+
+// Alt with an arrow moves or indents the selected lines.
+priv fn on_lines(key: ui.KeyIn, mods: ui.Mods) -> bool {
+    if mods.cmd || mods.ctrl || mods.shift { return false }
+    key == .Up || key == .Down || key == .Left || key == .Right
 }
 
 // Moves the caret, keeping the anchor when `extend`.
@@ -187,6 +193,16 @@ priv fn key_down(mut ed: editor.Editor, key: ui.KeyIn, mods: ui.Mods, now_ns: u6
     let ctrl = mods.cmd || mods.ctrl
     let shift = mods.shift
     let follow = true
+    if mods.opt {
+        let _ = match key {
+            .Up => ed.move_lines(false),
+            .Down => ed.move_lines(true),
+            .Left => ed.indent_lines(false),
+            _ => ed.indent_lines(true),
+        }
+        reveal(mut ed, ed.caret, ed.upstream, false)
+        return
+    }
     match key {
         .Left => key_left_right(mut ed, false, ctrl, shift)
         .Right => key_left_right(mut ed, true, ctrl, shift)
@@ -205,7 +221,7 @@ priv fn key_down(mut ed: editor.Editor, key: ui.KeyIn, mods: ui.Mods, now_ns: u6
         .Backspace => key_delete(mut ed, false, ctrl, now_ns)
         .Delete => key_delete(mut ed, true, ctrl, now_ns)
         .Enter => key_enter(mut ed, now_ns)
-        .Space => ed.insert(" ", now_ns)
+        .Space => if shift { ed.select_line() } else { ed.insert(" ", now_ns) }
         .Tab => if shift { outdent(mut ed, now_ns) } else { ed.insert("\t", now_ns) }
         .Char { ch } => {
             let sel = ed.selection()

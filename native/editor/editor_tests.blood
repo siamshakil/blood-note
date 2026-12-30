@@ -424,7 +424,7 @@ test "keys: words, selection, clipboard, tabs and what passes to the app" {
         assert ed.text() == " "
         assert !wants(ch('s'), ctrl()) && !wants(.Escape, ui.Mods {}) && !wants(.Tab, ctrl())
         assert !wants(ch('z'), ui.Mods { cmd: true, shift: true }) && !wants(ch('a'), ui.Mods {})
-        assert !wants(.Left, ui.Mods { opt: true }) && !wants(.F { n: 3 }, ui.Mods {})
+        assert wants(.Left, ui.Mods { opt: true }) && !wants(.Home, ui.Mods { opt: true }) && !wants(.F { n: 3 }, ui.Mods {})
         assert wants(ch('z'), ctrl()) && wants(.Delete, ui.Mods {}) && wants(.PageDown, shift())
     }
 }

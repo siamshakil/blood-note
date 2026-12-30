@@ -41,6 +41,8 @@ pub struct Settings {
     pub decimals: Option<u64>
     /// The note that is opened at the start, or nothing.
     pub scratchpad: str
+    /// The files of the pinned notes.
+    pub pinned: Vec<str>
     /// Shortcuts with another key than the usual one.
     pub keys: Vec<app.KeyChange>
     pub spot: Option<app.Spot>
@@ -50,7 +52,7 @@ pub fn Settings.new() -> app.Settings {
     Settings {
         font: "", font_file: "", font_size: FONT_DEFAULT, theme: "Sky", text_width: WIDTH_DEFAULT,
         full_width: false, line_numbers: false, wrap: true, motion: core.motion.Motion.new(),
-        goal: 0, sound: true, autosave: false, decimals: .None, scratchpad: "", keys: [], spot: .None,
+        goal: 0, sound: true, autosave: false, decimals: .None, scratchpad: "", pinned: [], keys: [], spot: .None,
     }
 }
 
@@ -95,6 +97,8 @@ priv struct Stored {
     @std.Json(omit_empty)
     scratchpad: Option<str> = .None
     @std.Json(omit_empty)
+    pinned: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
     keys: Option<Vec<app.KeyChange>> = .None
     @std.Json(omit_empty)
     spot: Option<app.Spot> = .None
@@ -115,6 +119,7 @@ priv fn fill(mut s: app.Settings, stored: app.Stored) {
     if stored.autosave is .Some(v) { s.autosave = v }
     s.decimals = stored.decimals
     if stored.scratchpad is .Some(v) { s.scratchpad = v.clone() }
+    if stored.pinned is .Some(v) { s.pinned = v.clone() }
     if stored.keys is .Some(v) { s.keys = v.clone() }
     s.spot = stored.spot
 }

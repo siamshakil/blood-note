@@ -1,0 +1,108 @@
+namespace app
+
+// Tags: which ones the notes have, and searching for one.
+
+/// The tags of the vault are listed again after this time.
+const TAGS_KEPT_NS: u64 = 60000000000
+
+pub struct Tags {
+    pub known: Vec<str> = []
+    /// The folder that `known` is from.
+    pub folder: str = ""
+    pub listed_ns: u64 = 0
+    pub waiting: bool = false
+    /// The note and the place that waits for them.
+    pub wanted: Option<(u64, u64)> = .None
+}
+
+/// Lists the notes that may have tags.
+pub fn tag_arguments(folder: str) -> Vec<str> {
+    [
+        "--no-config", "--no-messages", "--no-ignore", "--files-with-matches", "--null", "--color", "never",
+        "--max-filesize", "20M", "--iglob", "*.md", "--iglob", "*.markdown", "--regexp", r"(?:^|\s)#[^\s#]",
+        "--", folder.clone(),
+    ]
+}
+
+/// The tags in the files of ripgrep's list, which has a zero byte after each.
+pub fn tags_in(list: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let seen: Set<str> = []
+    let at: u64 = 0
+    while at < list.len() {
+        let end = std.text.find_byte_in(list, at, list.len(), '\0')
+        let path: str = list[at..end].clone()
+        at = end + 1
+        // A file that can't be read has none.
+        let read: Option<str> = try vault.util.read_note(path)
+        let text: str = read ?? ""
+        for tag in vault.tags.find(text) {
+            let name: str = text[tag.start..tag.end].clone()
+            if seen.insert(std.text.lower(name).clone()) { out.push(name) }
+        }
+    }
+    out
+}
+
+/// The tags of all notes in a folder. Slow, so not on the window's thread.
+pub fn read_tags(folder: str) -> Vec<str> needs { std.sys.Process, std.sys.Fs } {
+    try {
+        let own = std.sys.Process.self_path()?
+        let cmd = std.sys.command(vault.util.join(vault.util.parent(own) ?? ".", "rg.exe"))
+        cmd.args = tag_arguments(folder)
+        cmd.timeout_ns = 10000000000
+        return tags_in(std.sys.Process.run_status(cmd)?.stdout)
+    } catch {
+        // Without the vault's, those of the open notes are still suggested.
+        std.sys.IoError { .. } => {}
+    }
+    []
+}
+
+// Asks for the tags of the vault, if they are not known or old.
+priv fn list_tags(mut s: app.App, i: u64) needs { std.sys.Fs } {
+    let .Some(found) = s.tabs[i].doc.path else { return }
+    let path: str = found.clone()
+    let .Some(near) = vault.util.parent(path) else { return }
+    let old = s.tags.listed_ns == 0 || s.now_ns > s.tags.listed_ns + TAGS_KEPT_NS
+    if s.tags.waiting || !old && vault.util.is_under(path, s.tags.folder) { return }
+    let folder: str = vault.links.vault_of(near) ?? near.clone()
+    s.tags.waiting = true
+    s.tags.wanted = .Some((s.tabs[i].doc.id, s.tabs[i].ed.caret()))
+    s.hunt.jobs.push(app.Hunt { serial: 0, folder, query: "", tags: true })
+}
+
+/// Takes the list from the worker.
+pub fn App.tags_done(mut s: app.App, folder: str, move known: Vec<str>) needs { std.sys.Fs } {
+    s.tags.waiting = false
+    s.tags.known = move known
+    s.tags.folder = folder.clone()
+    s.tags.listed_ns = std.num.max(s.now_ns, 1)
+    let .Some((id, caret)) = std.mem.take(mut s.tags.wanted) else { return }
+    // Only if nothing has happened since. Typing on asks for suggestions itself.
+    if s.active_id() == id && s.tabs[s.active].ed.caret() == caret && s.editing == .Some(id) && s.dialog.is_none() { s.suggest_at_cursor(s.active) }
+}
+
+/// Suggests tags if one is being typed. `before` is the line up to the cursor. True if so.
+pub fn App.suggest_tags(mut s: app.App, i: u64, before: str) -> bool needs { std.sys.Fs } {
+    let .Some(start) = vault.tags.typed_at(before) else { return false }
+    if !is_markdown(s.tabs[i].doc.name()) { return false }
+    list_tags(mut s, i)
+    s.sync_all()
+    let known: Vec<str> = []
+    for k in 0..s.tabs.len() {
+        if k == i { continue }
+        let text = s.tabs[k].doc.text
+        for tag in vault.tags.find(text) { known.push(text[tag.start..tag.end].clone()) }
+    }
+    for tag in s.tags.known { known.push(tag.clone()) }
+    let caret = s.tabs[i].ed.caret()
+    s.suggestions = vault.tags.suggest(s.tabs[i].doc.id, s.tabs[i].doc.text, caret - before.len() + start, caret, known.view_of())
+    s.suggestions.is_some()
+}
+
+/// The tag at a place in a note.
+pub fn App.tag_at(s: app.App, i: u64, at: u64) -> Option<str> {
+    if !is_markdown(s.tabs[i].doc.name()) { return .None }
+    vault.tags.tag_at(s.tabs[i].ed.text(), at)
+}

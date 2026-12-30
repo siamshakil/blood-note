@@ -54,7 +54,7 @@ pub fn App.cursor(s: app.App) -> ui.PointerCursor {
             .Text { tab, at } => {
                 if inside(at, x, y) {
                     cursor = .Text
-                    if s.ctrl && s.hover is .Some((id, byte)) && id == s.tabs[tab].doc.id && link_at(s.tabs[tab].ed.text(), byte) is .Some(_) {
+                    if s.ctrl && s.hover is .Some((id, byte)) && id == s.tabs[tab].doc.id && (link_at(s.tabs[tab].ed.text(), byte).is_some() || s.tag_at(tab, byte).is_some()) {
                         cursor = .Pointer
                     }
                 }

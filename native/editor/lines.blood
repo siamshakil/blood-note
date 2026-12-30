@@ -1,0 +1,86 @@
+namespace editor
+
+// Whole lines: selecting, moving and indenting them.
+
+const STEP: str = "    "
+
+// The first and last line of the selection. One that ends at the start of a line leaves it out.
+priv fn chosen_lines(mut ed: editor.Editor) -> (u64, u64) {
+    let sel = ed.selection()
+    let first = ed.para_at(sel.start)
+    let last = ed.para_at(sel.end)
+    if last > first && sel.end == ed.starts[last] { last -= 1 }
+    (first, last)
+}
+
+priv fn line_end(ed: editor.Editor, p: u64) -> u64 { ed.starts[p] + ed.paras[p].text.len() }
+
+/// Selects the line of the cursor. Whole lines that are selected already get the next one too.
+pub fn Editor.select_line(mut ed: editor.Editor) {
+    let (first, last) = chosen_lines(mut ed)
+    let sel = ed.selection()
+    // An empty line at the end of the selection is selected too.
+    let end = ed.para_at(sel.end)
+    if sel.end == line_end(ed, end) { last = end }
+    let whole = sel.end > sel.start && sel.start == ed.starts[first] && sel.end == line_end(ed, last)
+    if whole && last + 1 < ed.paras.len() { last += 1 }
+    ed.set_selection(ed.starts[first], line_end(ed, last))
+}
+
+/// Moves the selected lines past the one above or below. False at the end of the text.
+pub fn Editor.move_lines(mut ed: editor.Editor, down: bool) -> bool {
+    let (first, last) = chosen_lines(mut ed)
+    if down && last + 1 >= ed.paras.len() || !down && first == 0 { return false }
+    let from = if down { first } else { first - 1 }
+    let to = if down { last + 1 } else { last }
+    let lines = ed.slice(core.TextRange { start: ed.starts[first], end: line_end(ed, last) })
+    let passed = if down { ed.paras[to].text.clone() } else { ed.paras[from].text.clone() }
+    let step = passed.len() + 1
+    let text = if down { "$passed\n$lines" } else { "$lines\n$passed" }
+    let anchor = if down { ed.anchor + step } else { ed.anchor - step }
+    let caret = if down { ed.caret + step } else { ed.caret - step }
+    let at = ed.starts[from]
+    let old = ed.slice(core.TextRange { start: at, end: line_end(ed, to) })
+    // Lines that are the same as each other change nothing but the cursor's place.
+    if old != text { ed.replace(core.TextRange { start: at, end: at + old.len() }, text) }
+    ed.set_selection(anchor, caret)
+    true
+}
+
+// How much of the start of a line is one step: a tab, or up to four spaces.
+priv fn indent_of(text: str) -> u64 {
+    if text.starts_with("\t") { return 1 }
+    let n: u64 = 0
+    while n < STEP.len() && n < text.len() && text.byte(n) == ' ' { n += 1 }
+    n
+}
+
+/// Moves the selected lines right by four spaces, or left by a tab or up to four spaces.
+pub fn Editor.indent_lines(mut ed: editor.Editor, right: bool) -> bool {
+    let (first, last) = chosen_lines(mut ed)
+    let edits: Vec<editor.Edit> = []
+    let anchor = ed.anchor
+    let caret = ed.caret
+    for p in first..last + 1 {
+        let at = ed.starts[p]
+        if right {
+            // Empty lines between others stay empty.
+            if first != last && ed.paras[p].text.is_empty() { continue }
+            edits.push(Edit { range: core.TextRange { start: at, end: at }, text: STEP })
+            // A selection from the start of a line keeps the whole line.
+            let whole = ed.anchor != ed.caret
+            if ed.anchor > at || ed.anchor == at && !whole { anchor += STEP.len() }
+            if ed.caret > at || ed.caret == at && !whole { caret += STEP.len() }
+        } else {
+            let n = indent_of(ed.paras[p].text)
+            if n == 0 { continue }
+            edits.push(Edit { range: core.TextRange { start: at, end: at + n }, text: "" })
+            if ed.anchor > at { anchor -= std.num.min(ed.anchor - at, n) }
+            if ed.caret > at { caret -= std.num.min(ed.caret - at, n) }
+        }
+    }
+    if edits.is_empty() { return false }
+    ed.apply_edits(edits)
+    ed.set_selection(anchor, caret)
+    true
+}

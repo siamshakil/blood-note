@@ -43,6 +43,7 @@ pub fn bindings() -> Vec<app.Binding> {
     out.push(bound("hunt", "Search notes", ctrl_shift('f', .Hunt)))
     out.push(bound("tree", "File tree", ctrl('e', .ToggleTree)))
     out.push(bound("outline", "Outline", ctrl_shift('o', .ToggleOutline)))
+    out.push(bound("pinned", "Pinned notes", ctrl_shift('p', .TogglePinned)))
     out.push(bound("calc", "Calculate", plain(ui.KeyIn.F { n: 9u8 }, .Calc)))
     out.push(bound("calc-2", "Calculate, second key", ctrl_shift('c', .Calc)))
     out.push(app.Binding { id: "clear", name: "Clear results", key: .None, command: .ClearResults })

@@ -103,6 +103,14 @@ priv fn mark_one(mut s: app.App, i: u64) {
     if is_markdown(s.tabs[i].doc.name()) {
         lines = vault.headings.find(s.tabs[i].doc.text)
         blocks = vault.headings.code_blocks(s.tabs[i].doc.text)
+        // One within a link is a part of the link.
+        let spans = std.mem.take(mut links)
+        let k: u64 = 0
+        for tag in vault.tags.find(s.tabs[i].doc.text) {
+            while k < spans.len() && spans[k].range.end <= tag.start { k += 1 }
+            if k == spans.len() || spans[k].range.start >= tag.end { links.push(colored(tag.start, tag.end, s.theme.result().color())) }
+        }
+        for span in spans { links.push(span) }
     }
     for line in lines { links.push(colored(line.start, line.marks_end, p.muted.color().with_alpha(0.6))) }
     s.tabs[i].ed.set_text_colors(move links)

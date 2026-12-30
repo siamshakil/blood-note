@@ -70,11 +70,48 @@ From then on, it opens at every start, and it always saves itself, also with aut
 - **Headings:** in `.md` files, `# `, `## ` and `### ` at the start of a line make it bold and larger. The first kind also gets a line below it.
 - **Separating line:** `---` alone on a line. You see the dashes while the cursor is on it.
 - **Code blocks:** in `.md` files, what is between two lines of ` ``` ` has a box and a font of one width, also `table` blocks. `# comment` in them is no heading.
+- **Select a line:** Shift+Space. Again takes the next line too.
+- **Move lines:** Alt+Up and Alt+Down, for the line of the cursor or all selected lines.
+- **Indent lines:** Alt+Right adds four spaces, Alt+Left takes them away.
 - **Today's date:** Ctrl+; writes it at the cursor, such as `2026-12-29`.
 
 ## Outline
 
 Ctrl+Shift+O, or the list button at the bottom right, shows the headings of the note on the left. Click one to go there. It lists `#`, `##` and `###` in `.md` files, and takes the place of the file tree.
+
+## Pinned notes
+
+Ctrl+Shift+P, or the button at the bottom right, shows your pinned notes on the left, in the place of the file tree. They can be from any folder, and the list is remembered.
+
+- **Filter:** type a part of a name. The arrow keys choose a note, and Enter opens it.
+- **The pin button** pins the note you are in, or unpins it.
+- **Add…** chooses files to pin, without opening them.
+- **Remove** unpins the note you clicked last. The file stays.
+
+## Tags
+
+Write `#work` or `#site/hull-2` anywhere in an `.md` file. Tags are coloured.
+
+- **Suggestions** come up from the first letter on, from all notes of your vault or folder. Tab or Enter takes one, Esc closes the list.
+- **Ctrl+click** on a tag opens the search across all notes for it. It finds `#work` in `#workshop` too.
+- A `#` with a space after it is a heading. Numbers such as `#12`, and anything in code, are no tags.
+
+## Snippets
+
+Type `:` at the start of a word, and a list of snippets opens. Type on to filter it, and press Tab or Enter to write one. Esc closes it. Times such as `10:30` and addresses don't open it.
+
+**Edit snippets** in the menu under Settings opens the file they are in. A line with `:` and a name starts each one:
+
+```text
+:sign
+Kind regards,
+{cursor}
+
+:log
+{date} {time}: {cursor}
+```
+
+`{date}` and `{time}` are filled in, and `{cursor}` is where the cursor goes. Changes count at once; save the file to keep them. The list shows up to eight, so filter if you have more.
 
 ## Word count and goal
 
@@ -195,6 +232,7 @@ The plate is {width = 120} x {length = 240} mm, so {area = 28800} mm2.
 | Constant | `pi` |
 
 - **Without a table:** `{set thk = 8}` defines a value in the middle of your text. Formulas work too: `{set area = thk * 20}`.
+- **Text instead of a number:** `{set FN_1 = "any text"}`, also over several lines. Write `{place FN_1}` where you want it, and F9 writes the text after it: `{place FN_1} : any text`. Change the text and press F9, and it is replaced everywhere in the note. If you change what was written by hand, or change the `{set}` without pressing F9 before you close the note, Blood Note can't tell where the old text ends. It then leaves it alone and tells you; delete the old text and press F9.
 - **From another note:** `[[motor-plate]].thickness` in a formula, or `{[[motor-plate]].thickness}` in the text.
 - **Units** aren't calculated. Put them in the name, such as `thk_mm`.
 - **Names that aren't defined** count as 0, and a message tells you which ones they are.
@@ -303,6 +341,10 @@ These are the usual ones. New version, Clear results, Swap panes and Open scratc
 | Ctrl+click | Open a linked note, image or web page. In the versions list, pick several |
 | Ctrl+E | File tree |
 | Ctrl+Shift+O | Outline |
+| Ctrl+Shift+P | Pinned notes |
+| Shift+Space | Select the line |
+| Alt+Up / Alt+Down | Move lines up / down |
+| Alt+Right / Alt+Left | Indent lines / take the indent away |
 | F6 | Versions |
 | F8 / Shift+F8 | Next / previous change |
 | Alt+V / Alt+H | Split view side by side / stacked |

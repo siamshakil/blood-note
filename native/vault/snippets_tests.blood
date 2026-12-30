@@ -1,0 +1,36 @@
+namespace vault.snippets
+
+test "the file has a name and a text for each snippet" {
+    let found = read("About: this\n\n:date\n{date}\n\n:a-b\r\n\r\n  one\r\n\r\ntwo\r\n:empty\n\n:বাংলা\nx\n:not a name")
+    assert found.len() == 3
+    assert found[0].name == "date" && found[0].body == "{date}"
+    assert found[1].name == "a-b" && found[1].body == "  one\n\ntwo"
+    assert found[2].name == "বাংলা" && found[2].body == "x\n:not a name"
+    assert read("").is_empty()
+    let first = read(FIRST)
+    assert first.len() == 7 && first[0].name == "date" && first[6].body == "```\n{cursor}\n```"
+}
+
+test "only a colon that starts a word lists snippets" {
+    assert typed_at(":") == .Some(0u64) && typed_at("see :da") == .Some(4u64) && typed_at("\t:") == .Some(1u64)
+    assert typed_at("10:30").is_none() && typed_at("https:").is_none() && typed_at("::").is_none()
+    assert typed_at(": ").is_none() && typed_at("`a :b").is_none() && typed_at("").is_none() && typed_at("a").is_none()
+}
+
+test "snippets are listed by name and filled in" {
+    let known = read(":update\nU\n:date\non {date} at {time}\n:box\n[{cursor}] {cursor}end")
+    let .Some(all) = suggest(1, ":", 0, 1, known.view_of(), "2026-12-30", "14:05") else {
+        assert false
+        return
+    }
+    assert all.items.len() == 3 && all.items[0].label == "update"
+    assert all.items[2].insert == "[] end" && all.items[2].back == 5
+    let .Some(some) = suggest(1, "a :DAT", 2, 6, known.view_of(), "2026-12-30", "14:05") else {
+        assert false
+        return
+    }
+    assert some.items.len() == 2 && some.items[0].label == "date" && some.items[1].label == "update"
+    assert some.items[0].insert == "on 2026-12-30 at 14:05" && some.range.start == 2 && some.range.end == 6
+    assert suggest(1, ":zz", 0, 3, known.view_of(), "", "").is_none()
+    assert suggest(1, "```\n:d\n```", 4, 6, known.view_of(), "", "").is_none()
+}

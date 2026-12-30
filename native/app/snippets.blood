@@ -1,0 +1,54 @@
+namespace app
+
+// Snippets are in `snippets.md` beside the settings, which the user edits like any note.
+
+pub fn App.snippets_path(s: app.App) -> str { std.path.join(s.data, "snippets.md") }
+
+// The text of the file: from its tab if it is open, and what a new user has if there is none.
+priv fn snippets_text(s: app.App) -> str needs { std.sys.Fs } {
+    let path = s.snippets_path()
+    if tab_with(s, path) is .Some(i) { return s.tabs[i].ed.text() }
+    try {
+        if std.sys.Fs.exists(path)? { return core.document.read_text(path)? }
+    } catch {
+        // One that can't be read is as good as none here. Opening it says why.
+        std.sys.IoError { .. } => {}
+        core.document.Error { .. } => {}
+    }
+    vault.snippets.FIRST.clone()
+}
+
+/// Lists snippets if a `:` starts the word being typed. `before` is the line up to the cursor.
+/// True if so.
+pub fn App.suggest_snippets(mut s: app.App, i: u64, before: str) -> bool needs { std.sys.Fs } {
+    let .Some(start) = vault.snippets.typed_at(before) else { return false }
+    if s.is_snippets(i) { return false }
+    s.sync(i)
+    let known = vault.snippets.read(snippets_text(s))
+    let caret = s.tabs[i].ed.caret()
+    s.suggestions = vault.snippets.suggest(s.tabs[i].doc.id, s.tabs[i].doc.text, caret - before.len() + start, caret, known.view_of(), s.today, s.clock)
+    s.suggestions.is_some()
+}
+
+/// Whether a tab is the file of the snippets.
+pub fn App.is_snippets(s: app.App, i: u64) -> bool {
+    s.tabs[i].doc.path is .Some(p) && vault.util.same_path(p, s.snippets_path())
+}
+
+/// Opens the file of the snippets, and makes it first if there is none.
+pub fn App.edit_snippets(mut s: app.App) needs { std.sys.Fs } {
+    s.menu = .None
+    let path = s.snippets_path()
+    try {
+        if !std.sys.Fs.exists(path)? {
+            std.sys.Fs.make_dir_all(s.data)?
+            std.sys.write_text(path, vault.snippets.FIRST)?
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            s.dialog = .Some(.Error { message: "Could not make $path:\n$kind" })
+            return
+        }
+    }
+    s.open_path(path)
+}

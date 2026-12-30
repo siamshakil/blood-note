@@ -107,9 +107,11 @@ test "stretches on a long way and is quick on a short one" {
     assert !cursor.update(1, at(0.0, 0.0), 0.15, 0.0, FRAME)
     let long = frames_to(mut cursor, at(400.0, 60.0), 0.15)
     assert long.widest > 100.0
-    assert long.frames >= 6 && long.frames < 30
+    // 150 ms are 9 frames. The last tenth of a point of a long way may take two more.
+    assert long.frames >= 6 && long.frames <= 11
     let short = frames_to(mut cursor, at(410.0, 60.0), 0.15)
-    assert short.frames < long.frames
+    // And within 60 ms for a step to the next letter.
+    assert short.frames <= 4
 }
 
 test "jumps when turned off or in another document" {

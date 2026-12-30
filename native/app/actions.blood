@@ -312,15 +312,18 @@ pub fn App.notes_for_calc(mut s: app.App, i: u64) -> Vec<str> needs { std.sys.Fs
 
 // Calculates a document without changing it.
 priv fn outcome_of(mut s: app.App, i: u64, mut used: Vec<str>) -> Result<vault.calc.Outcome, Vec<str>> needs { std.sys.Fs } {
-    if !vault.calc.is_needed(s.tabs[i].doc.text) {
-        return .Ok(vault.calc.Outcome {})
+    let texts = vault.texts.place(s.tabs[i].doc.text, s.tabs[i].placed)
+    for value in texts.values { if !s.tabs[i].placed.contains(value) { s.tabs[i].placed.push(value.clone()) } }
+    if !vault.calc.is_needed(texts.rest) {
+        return .Ok(vault.calc.Outcome { values: texts.edits.len(), edits: texts.edits.clone(), said: texts.said.clone() })
     }
     let key = if s.tabs[i].doc.path is .Some(p) { key_of(p) } else { s.tabs[i].doc.name() }
     let paths: Map<str, str> = Map.new()
     if s.tabs[i].doc.path is .Some(p) { paths.insert(key.clone(), p.clone()) }
-    let text = s.tabs[i].doc.text.clone()
+    // Nothing within a text is calculated.
+    let text = texts.rest.clone()
     let places = s.settings.decimals
-    vault.calc.calculate(key, text, places, { from_key, link =>
+    let done = vault.calc.calculate(key, text, places, { from_key, link =>
         let from: Option<str> = .None
         if paths.lookup(from_key) is .Some(p) { from = .Some(p) }
         match move s.finder.find(from, link) {
@@ -344,6 +347,15 @@ priv fn outcome_of(mut s: app.App, i: u64, mut used: Vec<str>) -> Result<vault.c
             }
         }
     })
+    match move done {
+        .Err(errors) => .Err(errors),
+        .Ok(outcome) => {
+            outcome.values += texts.edits.len()
+            outcome.edits = vault.texts.merged(outcome.edits, texts.edits)
+            outcome.said = texts.said.clone()
+            .Ok(outcome)
+        }
+    }
 }
 
 priv fn tab_of(s: app.App, path: str) -> Option<u64> needs { std.sys.Fs } {
@@ -372,6 +384,7 @@ pub fn App.calculate_active(mut s: app.App) needs { std.sys.Fs } {
             }
             if outcome.warnings > 0 { notice.push(", ${counted(outcome.warnings, "warning")}") }
             if outcome.undefined.len() > 0 { notice.push(". ${not_defined(outcome.undefined.view_of())}") }
+            if outcome.said.len() > 0 { notice.push(". ${outcome.said[0]}") }
             s.notify(notice)
         }
         .Err(errors) => {
@@ -386,12 +399,16 @@ pub fn App.calculate_opened(mut s: app.App) needs { std.sys.Fs } {
     s.finder.begin()
     for id in std.mem.take(mut s.uncalculated) {
         let .Some(i) = s.index_of(id) else { continue }
+        // What is in snippets is for other notes.
+        if s.is_snippets(i) { continue }
         let used: Vec<str> = []
         match move outcome_of(mut s, i, mut used) {
             .Ok(outcome) => {
                 s.apply_edits(i, outcome.edits.view_of())
                 if outcome.undefined.len() > 0 {
                     s.notify("Calc in ${s.tabs[i].doc.name()}: ${not_defined(outcome.undefined.view_of())}")
+                } else if outcome.said.len() > 0 {
+                    s.notify("In ${s.tabs[i].doc.name()}: ${outcome.said[0]}")
                 }
             }
             .Err(errors) => {
@@ -410,7 +427,8 @@ pub fn App.calculate_opened(mut s: app.App) needs { std.sys.Fs } {
 
 pub fn App.clear_results(mut s: app.App) {
     s.sync(s.active)
-    let edits = vault.calc.clear(s.tabs[s.active].doc.text)
+    let texts = vault.texts.clear(s.tabs[s.active].doc.text, s.tabs[s.active].placed)
+    let edits = vault.texts.merged(vault.calc.clear(texts.rest), texts.edits)
     s.apply_edits(s.active, edits.view_of())
     let n = edits.len()
     if n > 0 {

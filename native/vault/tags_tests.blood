@@ -1,0 +1,36 @@
+namespace vault.tags
+
+priv fn all(text: str) -> str {
+    let out: Vec<str> = []
+    for tag in find(text) { out.push(text[tag.start..tag.end].clone()) }
+    std.text.join(out, ",")
+}
+
+test "tags start a word and are not headings, numbers or code" {
+    assert all("#work and (#no) a#no #site/hull-2 #বাংলা, #12 #a1.") == "#work,#site/hull-2,#বাংলা,#a1"
+    assert all("# Heading #in\n## Two\n#\n##no\n#yes") == "#in,#yes"
+    assert all("`#no` #yes `#no\n#next\n```\n#no\n```\n#last") == "#yes,#next,#last"
+    assert all("[[note#part]] https://a.b/#c") == "" && all("") == ""
+    assert tag_at("see #work now", 4) == .Some("#work") && tag_at("see #work now", 9).is_none()
+    assert tag_at("```\n#no\n```", 5).is_none()
+}
+
+test "a tag being typed is found" {
+    assert typed_at("see #wo") == .Some(4u64) && typed_at("#w") == .Some(0u64)
+    assert typed_at("#").is_none() && typed_at("a#w").is_none() && typed_at("# w").is_none()
+    assert typed_at("`#w").is_none() && typed_at("").is_none() && typed_at("work").is_none()
+}
+
+test "tags are suggested, each once" {
+    let text = "#Work #site #w"
+    let .Some(found) = suggest(1, text, 12, 14, ["#work", "#wood", "#homework", "#x"]) else {
+        assert false
+        return
+    }
+    let labels: Vec<str> = []
+    for item in found.items { labels.push(item.label.clone()) }
+    assert std.text.join(labels, ",") == "#Work,#wood,#homework"
+    assert found.range.start == 12 && found.range.end == 14
+    assert suggest(1, "#only", 0, 5, ["#only"]).is_none()
+    assert suggest(1, "```\n#on\n```", 4, 7, ["#only"]).is_none()
+}

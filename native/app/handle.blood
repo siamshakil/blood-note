@@ -39,7 +39,12 @@ priv fn editor_input(mut s: app.App, id: u64, move input: editor.Input) needs { 
             .Cut { text } => s.effects.push(.Copy { text: text.clone() })
             .PasteWanted => s.effects.push(.Paste)
             .CtrlClick { at } => {
-                if link_at(s.tabs[i].ed.text(), at) is .Some(link) { s.follow(i, link) }
+                if link_at(s.tabs[i].ed.text(), at) is .Some(link) {
+                    s.follow(i, link)
+                } else if s.tag_at(i, at) is .Some(tag) {
+                    s.hunt.query = tag.clone()
+                    s.show_hunt()
+                }
             }
             .Hover { at } => { s.hover = if at is .Some(byte) { .Some((id, byte)) } else { .None } }
             .ZoomBy { steps } => {
@@ -155,6 +160,7 @@ pub fn App.handle(mut s: app.App, move msg: app.Msg) needs { std.sys.Fs, win.Des
         .ScrollTree { rows } => s.scroll_tree(rows)
         .ScrollKeys { rows } => s.scroll_keys(rows)
         .ScrollOutline { rows } => s.scroll_outline(rows)
+        .ScrollPinned { rows } => s.scroll_pinned(rows)
         .ScrollHunt { rows } => s.scroll_hunt(rows)
         .TreeEdge { x, press } => {
             if press == .Down { s.grab = .Some(.Edge) }

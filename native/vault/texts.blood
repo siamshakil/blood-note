@@ -1,0 +1,265 @@
+/// Text variables: `{set name = "text"}`, also over several lines, and `{place name}`, after which
+/// the text is written: `{place name} : text`.
+///
+/// Nothing in a note shows where a text that was written ends. So only a text that is known, being
+/// the value now or one from before, is replaced or removed. Anything else is the user's.
+namespace vault.texts
+
+const BETWEEN: str = " : "
+
+priv struct Setting {
+    name: str
+    value: str
+    whole: vault.util.Span
+    line: u64
+}
+
+priv struct Place {
+    name: str
+    // After the closing bracket.
+    end: u64
+    // The text that was written before, with what is between.
+    old: Option<vault.util.Span>
+    // There is a text that is not known.
+    foreign: bool
+}
+
+priv struct Scan {
+    settings: Vec<Setting> = []
+    places: Vec<Place> = []
+}
+
+/// What placing the texts of a note changes.
+pub struct Placed {
+    /// From start to end.
+    pub edits: Vec<vault.calc.Edit> = []
+    /// The values, to be known the next time.
+    pub values: Vec<str> = []
+    /// What the user has to be told.
+    pub said: Vec<str> = []
+    /// The note with blanks for all texts, as long as before, so that nothing in them is calculated.
+    pub rest: str = ""
+}
+
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
+
+priv fn skip_blank(s: str, from: u64) -> u64 {
+    let i: u64 = from
+    while i < s.len() && is_blank(s.byte(i)) { i += 1 }
+    i
+}
+
+// The place after `word` and the blanks after it, if that is what comes after the bracket.
+priv fn after_word(s: str, open: u64, word: str) -> Option<u64> {
+    let i: u64 = skip_blank(s, open + 1)
+    let end: u64 = i + word.len()
+    if end >= s.len() || !s[i..s.len()].starts_with(word) || !is_blank(s.byte(end)) { return .None }
+    .Some(skip_blank(s, end))
+}
+
+priv fn name_end(s: str, from: u64) -> u64 {
+    let i: u64 = from
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == '{' || b == '}' || b == '=' || b == '"' || vault.util.is_space(vault.util.char_at(s, i)) { break }
+        i += vault.util.char_len(s, i)
+    }
+    i
+}
+
+// `{set name = "text"}` at `open`. The text ends at the first quote with a bracket after it, so it
+// can have quotes and brackets itself.
+priv fn read_setting(s: str, open: u64, line: u64) -> Option<Setting> {
+    let .Some(start) = after_word(s, open, "set") else { return .None }
+    let end: u64 = name_end(s, start)
+    let equals: u64 = skip_blank(s, end)
+    if end == start || equals >= s.len() || s.byte(equals) != '=' { return .None }
+    let quote: u64 = skip_blank(s, equals + 1)
+    if quote >= s.len() || s.byte(quote) != '"' { return .None }
+    let at: u64 = quote + 1
+    while true {
+        let close: u64 = std.text.find_byte_in(s, at, s.len(), '"')
+        if close >= s.len() { return .None }
+        let bracket: u64 = skip_blank(s, close + 1)
+        if bracket < s.len() && s.byte(bracket) == '}' {
+            return .Some(Setting { name: s[start..end].clone(), value: s[quote + 1..close].clone(), whole: vault.util.Span { start: open, end: bracket + 1 }, line })
+        }
+        at = close + 1
+    }
+    .None
+}
+
+// The longest known text that is written after a place.
+priv fn known_at(s: str, from: u64, known: Vec<str>) -> Option<u64> {
+    let best: Option<u64> = .None
+    let rest: view str = s[from..s.len()]
+    for text in known {
+        if text.is_empty() || !rest.starts_with(text) { continue }
+        let end: u64 = from + text.len()
+        // Not the first part of a longer word.
+        let cuts: bool = end < s.len() && vault.util.is_word(vault.util.char_at(s, end)) && vault.util.is_word(vault.util.char_at(s, vault.util.prev_start(s, end)))
+        if !cuts && end > (best ?? from) { best = .Some(end) }
+    }
+    best
+}
+
+priv fn read_place(s: str, open: u64, known: Vec<str>) -> Option<Place> {
+    let .Some(start) = after_word(s, open, "place") else { return .None }
+    let end: u64 = name_end(s, start)
+    let bracket: u64 = skip_blank(s, end)
+    if end == start || bracket >= s.len() || s.byte(bracket) != '}' { return .None }
+    let after: u64 = bracket + 1
+    let place = Place { name: s[start..end].clone(), end: after, old: .None, foreign: false }
+    if s[after..s.len()].starts_with(BETWEEN) {
+        match known_at(s, after + BETWEEN.len(), known) {
+            .Some(stop) => place.old = .Some(vault.util.Span { start: after, end: stop }),
+            .None => place.foreign = true,
+        }
+    }
+    .Some(place)
+}
+
+// Everything outside of code. What is in a text, set or placed, is not looked at.
+priv fn scan(s: str, known: Vec<str>) -> Scan {
+    let out = Scan {}
+    let fence: Option<(u8, u64)> = .None
+    let code: bool = false
+    let at: u64 = 0
+    let line: u64 = 1
+    let line_start: bool = true
+    while at < s.len() {
+        if line_start {
+            line_start = false
+            code = false
+            let lead: u64 = skip_blank(s, at)
+            let stop: u64 = std.text.find_byte_in(s, at, s.len(), '\n')
+            let mark: u8 = if lead < stop { s.byte(lead) } else { ' ' }
+            let run: u64 = lead
+            while run < stop && s.byte(run) == mark { run += 1 }
+            let length: u64 = run - lead
+            let edge: bool = (mark == '`' || mark == '~') && length >= 3
+            if fence is .Some((open, least)) {
+                if edge && mark == open && length >= least && skip_blank(s, run) == stop { fence = .None }
+                at = stop
+                continue
+            }
+            if edge && (mark == '~' || std.text.find_byte_in(s, run, stop, '`') == stop) {
+                fence = .Some((mark, length))
+                at = stop
+                continue
+            }
+        }
+        let b: u8 = s.byte(at)
+        let next: u64 = at + 1
+        if b == '`' { code = !code }
+        if b == '{' && !code {
+            if read_setting(s, at, line) is .Some(found) {
+                next = found.whole.end
+                out.settings.push(found)
+            } else if read_place(s, at, known) is .Some(found) {
+                next = found.end
+                if found.old is .Some(old) { next = old.end }
+                out.places.push(found)
+            }
+        }
+        for i in at..next {
+            if s.byte(i) == '\n' {
+                line += 1
+                if i + 1 == next { line_start = true }
+            }
+        }
+        at = next
+    }
+    out
+}
+
+priv fn needs_scan(text: str) -> bool { text.contains("{") && (text.contains("set") || text.contains("place")) }
+
+// What the note has, knowing its own values as well as those from before. The values are found
+// first and wherever they are, as a text that was placed above them can look like open code.
+priv fn scan_all(text: str, before: Vec<str>) -> Scan {
+    let known: Vec<str> = before.clone()
+    let at: u64 = 0
+    while true {
+        let open: u64 = std.text.find_byte_in(text, at, text.len(), '{')
+        if open >= text.len() { break }
+        at = open + 1
+        // Not past its end, as a placed text can have a part of a setting that swallows a real one.
+        if read_setting(text, open, 0) is .Some(found) { known.push(found.value.clone()) }
+    }
+    scan(text, known)
+}
+
+priv fn blanked(text: str, found: Scan) -> str {
+    let spans: Vec<vault.util.Span> = []
+    for one in found.settings { spans.push(one.whole) }
+    for one in found.places { if one.old is .Some(old) { spans.push(old) } }
+    spans.sort_by { a, b => a.start.cmp(b.start) }
+    let out: str = std.text.with_capacity(text.len())
+    let at: u64 = 0
+    for span in spans {
+        out.push(text[at..span.start])
+        // The lines stay, for the numbers in messages.
+        for i in span.start..span.end { out.push(if text.byte(i) == '\n' { "\n" } else { " " }) }
+        at = span.end
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+/// Works out what to write after each `{place name}`. `before` are texts that were written earlier.
+pub fn place(text: str, before: Vec<str>) -> Placed {
+    let out = Placed {}
+    if !needs_scan(text) {
+        out.rest = text.clone()
+        return out
+    }
+    let found = scan_all(text, before)
+    out.rest = blanked(text, found)
+    let values: Map<str, str> = []
+    let lines: Map<str, u64> = []
+    for one in found.settings {
+        if lines.lookup(one.name) is .Some(first) {
+            out.said.push("\"${one.name}\" is already set on line $first")
+            continue
+        }
+        lines.insert(one.name.clone(), one.line)
+        values.insert(one.name.clone(), one.value.clone())
+        out.values.push(one.value.clone())
+    }
+    for one in found.places {
+        let .Some(value) = values.get_view(one.name) else {
+            out.said.push("There is no text \"${one.name}\"")
+            continue
+        }
+        if one.foreign {
+            out.said.push("The text after {place ${one.name}} was changed by hand. Delete it to get the new one")
+            continue
+        }
+        let new: str = if value.is_empty() { "" } else { "$BETWEEN$value" }
+        let range: vault.util.Span = one.old ?? vault.util.Span { start: one.end, end: one.end }
+        if text[range.start..range.end] != new { out.edits.push(vault.calc.Edit { range, text: new }) }
+    }
+    out
+}
+
+/// What to remove so that only the names are left.
+pub fn clear(text: str, before: Vec<str>) -> Placed {
+    let out = Placed {}
+    if !needs_scan(text) {
+        out.rest = text.clone()
+        return out
+    }
+    let found = scan_all(text, before)
+    out.rest = blanked(text, found)
+    for one in found.places { if one.old is .Some(old) { out.edits.push(vault.calc.Edit { range: old, text: "" }) } }
+    out
+}
+
+/// Both lists in one, from start to end. They change different parts of the note.
+pub fn merged(a: Vec<vault.calc.Edit>, b: Vec<vault.calc.Edit>) -> Vec<vault.calc.Edit> {
+    let out: Vec<vault.calc.Edit> = a.clone()
+    for edit in b { out.push(edit.clone()) }
+    out.sort_by { x, y => x.range.start.cmp(y.range.start) }
+    out
+}

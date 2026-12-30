@@ -21,6 +21,8 @@ pub struct Suggestion {
     /// The note or folder it comes from.
     pub detail: str
     pub insert: str
+    /// How many bytes of `insert` come after the cursor.
+    pub back: u64 = 0
 }
 
 /// What fits at a place in a note.
@@ -181,5 +183,5 @@ pub fn accept(text: str, s: Suggestions) -> Option<Accepted> {
     let insert: str = s.items[s.selected].insert.clone()
     let out: str = "${text[0..s.range.start]}$insert${text[s.range.end..text.len()]}"
     // After "]]." comes a variable in that note.
-    .Some(Accepted { text: out, cursor: s.range.start + insert.len(), again: insert.ends_with("]].") })
+    .Some(Accepted { text: out, cursor: s.range.start + insert.len() - s.items[s.selected].back, again: insert.ends_with("]].") })
 }

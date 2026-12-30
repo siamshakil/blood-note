@@ -27,6 +27,7 @@ priv fn tool_buttons(s: app.App) -> Vec<app.Btn> {
         out.push(app.Btn { at: none, label: "Clear results", icon: ICON_CLEAR, tip: s.tip("Clear results", "clear"), command: .Some(.ClearResults) })
         out.push(app.Btn { at: none, label: "File tree", icon: ICON_FOLDER, tip: s.tip("File tree", "tree"), command: .Some(.ToggleTree), on: s.tree_shown() })
         out.push(app.Btn { at: none, label: "Outline", icon: ICON_OUTLINE, tip: s.tip("Outline", "outline"), command: .Some(.ToggleOutline), on: s.outline_shown() })
+        out.push(app.Btn { at: none, label: "Pinned notes", icon: ICON_PINNED, tip: s.tip("Pinned notes", "pinned"), command: .Some(.TogglePinned), on: s.pinned_shown() })
     }
     out.push(app.Btn { at: none, label: "Versions of this note", icon: ICON_HISTORY, tip: s.tip("Versions", "versions"), command: .Some(.ToggleVersions), on: s.versions.is_some() })
     if wide { out.push(app.Btn { at: none, label: "Change theme", icon: ICON_THEME, tip: "Theme: ${s.theme.name()}", command: .Some(.CycleTheme) }) }

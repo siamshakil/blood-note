@@ -65,6 +65,7 @@ pub fn App.toggle_tree(mut s: app.App) {
     s.tree_open = s.hunt.open || !s.tree_open
     s.hunt.open = false
     s.outline.open = false
+    s.pinned.open = false
     s.tree.forget()
     s.look_stale = true
     if s.tree_open {

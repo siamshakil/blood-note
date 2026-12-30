@@ -31,7 +31,12 @@ pub fn App.suggest_at_cursor(mut s: app.App, i: u64) needs { std.sys.Fs } {
     let was_open = s.suggestions.is_some()
     s.suggestions = .None
     let sel = s.tabs[i].ed.selection()
-    if sel.end > sel.start || !may_suggest(mut s, i) { return }
+    if sel.end > sel.start { return }
+    let para = s.tabs[i].ed.para_at(sel.end)
+    let start = s.tabs[i].ed.para_start(para)
+    let before = s.tabs[i].ed.slice(core.TextRange { start, end: sel.end })
+    if s.suggest_tags(i, before) || s.suggest_snippets(i, before) { return }
+    if !may_suggest(mut s, i) { return }
     let docs = open_docs(mut s)
     s.finder.begin()
     s.suggestions = vault.suggest.suggest(docs.view_of(), i, s.tabs[i].ed.caret(), was_open, mut s.finder)

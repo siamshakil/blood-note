@@ -17,6 +17,13 @@ impossible, write that under the task and stop; do not guess.
 | 9 | Code block look | – | [x] |
 | 10 | Custom shortcuts | 5, 8 | [x] |
 | 11 | Release 1.2.0 | all | [x] |
+| 12 | Quicker pasting and cursor glide | – | [x] |
+| 13 | Pinned notes | – | [x] |
+| 14 | Shift+Space selects the line | – | [x] |
+| 15 | Alt+arrows move and indent lines | – | [x] |
+| 16 | Tags | – | [x] |
+| 17 | Snippets | – | [x] |
+| 18 | Text variables | – | [x] |
 
 ## Where this stands
 
@@ -238,3 +245,46 @@ the menu shows the new key and the old key does nothing.
 - [ ] Update `HOW_TO_USE.md`, `PRD.md`, and the version number where 1.1.1 is found.
 - [ ] Do the manual check of every task again on the final build.
 - [ ] Stop and ask the user before pushing, tagging or publishing.
+
+## 12. Quicker pasting and cursor glide
+
+**Files:** `app/main.blood`, `core/motion.blood`
+
+- [x] A paste is handled before the layout and the wait of the same turn. Before, a gliding cursor
+      or a long paste stopped until the next key or blink (0.44 s measured).
+- [x] The cursor glide ends in about the time that is set.
+- [ ] Late frames: not proven. Measure with the screen unlocked. The toolkit draws on the
+      low-power graphics chip, also if the screens are on the other one.
+
+**Automated tests:** how long the glide takes. The order in the main loop was measured in a timed copy.
+
+## 13. Pinned notes
+
+**Files:** new `app/pinned.blood`
+
+A panel at the left, in the place of the file tree: a filter, then pin or unpin this note, *Add…*
+(files from anywhere, not opened) and *Remove* (the selected one; the file stays), then the list.
+`Ctrl+Shift+P`, a row in the View menu and a button in the lower bar.
+
+## 14. Shift+Space selects the line
+
+**Files:** `editor/input.blood`. Pressed again, it takes the next line too.
+
+## 15. Alt+arrows
+
+**Files:** new `editor/lines.blood`. Up and down move the selected lines, right and left indent them
+by four spaces or take that away. Each press is one step of undo.
+
+## 16. Tags
+
+`#tag` is coloured, Ctrl+click searches all notes for it, and `#` suggests the tags of the open notes
+and the vault. Not in code blocks, and not a heading.
+
+## 17. Snippets
+
+`:` at the start of a word opens a list of snippets. They are kept in a file the user can edit.
+
+## 18. Text variables
+
+`{set name = "text"}`, also over several lines, and `{place name}`, after which calculating writes
+the text into the note.

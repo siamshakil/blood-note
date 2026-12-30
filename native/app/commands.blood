@@ -262,6 +262,15 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         }
         .ToggleTree => s.toggle_tree()
         .ToggleOutline => s.toggle_outline()
+        .EditSnippets => s.edit_snippets()
+        .TogglePinned => s.toggle_pinned()
+        .PinNote => s.pin_note()
+        .AddPinned => s.add_pinned()
+        .RemovePinned => s.remove_pinned()
+        .OpenPinned { path } => s.open_pinned(path)
+        .PinnedStep { down } => s.pinned_step(down)
+        .PinnedEnter => s.pinned_enter()
+        .LeavePinned => s.focus = .Some(.Editor)
         .GoToHeading { row } => s.go_to_heading(row)
         .Decimals { places } => {
             s.settings.decimals = places
@@ -407,6 +416,7 @@ pub fn App.typed_entry(mut s: app.App, entry: app.Entry, text: str) needs { edit
             s.goal_text = digits
         }
         .Hunt => s.hunt_typed(text)
+        .Pinned => s.pinned_typed(text)
         .Version | .Picture => {}
         .Length => {
             s.length_text = text.clone()

@@ -62,6 +62,16 @@ pub fn code_blocks(text: str) -> Vec<Block> {
     out
 }
 
+/// Whether a place in the text is in a code block.
+pub fn is_in_code(text: str, at: u64) -> bool {
+    let index: u64 = 0
+    for i in 0..at { if text.byte(i) == '\n' { index += 1 } }
+    for block in code_blocks(text) {
+        if block.first <= index && index <= block.last { return true }
+    }
+    false
+}
+
 priv fn scan(text: str, mut out: Vec<Line>, mut blocks: Vec<Block>) {
     let first: u64 = 0
     let open: Option<Fence> = .None

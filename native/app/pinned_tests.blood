@@ -1,0 +1,82 @@
+namespace app
+
+priv fn pin_labels(s: app.App) -> str {
+    let names: Vec<str> = []
+    for item in s.screen().base {
+        if item is .Press { button } && button.command is .Some(command) && command is .OpenPinned { path: _ } { names.push(button.text.clone()) }
+    }
+    std.text.join(names, ",")
+}
+
+test "notes are pinned, filtered, opened and removed" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "a")
+        put("/vault/Bolts.md", "b")
+        put("/other/far.md", "c")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        send(mut s, .ToggleTree)
+        key(mut s, ui.KeyIn.Char { ch: 'p' }, ui.Mods { cmd: true, shift: true })
+        assert s.pinned_shown() && !s.tree_shown() && shows(s, "No pinned notes")
+        click(mut s, "Remove from pinned notes")
+        assert s.notice == "Click a pinned note first"
+        click(mut s, "Pin this note")
+        assert pin_labels(s) == "a.md"
+        // Files from anywhere, without opening them, and none twice.
+        win.Control.answer_open(["/vault/Bolts.md", "/other/far.md", "/vault/a.md"])
+        click(mut s, "Add pinned notes")
+        assert pin_labels(s) == "a.md,Bolts.md,far.md" && s.tabs.len() == 1
+        entry(mut s, .Pinned, "bol")
+        assert pin_labels(s) == "Bolts.md"
+        send(mut s, .PinnedEnter)
+        assert text_of(s) == "b" && s.focus == .Some(.Editor)
+        assert labelled(s, "Unpin this note").is_some()
+        entry(mut s, .Pinned, "zz")
+        assert shows(s, "No match")
+        entry(mut s, .Pinned, "")
+        click(mut s, "Pinned far.md")
+        assert text_of(s) == "c"
+        // Remove is for the selected one, and leaves the file.
+        click(mut s, "Remove from pinned notes")
+        assert pin_labels(s) == "a.md,Bolts.md" && file("/other/far.md") == "c"
+        click(mut s, "Pinned a.md")
+        click(mut s, "Unpin this note")
+        assert pin_labels(s) == "Bolts.md"
+    }
+}
+
+test "pinned notes are remembered and follow a new name" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "a")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        send(mut s, .TogglePinned)
+        send(mut s, .PinNote)
+        send(mut s, .RenameActive)
+        entry(mut s, .Rename, "b")
+        send(mut s, .RenameCommit)
+        assert pin_labels(s) == "b.md"
+        let again = parse_settings(std.json.encode(s.settings))
+        assert again.pinned.len() == 1 && again.pinned[0] == "/vault/b.md"
+        // Settings of an older version have no list.
+        assert parse_settings("{\"font_size\": 20}").pinned.is_empty()
+        send(mut s, .ToggleOutline)
+        assert !s.pinned_shown() && s.outline_shown()
+        send(mut s, .TogglePinned)
+        assert s.pinned_shown() && !s.outline_shown()
+    }
+}
+
+test "the arrow keys go through a long list of pinned notes" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        for i in 0..60 { s.settings.pinned.push("/v/n$i.md") }
+        send(mut s, .TogglePinned)
+        for _ in 0..60 { send(mut s, .PinnedStep { down: true }) }
+        assert s.pinned.chosen == "/v/n59.md" && labelled(s, "Pinned n59.md").is_some()
+        s.handle(.ScrollPinned { rows: -100i64 })
+        assert labelled(s, "Pinned n0.md").is_some() && labelled(s, "Pinned n59.md").is_none()
+    }
+}

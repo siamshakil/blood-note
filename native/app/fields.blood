@@ -14,6 +14,7 @@ pub fn App.set_field(mut s: app.App, entry: app.Entry, text: str) {
         .Version => s.fields.version.set(text)
         .Picture => s.fields.picture.set(text)
         .Hunt => s.fields.hunt.set(text)
+        .Pinned => s.fields.pinned.set(text)
     }
 }
 
@@ -37,6 +38,7 @@ pub fn receive(mut s: app.App, mut inbox: Vec<app.Msg>, move msg: app.Msg) {
                 .Version => changed(mut s.fields.version, change),
                 .Picture => changed(mut s.fields.picture, change),
                 .Hunt => changed(mut s.fields.hunt, change),
+                .Pinned => changed(mut s.fields.pinned, change),
             }
             if text is .Some(t) { inbox.push(.Typed { entry, text: t.clone() }) }
         }

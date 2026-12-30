@@ -1,0 +1,59 @@
+namespace app
+
+test "a colon lists the snippets, and Enter writes one" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        s.today = "2026-12-30"
+        s.clock = "14:05"
+        typed(mut s, "at 10:30 ")
+        assert s.suggestions.is_none()
+        typed(mut s, ":")
+        assert tag_labels(s) == "date,time,now,task,meeting,table,code"
+        typed(mut s, "da")
+        assert tag_labels(s) == "date"
+        press_key(mut s, .Enter)
+        assert text_of(s) == "at 10:30 2026-12-30" && s.suggestions.is_none()
+        // The cursor goes to its place, and one undo takes the whole snippet back.
+        press_key(mut s, .Enter)
+        typed(mut s, ":table")
+        press_key(mut s, .Tab)
+        typed(mut s, "a = 1")
+        assert text_of(s).ends_with("```table\na = 1\n```")
+        hit_ctrl(mut s, 'z')
+        hit_ctrl(mut s, 'z')
+        assert text_of(s).ends_with("\n:table")
+        // Esc closes the list and leaves the text.
+        let other = start()
+        typed(mut other, ":")
+        assert other.suggestions.is_some()
+        send(mut other, .Escape)
+        assert other.suggestions.is_none() && text_of(other) == ":"
+    }
+}
+
+test "the snippets are in a file that can be edited" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        s.today = "2026-12-30"
+        send(mut s, .Show { menu: .Settings })
+        click(mut s, "Edit snippets")
+        s.settle()
+        assert file("/data/snippets.md") == vault.snippets.FIRST && text_of(s) == vault.snippets.FIRST
+        let end = s.tabs[s.active].ed.len()
+        s.tabs[s.active].ed.set_selection(end, end)
+        // Names are typed here, so no list comes up. What is not saved yet counts already.
+        typed(mut s, "\n:")
+        assert s.suggestions.is_none()
+        typed(mut s, "sign\nKind regards")
+        send(mut s, .New)
+        typed(mut s, ":si")
+        assert tag_labels(s) == "sign"
+        press_key(mut s, .Enter)
+        assert text_of(s) == "Kind regards"
+        // Without any snippet there is no list.
+        put("/data/snippets.md", "nothing here")
+        let next = start()
+        typed(mut next, ":")
+        assert next.suggestions.is_none()
+    }
+}

@@ -189,6 +189,7 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - **In the text**, `{name}` becomes `{name = value}`, and `{[[note]].name}` works the same way. Later, only the value changes. Code and math (`$...$` and `$$...$$`) are left alone.
 - **Values from other notes** are calculated from the formulas there, also through several notes. The old results are not used, and the other note is never changed. If it is open in a tab, its unsaved text counts.
 - **When:** with F9 or Ctrl+Shift+C, the button at the bottom right, or in the menu, and once when a note opens. If values change on opening, the note is marked as unsaved. The results are only saved with the note; with autosave on, that is by itself. Notes without a `table` block or a value from another note are not touched.
+- **Texts:** `{set name = "text"}`, also over several lines, and `{place name}`, after which Calc writes ` : text`. The first quote with a bracket after it ends the text. An old text is only replaced if it is known; one that was changed by hand is left alone, with a message.
 - One Calc is one undo step, and the cursor stays where it is.
 - **Errors:** with any error, nothing is written. All errors are listed with their line numbers. On opening, there is only a short notice.
 - **Not defined is 0:** this goes for a name in a formula, for `{name = 5}` and `{[[note]].name}` in the text, and for a variable without a value (`x =`). A message names those that are not defined, also when a note opens, so that a typing mistake doesn't stay hidden. A note that can't be found is still an error.
@@ -224,6 +225,9 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - With the keyboard: the arrow keys move, open and close folders, Enter opens, and Esc goes back to the text.
 - Its edge can be dragged to resize it. It is hidden in zen mode, and always off at start.
 - **Outline** (Ctrl+Shift+O, or the button at the bottom right): the headings of the active note, in the place of the file tree. It has the three sizes of 3.6, set in by their level, and the one the cursor is in is marked. A click goes to the heading.
+- **Pinned notes** (Ctrl+Shift+P, or the button at the bottom right): a list of notes from any folder, in the place of the file tree. On top are a filter and buttons to pin or unpin the active note, to add files, and to remove the selected one, which leaves its file. A note renamed in Blood Note stays pinned.
+- **Tags:** `#name` with letters, digits, `_`, `-` and `/`, not in code, and not a number alone. They are coloured in Markdown notes, suggested while typing from all notes of the vault or folder, and Ctrl+click searches for them across notes.
+- **Snippets:** `:` at the start of a word lists them. They are in `snippets.md` beside the settings, with `{date}`, `{time}` and `{cursor}`.
 
 ### 3.11 Images
 - Links to images are shown in the accent colour: `![[photo.png]]`, `[[photo.png]]` and `![label](photo.png)`. PNG, JPG, WebP, BMP and the first picture of a GIF can be shown.
@@ -273,7 +277,7 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - Folders are kept, so the links still work after unzipping. For a note in a vault, there is an empty `.obsidian` folder in it, which marks where links start.
 
 ### 3.14 Remembered between runs
-Theme, font, text size, line length, wrapping, line numbers, motion, word goal, sound, autosave, decimal places, scratchpad, changed shortcuts, and window position and size. Stored in `%APPDATA%\Blood Note`.
+Theme, font, text size, line length, wrapping, line numbers, motion, word goal, sound, autosave, decimal places, scratchpad, pinned notes, changed shortcuts, and window position and size. Stored in `%APPDATA%\Blood Note`.
 
 ## 4. Keyboard shortcuts
 
@@ -313,6 +317,10 @@ Theme, font, text size, line length, wrapping, line numbers, motion, word goal, 
 | Alt+P | Pin on top, on or off |
 | Ctrl+E | File tree on or off |
 | Ctrl+Shift+O | Outline on or off |
+| Ctrl+Shift+P | Pinned notes on or off |
+| Shift+Space | Select the line, and then the next one too |
+| Alt+Up / Alt+Down | Move the selected lines |
+| Alt+Right / Alt+Left | Indent the selected lines by four spaces, or less |
 | Alt+Z | Line wrapping on or off |
 | Ctrl+L | Line numbers on or off |
 | Ctrl+scroll | Text size |
@@ -332,6 +340,7 @@ Theme, font, text size, line length, wrapping, line numbers, motion, word goal, 
 - Markdown links are shown in full, with their address.
 - Links in code blocks are coloured and can be opened too.
 - Versions stay behind if a note is renamed or moved outside Blood Note, or saved under another name. Moving its folder in `.versions` too, under the note's new name, brings them back.
+- A `{set}` text that is changed while its note is closed, or without calculating before closing, leaves the old placed text for the user to delete.
 - Merging works by whole lines, so two changes in one paragraph are a conflict.
 - Blood Note 1.1.1 does not update the open version when it saves. Use only 1.2.0 or later with notes that have versions.
 - The program is not digitally signed, so Windows may show a warning on other computers.
@@ -377,16 +386,17 @@ blood build app.main -o out/BloodNote.exe
 Copy-Item tools/ripgrep/* out/
 ```
 
-Version 1.2.0 has 323 tests.
+Version 1.2.0 had 323 tests. There are 344 now.
 
 ## 8. Future ideas
 
-Nothing is planned at the moment.
+Several cursors at once.
 
 ## 9. Version history
 
 | Version | Date | What changed |
 |---|---|---|
+| Next | | **Pinned notes**, **tags**, **snippets**, **text variables**, selecting, moving and indenting lines with the keyboard, and quicker pasting |
 | 1.2.0 | 2026-12-30 | **Versions** are branches that saving writes to, and can be merged and detached. **Outline**, **scratchpad**, **own shortcuts**, decimal places, boxes for code blocks, swapping panes, web and Markdown links, and more buttons |
 | 1.1.1 | 2026-12-29 | **Search across notes** by name and text (Ctrl+Shift+F), **headings and separating lines** in Markdown notes, and **autosave**, which is off at first |
 | 1.1.0 | 2026-12-29 | Pin on top, golden Calc results and an outline around the page in Sanguine. Ctrl+F also closes the search |

@@ -35,6 +35,7 @@ pub fn App.toggle_outline(mut s: app.App) {
     }
     s.outline.open = s.hunt.open || !s.outline.open
     s.hunt.open = false
+    s.pinned.open = false
     s.tree_open = false
     s.in_tree = false
     s.outline.first = 0

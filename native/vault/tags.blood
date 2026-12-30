@@ -1,0 +1,125 @@
+/// `#tags` in a text: letters, digits, `_`, `-` and `/` right after a `#` that starts a word. A
+/// number alone, such as `#12`, is no tag, nor is anything in code.
+namespace vault.tags
+
+priv fn is_tag_char(c: u32) -> bool { c == '-' || c == '/' || vault.util.is_word(c) }
+
+// Where the tag that starts at `at` ends, or `at` if none starts there.
+priv fn end_of(line: str, at: u64) -> u64 {
+    if at >= line.len() || line.byte(at) != '#' { return at }
+    if at > 0 && !vault.util.is_space(vault.util.char_at(line, vault.util.prev_start(line, at))) { return at }
+    let end: u64 = at + 1
+    let named: bool = false
+    while end < line.len() {
+        let c: u32 = vault.util.char_at(line, end)
+        if !is_tag_char(c) { break }
+        if !(c >= '0' && c <= '9') && c != '-' && c != '/' && c != '_' { named = true }
+        end += vault.util.char_len(line, end)
+    }
+    if named { end } else { at }
+}
+
+// The tags of one line, counted from `offset`.
+priv fn add_line(line: str, offset: u64, mut out: Vec<vault.util.Span>) {
+    let at: u64 = 0
+    // Between backticks is code.
+    let code: bool = false
+    while at < line.len() {
+        let b: u8 = line.byte(at)
+        if b == '`' { code = !code }
+        if b == '#' && !code {
+            let end: u64 = end_of(line, at)
+            if end > at {
+                out.push(vault.util.Span { start: offset + at, end: offset + end })
+                at = end
+                continue
+            }
+        }
+        at += 1
+    }
+}
+
+/// All tags in a text, with their `#`, from the top.
+pub fn find(text: str) -> Vec<vault.util.Span> {
+    let out: Vec<vault.util.Span> = []
+    if !text.contains("#") { return out }
+    let blocks = vault.headings.code_blocks(text)
+    let b: u64 = 0
+    let index: u64 = 0
+    let start: u64 = 0
+    while start <= text.len() {
+        let end: u64 = std.text.find_byte_in(text, start, text.len(), '\n')
+        while b < blocks.len() && blocks[b].last < index { b += 1 }
+        let in_code: bool = b < blocks.len() && blocks[b].first <= index
+        if !in_code && std.text.find_byte_in(text, start, end, '#') < end {
+            add_line(text[start..end].clone(), start, mut out)
+        }
+        index += 1
+        start = end + 1
+    }
+    out
+}
+
+/// The tag at a place in a text, with its `#`.
+pub fn tag_at(text: str, at: u64) -> Option<str> {
+    if at >= text.len() { return .None }
+    let start: u64 = at
+    while start > 0 && text.byte(start - 1) != '\n' { start -= 1 }
+    let line: str = text[start..std.text.find_byte_in(text, at, text.len(), '\n')].clone()
+    let found: Vec<vault.util.Span> = []
+    add_line(line, start, mut found)
+    for tag in found {
+        if at >= tag.start && at < tag.end && !vault.headings.is_in_code(text, at) { return .Some(text[tag.start..tag.end].clone()) }
+    }
+    .None
+}
+
+/// Where the `#` of the tag is that is being typed at the end of this part of a line. A `#` alone
+/// may still become a heading.
+pub fn typed_at(before: str) -> Option<u64> {
+    let at: u64 = before.len()
+    while at > 0 {
+        let from: u64 = vault.util.prev_start(before, at)
+        if !is_tag_char(vault.util.char_at(before, from)) { break }
+        at = from
+    }
+    if at == before.len() || at == 0 || before.byte(at - 1) != '#' { return .None }
+    let start: u64 = at - 1
+    if start > 0 && !vault.util.is_space(vault.util.char_at(before, vault.util.prev_start(before, start))) { return .None }
+    let marks: u64 = 0
+    for i in 0..start { if before.byte(i) == '`' { marks += 1 } }
+    if marks % 2 == 1 { .None } else { .Some(start) }
+}
+
+/// What fits a tag that is being typed at `at`, with its `#` at `start`: the tags of this text and
+/// `known` ones, those that start with it first.
+pub fn suggest(doc: u64, text: str, start: u64, at: u64, known: [str]) -> Option<vault.suggest.Suggestions> {
+    if vault.headings.is_in_code(text, at) { return .None }
+    let end: u64 = at
+    while end < text.len() && is_tag_char(vault.util.char_at(text, end)) { end += vault.util.char_len(text, end) }
+    let wanted: str = std.text.lower(text[start + 1..at]).clone()
+    let names: Vec<str> = []
+    let seen: Set<str> = []
+    for tag in find(text) {
+        // Not the one being typed.
+        if tag.start != start { names.push(text[tag.start..tag.end].clone()) }
+    }
+    for tag in known { names.push(tag.clone()) }
+    let first: Vec<str> = []
+    let later: Vec<str> = []
+    for name in names {
+        let low: str = std.text.lower(name).clone()
+        if !low.contains(wanted) || !seen.insert(low.clone()) { continue }
+        if low[1..low.len()].starts_with(wanted) { first.push(name.clone()) } else { later.push(name.clone()) }
+    }
+    first.sort()
+    later.sort()
+    for name in later { first.push(name.clone()) }
+    let items: Vec<vault.suggest.Suggestion> = []
+    for name in first {
+        if items.len() == 8 { break }
+        items.push(vault.suggest.Suggestion { label: name.clone(), detail: "", insert: name.clone() })
+    }
+    if items.is_empty() || items.len() == 1 && items[0].insert == text[start..end] { return .None }
+    .Some(vault.suggest.Suggestions { doc, range: vault.util.Span { start, end }, items })
+}

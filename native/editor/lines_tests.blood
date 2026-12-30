@@ -1,0 +1,75 @@
+namespace editor
+
+priv fn tap(mut ed: editor.Editor, k: ui.KeyIn, mods: ui.Mods) needs { editor.Measure } {
+    assert wants(k, mods)
+    let _ = ed.handle(.Key { key: k, mods, time_ns: 1000000000 })
+}
+
+test "Shift+Space selects the line, then the next one too" {
+    provide { editor.Measure.Fixed } {
+        let ed = Editor.new("one\ntwo words\n\nend")
+        ed.resize(400.0, 200.0)
+        ed.set_selection(6, 6)
+        tap(mut ed, .Space, ui.Mods { shift: true })
+        assert ed.slice(ed.selection()) == "two words" && ed.text() == "one\ntwo words\n\nend"
+        tap(mut ed, .Space, ui.Mods { shift: true })
+        assert ed.slice(ed.selection()) == "two words\n"
+        tap(mut ed, .Space, ui.Mods { shift: true })
+        tap(mut ed, .Space, ui.Mods { shift: true })
+        assert ed.slice(ed.selection()) == "two words\n\nend"
+        tap(mut ed, .Space, ui.Mods {})
+        assert ed.text() == "one\n "
+    }
+}
+
+test "Alt with up and down moves the selected lines" {
+    provide { editor.Measure.Fixed } {
+        let alt = ui.Mods { opt: true }
+        let ed = Editor.new("one\ntwo\nthree\nfour")
+        ed.resize(400.0, 200.0)
+        ed.set_selection(5, 5)
+        tap(mut ed, .Down, alt)
+        assert ed.text() == "one\nthree\ntwo\nfour" && ed.caret() == 11
+        // Two lines, though the second is only partly selected, up to the start and no further.
+        ed.set_selection(5, 12)
+        tap(mut ed, .Up, alt)
+        assert ed.text() == "three\ntwo\none\nfour" && ed.slice(ed.selection()) == "hree\ntw"
+        tap(mut ed, .Up, alt)
+        assert ed.text() == "three\ntwo\none\nfour"
+        for _ in 0..5 { tap(mut ed, .Down, alt) }
+        assert ed.text() == "one\nfour\nthree\ntwo" && ed.slice(ed.selection()) == "hree\ntw"
+        // Each move is one step back.
+        assert ed.undo() && ed.text() == "one\nthree\ntwo\nfour"
+        // A line below an empty one, and other scripts.
+        let other = Editor.new("বাংলা\n\nend")
+        other.resize(400.0, 200.0)
+        other.set_selection(0, 0)
+        tap(mut other, .Down, alt)
+        tap(mut other, .Down, alt)
+        assert other.text() == "\nend\nবাংলা" && other.caret() == 5
+    }
+}
+
+test "Alt with left and right indents the selected lines" {
+    provide { editor.Measure.Fixed } {
+        let alt = ui.Mods { opt: true }
+        let ed = Editor.new("one\n\n  two\n\tthree")
+        ed.resize(400.0, 200.0)
+        ed.set_selection(2, 2)
+        tap(mut ed, .Right, alt)
+        assert ed.text() == "    one\n\n  two\n\tthree" && ed.caret() == 6
+        tap(mut ed, .Left, alt)
+        tap(mut ed, .Left, alt)
+        assert ed.text() == "one\n\n  two\n\tthree" && ed.caret() == 2
+        ed.set_selection(0, ed.len())
+        tap(mut ed, .Right, alt)
+        assert ed.text() == "    one\n\n      two\n    \tthree" && ed.selection().start == 0 && ed.selection().end == ed.len()
+        tap(mut ed, .Left, alt)
+        assert ed.text() == "one\n\n  two\n\tthree"
+        tap(mut ed, .Left, alt)
+        assert ed.text() == "one\n\ntwo\nthree" && ed.slice(ed.selection()) == ed.text()
+        assert ed.undo() && ed.text() == "one\n\n  two\n\tthree"
+        // With other keys, Alt stays with the shortcuts.
+        assert !wants(.Up, ui.Mods { opt: true, shift: true }) && !wants(.Char { ch: 'v' }, alt)
+    }
+}
