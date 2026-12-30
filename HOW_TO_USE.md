@@ -1,6 +1,6 @@
 # How to use Blood Note
 
-User manual for version 1.2.0.
+User manual for version 1.3.0.
 
 Everything Blood Note can do, and how to do it. For a short overview, see the [README](README.md). The exact rules are in the [product document](PRD.md).
 
@@ -73,6 +73,8 @@ From then on, it opens at every start, and it always saves itself, also with aut
 - **Select a line:** Shift+Space. Again takes the next line too.
 - **Move lines:** Alt+Up and Alt+Down, for the line of the cursor or all selected lines.
 - **Indent lines:** Alt+Right adds four spaces, Alt+Left takes them away.
+- **Brackets and quotes:** `(`, `[`, `{`, `"` and a backtick also write the closing one. Type the closing one yourself and the cursor only goes past it. Backspace between the two removes both. Before a word, only the one you type is written.
+- **Enclose:** select text and type one of these signs to put it around the text. It stays selected, so `[` twice gives `[[text]]`.
 - **Today's date:** Ctrl+; writes it at the cursor, such as `2026-12-29`.
 
 ## Outline
@@ -147,6 +149,7 @@ Click the tomato for 25 minutes of writing. When they are over, a 🍅 is added 
 ## Two notes at once
 
 - Alt+V puts two notes side by side, Alt+H one below the other. The same key closes the split view.
+- Ctrl+click on a note in the file tree, the pinned notes or the search results opens it at the right of the note you are in. The next one takes its place. An open versions list or image closes for it.
 - Click a pane to write in it. Word count, search, saving and Log time follow that pane.
 - Click a tab to show that note in the active pane.
 - The button with two arrows, at the bottom right, swaps the two notes.
@@ -232,7 +235,8 @@ The plate is {width = 120} x {length = 240} mm, so {area = 28800} mm2.
 | Constant | `pi` |
 
 - **Without a table:** `{set thk = 8}` defines a value in the middle of your text. Formulas work too: `{set area = thk * 20}`.
-- **Text instead of a number:** `{set FN_1 = "any text"}`, also over several lines. Write `{place FN_1}` where you want it, and F9 writes the text after it: `{place FN_1} : any text`. Change the text and press F9, and it is replaced everywhere in the note. If you change what was written by hand, or change the `{set}` without pressing F9 before you close the note, Blood Note can't tell where the old text ends. It then leaves it alone and tells you; delete the old text and press F9.
+- **From a word:** select it and press Alt+S. `width` becomes `{set width = }`, with the cursor where the value goes.
+- **Text instead of a number:** `{set FN_1 = "any text"}`, also over several lines. Write `{place FN_1}` where you want it, and F9 writes the text after it: `{place FN_1} : any text`. Change the text and press F9, and it is replaced everywhere in the note. If you change what was written by hand, or change the `{set}` without pressing F9 before you close the note, Blood Note can't tell where the old text ends. It then leaves it alone and tells you; delete the old text and press F9. After `{`, your texts are in the list of suggestions, and choosing one writes `{place FN_1}`.
 - **From another note:** `[[motor-plate]].thickness` in a formula, or `{[[motor-plate]].thickness}` in the text.
 - **Units** aren't calculated. Put them in the name, such as `thk_mm`.
 - **Names that aren't defined** count as 0, and a message tells you which ones they are.
@@ -334,11 +338,12 @@ These are the usual ones. New version, Clear results, Swap panes and Open scratc
 | F5 / Shift+F5 | Start or pause / reset the timer |
 | Ctrl+P | Log time |
 | Ctrl+; | Today's date |
+| Alt+S | Selected word to `{set word = }` |
 | Ctrl+F or Ctrl+H | Find and replace |
 | Ctrl+Shift+F | Search all notes |
 | F3 / Shift+F3 | Next / previous match |
 | F9 or Ctrl+Shift+C | Calculate the note |
-| Ctrl+click | Open a linked note, image or web page. In the versions list, pick several |
+| Ctrl+click | Open a linked note, image or web page. In a list of notes, open at the right. In the versions list, pick several |
 | Ctrl+E | File tree |
 | Ctrl+Shift+O | Outline |
 | Ctrl+Shift+P | Pinned notes |

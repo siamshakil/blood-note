@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | 1.2.0 |
+| Version | 1.3.0 |
 | Date | 2026-12-30 |
 | Platform | Windows 10/11, 64-bit, processor with AVX2 (tested on Windows 11) |
 | Program files | `BloodNote.exe`, and `rg.exe` beside it for searching all notes. No installer |
@@ -36,6 +36,7 @@ A note can be worked on with what belongs to it: images are shown next to the te
 - **Count down** from a set time. When it is over, the app shows "Time's up!", flashes the taskbar button and plays a sound. The sound can be turned off.
 - **Count up** from zero, until stopped or until a set time. A set time ends the same way as a countdown.
 - Set times go up to 10 hours, with presets of 20, 40 and 60 minutes. The length can be typed, such as `27s`, `5m`, `1m 30s` or `1:30`. A number on its own is in minutes.
+- **Pairs:** `(`, `[`, `{`, `"` and a backtick are written with their closing sign if a space, a closing sign or nothing comes next; quotes and backticks not after a word or another one. A closing sign that was added is gone past when it is typed, and Backspace between the two removes both. Typed over a selection, they go around it, and it stays selected.
 - **Date** (Ctrl+;) writes today's date at the cursor as `yyyy-mm-dd`, or over what is selected.
 - **Log time** (Ctrl+P) adds the timer's current time, such as `[00:12:34]`, on a new line at the end of the text. It is one undo step, and logged times are not counted as words.
   - From the second log on, it adds the time since the last one in that document: `[00:02:00] +1m 30s`. Pauses don't count. Each start of the timer from zero begins afresh.
@@ -54,6 +55,7 @@ A note can be worked on with what belongs to it: images are shown next to the te
 - **Speed:** words per minute while the timer runs, after the first ten seconds. Deleted words are subtracted, and words pasted while the timer runs count too. In a narrow window, it is only in the details.
 
 ### 3.3 Split view
+- Ctrl+click on a note in the file tree, the pinned notes or the search results opens it at the right. The note at the left stays, and the one at the right is replaced. The side pane closes.
 - Shows two documents at once, such as an outline next to a draft, side by side or stacked. Turned on in the menu under View or with a shortcut, and off the same way.
 - The other pane shows the next tab. If there is only one tab, it gets a new document.
 - **Swap panes**, with a button at the bottom right or in the menu under View, exchanges the two notes. The one being written in stays active.
@@ -145,7 +147,7 @@ A note can be worked on with what belongs to it: images are shown next to the te
 
 - Font picker with search, listing every installed font. Applies to all tabs.
 - Text size from 10 to 72, in the Appearance window or with Ctrl+scroll.
-- **Menu:** files and tools are in the menu itself. The file tree, split view, full screen and zen mode are under View, and Appearance, Motion, Shortcuts, Autosave, Decimal places and the scratchpad are under Settings.
+- **Menu:** files and tools are in the menu itself. View and Settings open when the mouse rests on them for 0.2 s, or with a click. The file tree, split view, full screen and zen mode are under View, and Appearance, Motion, Shortcuts, Autosave, Decimal places and the scratchpad are under Settings.
 - **Motion window**, in the menu under Settings: distance, duration, soft start and soft stop of scrolling, with a curve of the speed, and the cursor's glide time (0 turns it off). The text can be scrolled while it is open, to try the settings.
 - Theme, text size, line length, wrapping, line numbers and font are together in the Appearance window, in the menu under Settings.
 - Full screen, which hides the title bar.
@@ -190,6 +192,7 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - **Values from other notes** are calculated from the formulas there, also through several notes. The old results are not used, and the other note is never changed. If it is open in a tab, its unsaved text counts.
 - **When:** with F9 or Ctrl+Shift+C, the button at the bottom right, or in the menu, and once when a note opens. If values change on opening, the note is marked as unsaved. The results are only saved with the note; with autosave on, that is by itself. Notes without a `table` block or a value from another note are not touched.
 - **Texts:** `{set name = "text"}`, also over several lines, and `{place name}`, after which Calc writes ` : text`. The first quote with a bracket after it ends the text. An old text is only replaced if it is known; one that was changed by hand is left alone, with a message.
+- **Alt+S** makes the selected word a name: `{set word = }`. Names with spaces, quotes, brackets or `=` are refused. Texts are suggested after `{`, as `{place name}`, and after `{place `.
 - One Calc is one undo step, and the cursor stays where it is.
 - **Errors:** with any error, nothing is written. All errors are listed with their line numbers. On opening, there is only a short notice.
 - **Not defined is 0:** this goes for a name in a formula, for `{name = 5}` and `{[[note]].name}` in the text, and for a variable without a value (`x =`). A message names those that are not defined, also when a note opens, so that a typing mistake doesn't stay hidden. A note that can't be found is still an error.
@@ -308,10 +311,11 @@ Theme, font, text size, line length, wrapping, line numbers, motion, word goal, 
 | Ctrl+P | Log time |
 | Ctrl+V | Paste text or an image |
 | Ctrl+; | Today's date at the cursor |
+| Alt+S | Selected word to `{set word = }` |
 | F6 | Versions of the note, on or off |
 | F8 / Shift+F8 | Next / previous change compared with a version |
 | F9 or Ctrl+Shift+C | Calculate the note |
-| Ctrl+click | Open the note, image or web page a link leads to, or pick several versions |
+| Ctrl+click | Open the note, image or web page a link leads to, a note of a list at the right, or pick several versions |
 | Alt+V | Split view side by side, on or off |
 | Alt+H | Split view stacked, on or off |
 | Alt+P | Pin on top, on or off |
@@ -386,17 +390,17 @@ blood build app.main -o out/BloodNote.exe
 Copy-Item tools/ripgrep/* out/
 ```
 
-Version 1.2.0 had 323 tests. There are 346 now.
+Version 1.2.0 had 323 tests. Version 1.3.0 has 354.
 
 ## 8. Future ideas
 
-Several cursors at once.
+Several cursors at once (paused). A preview of what a search found, and a smaller text size in the versions pane, are being thought about.
 
 ## 9. Version history
 
 | Version | Date | What changed |
 |---|---|---|
-| Next | | **Pinned notes**, **tags**, **snippets**, **text variables**, selecting, moving and indenting lines with the keyboard, and quicker pasting |
+| 1.3.0 | not released | **Pinned notes**, **tags**, **snippets**, **text variables**, selecting, moving and indenting lines with the keyboard, brackets and quotes in pairs, enclosing a selection, Ctrl+click to open a note at the right, submenus that open by resting on them, and quicker pasting |
 | 1.2.0 | 2026-12-30 | **Versions** are branches that saving writes to, and can be merged and detached. **Outline**, **scratchpad**, **own shortcuts**, decimal places, boxes for code blocks, swapping panes, web and Markdown links, and more buttons |
 | 1.1.1 | 2026-12-29 | **Search across notes** by name and text (Ctrl+Shift+F), **headings and separating lines** in Markdown notes, and **autosave**, which is off at first |
 | 1.1.0 | 2026-12-29 | Pin on top, golden Calc results and an outline around the page in Sanguine. Ctrl+F also closes the search |

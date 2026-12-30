@@ -24,6 +24,11 @@ impossible, write that under the task and stop; do not guess.
 | 16 | Tags | – | [x] |
 | 17 | Snippets | – | [x] |
 | 18 | Text variables | – | [x] |
+| 19 | Texts in the suggestions after `{` | 18 | [x] |
+| 20 | Brackets and quotes in pairs, also around a selection | – | [x] |
+| 21 | Alt+S: word to `{set word = }` | – | [x] |
+| 22 | Ctrl+click in a list opens a note at the right | – | [x] |
+| 23 | View and Settings open by resting on them | – | [x] |
 
 ## Where this stands
 
@@ -34,6 +39,11 @@ panes, the scratchpad at the start, 2 decimals, code blocks in all six themes, t
 choosing shortcuts, a window 500 px wide, and scrolling a code block of 5000 lines (25 ms at worst).
 
 1.2.0 was released on 2026-12-30, and the user guide, README and PRD are up to date with it.
+
+1.3.0 (tasks 12 to 23) is built and not released. All 354 tests pass. Seen in the real window:
+texts suggested after `{`, pairs, View opening by resting on it, and Ctrl+click on a pinned note.
+Alt+S, enclosing a selection, and Ctrl+click in the file tree and the search are only tested automatically.
+Waiting for the user: a preview of search results, and a smaller text size in the versions pane.
 
 The user has tried Ctrl+click on versions with a real mouse, and it works. Nothing is open.
 
