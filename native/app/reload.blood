@@ -1,0 +1,162 @@
+namespace app
+
+// Changes that other programs, such as an AI agent, make to an open file. They come into the
+// note by themselves. Text that is not saved is never lost: it is joined with what came, and if
+// both changed the same lines, nothing happens until the user has chosen.
+
+/// How often the files are looked at.
+pub const LOOK_NS: u64 = 500000000
+/// How often if looking takes long, such as on a slow network drive.
+pub const LOOK_SLOW_NS: u64 = 10000000000
+const SLOW_NS: u64 = 20000000
+
+/// What is known about the file of one tab.
+pub struct Watch {
+    /// The size and time of the file when it was last dealt with.
+    pub seen: str = ""
+    /// The same from the last look. A file is only read once it has stopped changing.
+    pub before: str = ""
+    /// Both changed the same lines, and the user has not chosen yet.
+    pub clash: bool = false
+}
+
+priv fn mark_of(path: str) -> str needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+        return "${st.len} ${st.modified.ns} ${st.inode}"
+    } catch {
+        // Gone or out of reach for now. Saving says so.
+        std.sys.IoError { .. } => {}
+    }
+    ""
+}
+
+/// Looks for changes by other programs, if it is time. True if something on screen changed.
+pub fn App.look_outside(mut s: app.App) -> bool needs { std.sys.Fs, std.sys.Clock, editor.Measure } {
+    if s.now_ns < s.look_at || s.dialog.is_some() { return false }
+    let started = std.sys.Clock.now()
+    let changed = false
+    for i in 0..s.tabs.len() {
+        let .Some(found) = s.tabs[i].doc.path else { continue }
+        let now = mark_of(found)
+        if now.is_empty() { continue }
+        if now == s.tabs[i].watch.seen && !(s.tabs[i].watch.clash && !s.tabs[i].dirty()) { continue }
+        if now != s.tabs[i].watch.before {
+            s.tabs[i].watch.before = now.clone()
+            continue
+        }
+        if s.take_outside(i, now) { changed = true }
+    }
+    let took = std.sys.Clock.now() - started
+    s.look_at = s.now_ns + if took > SLOW_NS && !changed { LOOK_SLOW_NS } else { LOOK_NS }
+    changed
+}
+
+// Deals with one file that may have changed. True if something on screen changed.
+priv fn App.take_outside(mut s: app.App, i: u64, now: str) -> bool needs { std.sys.Fs, std.sys.Clock, editor.Measure } {
+    s.sync(i)
+    let name = s.tabs[i].doc.name()
+    match move s.tabs[i].doc.outside() {
+        // Locked or not text: again at the next look.
+        .Later => return false,
+        .Same => {
+            s.tabs[i].watch.seen = now.clone()
+            s.tabs[i].watch.clash = false
+            return false
+        }
+        .Changed { outside } => {
+            let unsaved = s.tabs[i].doc.is_dirty()
+            s.tabs[i].watch.seen = now.clone()
+            let .Some(text) = s.tabs[i].doc.joined(outside) else {
+                s.tabs[i].watch.clash = true
+                s.tabs[i].auto.held = true
+                s.tell_outside("$name was changed in the same lines by another program. Ctrl+S to choose")
+                return true
+            }
+            let visible = s.tabs[i].doc.text != text
+            s.bring_in(i, text, outside)
+            if !visible { return true }
+            if unsaved {
+                s.tell_outside("Changes by another program were added to $name")
+            } else {
+                s.tell_outside("$name was changed by another program. Ctrl+Z takes it back")
+            }
+            return true
+        }
+    }
+}
+
+// Makes the note `text`, as one step of undo, with the cursor and the page where they were.
+priv fn App.bring_in(mut s: app.App, i: u64, text: str, outside: core.document.Outside) needs { std.sys.Fs, std.sys.Clock, editor.Measure } {
+    let old: str = s.tabs[i].doc.text.clone()
+    if old != text {
+        let top = s.tabs[i].ed.top_offset()
+        let edits: Vec<vault.calc.Edit> = []
+        for change in core.diff.Diff.new(old, text).changes {
+            edits.push(vault.calc.Edit {
+                range: vault.util.Span { start: change.old.start, end: change.old.end },
+                text: text[change.new.start..change.new.end].clone(),
+            })
+        }
+        s.apply_edits(i, edits.view_of())
+        if s.tabs[i].doc.text != text {
+            // The edits did not add up, so in one piece.
+            s.tabs[i].ed.set_text(text)
+            s.sync_quiet(i)
+        }
+        if top > 0 {
+            let to = s.tabs[i].ed.floor(std.num.min(vault.calc.moved(top, edits.view_of()), s.tabs[i].ed.len()))
+            s.tabs[i].ed.scroll_to_top_offset(to)
+        }
+    }
+    s.tabs[i].doc.accept(outside)
+    s.tabs[i].auto = app.Auto {}
+    s.tabs[i].watch.clash = false
+    s.changes += 1
+    // Unsaved text goes to the version when it is saved.
+    if !s.tabs[i].doc.is_dirty() && s.keep_version(i) is .Err(e) {
+        s.notify("The change is in the note, but not in its version: $e")
+    }
+}
+
+/// Replaces unsaved text by what is in the file, as the user chose. False if it can't be read.
+pub fn App.load_outside(mut s: app.App, i: u64) -> bool needs { std.sys.Fs, std.sys.Clock, editor.Measure } {
+    s.sync(i)
+    match move s.tabs[i].doc.outside() {
+        .Changed { outside } => {
+            let text: str = outside.text.clone()
+            s.bring_in(i, text, outside)
+            return true
+        }
+        .Same | .Later => {}
+    }
+    s.dialog = .Some(.Error { message: "${s.tabs[i].doc.name()} can't be read at the moment. Your text is still here." })
+    false
+}
+
+// Says it now, or when the user is back in the window.
+priv fn App.tell_outside(mut s: app.App, text: str) {
+    if s.window_active {
+        s.notify(text)
+    } else {
+        s.told.push(text.clone())
+    }
+}
+
+/// Says what happened to the notes while the user was in another window.
+pub fn App.tell_back(mut s: app.App) {
+    let told = std.mem.take(mut s.told)
+    if told.len() == 0 { return }
+    if told.len() == 1 {
+        s.notify(told[0])
+        return
+    }
+    // What waits for the user comes first.
+    for text in told {
+        if text.ends_with("to choose") {
+            s.notify(text)
+            return
+        }
+    }
+    s.notify("Other programs changed your open notes ${told.len()} times while you were away")
+}

@@ -23,6 +23,9 @@ pub struct Document {
     priv dirty: bool
     // Fingerprint of the file when we last read or wrote it.
     priv disk: Option<u64>
+    // Whether `saved_text` is what the file held at `disk`. Not so after a crash if the file
+    // was changed in between: then there is nothing to merge from.
+    priv based: bool
     // Goes up with every change, to see cheaply whether there was one.
     priv revision: u64
     // Made once there is something for it, as compiling is too slow for every key.
@@ -61,6 +64,7 @@ pub fn Document.untitled(id: u64, number: u64) -> Document {
         words: 0,
         dirty: false,
         disk: .None,
+        based: true,
         revision: 0,
         counter: .None,
     }
@@ -135,7 +139,64 @@ pub fn Document.save_with(mut d: Document, path: str, replace: |str, str| -> boo
     d.disk = .Some(fingerprint(bytes.view_of()))
     d.path = .Some(path.clone())
     d.saved_text = d.text.clone()
+    d.based = true
     d.dirty = false
+}
+
+/// What another program left in the file.
+pub struct Outside {
+    pub text: str
+    priv crlf: bool
+    priv bom: bool
+    priv disk: u64
+}
+
+/// What became of the file since we last read or wrote it.
+pub enum Look {
+    Same
+    /// It is gone, locked or not text, which may pass.
+    Later
+    Changed { outside: Outside }
+}
+
+/// Looks whether another program changed the file, and what is in it now.
+pub fn Document.outside(d: Document) -> Look needs { std.sys.Fs } {
+    let .Some(path) = d.path else { return .Same }
+    let .Some(before) = d.disk else { return .Same }
+    try {
+        // Read once, so that the text and its fingerprint belong together.
+        let bytes = read_bytes(path)?
+        let disk = fingerprint(bytes.view_of())
+        if disk == before { return .Same }
+        let decoded = decode(bytes)?
+        return .Changed { outside: Outside { text: decoded.text.clone(), crlf: decoded.crlf, bom: decoded.bom, disk } }
+    } catch {
+        // Saving reports its own errors.
+        Error { .. } => {}
+    }
+    .Later
+}
+
+/// The text with both the unsaved changes and those of the other program. None if both changed
+/// the same lines, or if it is not known what the file was before.
+pub fn Document.joined(d: Document, outside: Outside) -> Option<str> {
+    if !d.dirty { return .Some(outside.text.clone()) }
+    if !d.based { return .None }
+    let merged = core.merge.three_way(d.saved_text, d.text, outside.text, "", "")
+    if merged.conflicts > 0 { return .None }
+    .Some(merged.text.clone())
+}
+
+/// Takes what the other program wrote as the saved text. `text` stays as it is.
+pub fn Document.accept(mut d: Document, outside: Outside) {
+    d.saved_text = outside.text.clone()
+    d.crlf = outside.crlf
+    d.bom = outside.bom
+    d.disk = .Some(outside.disk)
+    d.based = true
+    d.dirty = d.text != d.saved_text
+    // The recovery copy has the fingerprint too.
+    d.revision += 1
 }
 
 /// Brings back text from a recovery copy.
@@ -156,6 +217,7 @@ pub fn Document.recovered(id: u64, number: u64, unsaved: core.recovery.Unsaved) 
         }
     } else {
         // If the file has changed since the crash, saving will ask.
+        doc.based = doc.disk == unsaved.disk
         doc.disk = unsaved.disk
     }
     doc.text = unsaved.text.clone()

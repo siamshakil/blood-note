@@ -209,6 +209,8 @@ pub fn App.tick(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop, editor.
             changed = true
         }
     }
+    // First, so that autosave does not stop for a change that can be taken in.
+    if s.look_outside() { changed = true }
     if s.autosave() { changed = true }
     if s.hunt_tick() { changed = true }
     if s.rest_on_menu() { changed = true }

@@ -172,8 +172,12 @@ pub fn App.answer(mut s: app.App, answer: app.Answer) needs { std.sys.Fs, win.De
             if done { s.close_tab(id) }
         }
         .Changed { id, after } => {
-            let how: app.How = if answer == .SaveAs { .ChoosePath } else { .Overwrite }
-            if s.index_of(id) is .Some(i) && s.save(i, how, after) {
+            let done = false
+            if s.index_of(id) is .Some(i) {
+                let how: app.How = if answer == .SaveAs { .ChoosePath } else { .Overwrite }
+                done = if answer == .Load { s.load_outside(i) } else { s.save(i, how, after) }
+            }
+            if done {
                 match after {
                     .Stay => {}
                     .CloseTab => s.close_tab(id)

@@ -20,6 +20,8 @@ pub fn App.watch_pointer(mut s: app.App) -> bool needs { win.Desktop, std.sys.Fs
             s.request_picture(path)
         }
         s.autosave_reminder()
+        s.look_at = 0
+        s.tell_back()
     }
     if !at.active && s.window_active { s.autosave_all() }
     s.window_active = at.active

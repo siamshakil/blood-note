@@ -386,6 +386,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
             if h.s.hunt.due > 0 { until = std.num.min(until, h.s.hunt.due) }
             if recovery_due { until = std.num.min(until, w.recovery_at) }
             if h.s.autosave_due() is .Some(at) { until = std.num.min(until, at) }
+            if h.s.dialog.is_none() { until = std.num.min(until, std.num.max(h.s.look_at, h.s.now_ns + 1000000)) }
             for i in 0..h.s.tabs.len() {
                 if h.s.tabs[i].behind { until = std.num.min(until, h.s.tabs[i].due) }
             }

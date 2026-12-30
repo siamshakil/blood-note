@@ -343,7 +343,7 @@ priv fn question(s: app.App, dialog: app.Dialog) -> Ask {
         .DeleteVersion { id } => Ask { title: "Delete this version?", message: "${s.version_name(id)} is deleted for good. The note and other versions stay as they are.", buttons: ["Delete", "Cancel"], answers: [.Discard, .Cancel] },
         // These three have dialogs of their own.
         .Zip | .NameVersion | .NameImage => Ask { title: "", message: "", buttons: [], answers: [] },
-        .Changed { id, after: _ } => Ask { title: "The file has changed", message: "Another program changed ${tab_name(s, id)} after you opened it. Overwriting it loses those changes.", buttons: ["Save as…", "Overwrite", "Cancel"], answers: [.SaveAs, .Save, .Cancel] },
+        .Changed { id, after: _ } => Ask { title: "The file has changed", message: "Another program changed ${tab_name(s, id)} after you opened it. Overwrite loses those changes. Load file loses your unsaved ones.", buttons: ["Save as…", "Overwrite", "Load file", "Cancel"], answers: [.SaveAs, .Save, .Load, .Cancel] },
     }
 }
 
@@ -359,7 +359,8 @@ priv fn line_count(text: str, per_line: u64) -> u64 {
 
 priv fn dialog_box(s: app.App, mut out: Vec<app.Item>, dialog: app.Dialog) {
     let box = question(s, dialog)
-    let w = std.f32.min(440.0, s.width - 24.0)
+    let count = box.buttons.len().to_f64().to_f32()
+    let w = std.f32.min(std.f32.max(440.0, count * 110.0 + 28.0), s.width - 24.0)
     let text_h = std.f32.min(line_count(box.message, ((w - 40.0) / 7.2).to_u64()).to_f64().to_f32() * 21.0, s.height - 150.0)
     let h = text_h + 116.0
     let at = rect(std.f32.round((s.width - w) / 2.0), std.f32.max(std.f32.round((s.height - h) / 2.0), 8.0), w, h)
@@ -369,7 +370,8 @@ priv fn dialog_box(s: app.App, mut out: Vec<app.Item>, dialog: app.Dialog) {
     // The first answer is on the right.
     let x = at.x + w - 14.0
     for i in 0..box.buttons.len() {
-        let bw: f32 = if box.buttons[i] == "Save version first" { 150.0 } else { 104.0 }
+        // Narrower ones in a narrow window.
+        let bw: f32 = if box.buttons[i] == "Save version first" { 150.0 } else { std.f32.min(104.0, (w - 28.0) / count - 6.0) }
         x -= bw + 6.0
         let style: app.Style = if i == 0 { .Accent } else { .Outlined }
         add_button(mut out, app.Btn { at: rect(x, at.y + h - 46.0, bw, 32.0), label: box.buttons[i].clone(), text: box.buttons[i].clone(), style, command: .Some(.Answer { answer: box.answers[i] }) })

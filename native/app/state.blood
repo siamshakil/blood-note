@@ -19,6 +19,7 @@ pub struct Tab {
     pub behind: bool = false
     pub seen: u64 = 0
     pub auto: app.Auto = app.Auto {}
+    pub watch: app.Watch = app.Watch {}
     /// The name of the current version, and the file and time it was found for.
     pub version: str = ""
     pub version_of: str = ""
@@ -63,6 +64,8 @@ pub enum Answer {
     Save
     Discard
     SaveAs
+    /// Take what is in the file.
+    Load
     Cancel
 }
 
@@ -342,6 +345,10 @@ pub struct App {
     pub marked: u64 = 0
     pub notice: str = ""
     pub notice_until: u64 = 0
+    /// When the files are looked at next, for changes by other programs.
+    pub look_at: u64 = 0
+    /// What to say about them once the user is back in the window.
+    pub told: Vec<str> = []
     pub menu: app.Menu = .None
     /// The part of the menu the mouse rests on, and since when.
     pub menu_rest: Option<(app.Menu, u64)> = .None
