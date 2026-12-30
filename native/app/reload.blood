@@ -74,7 +74,11 @@ priv fn App.take_outside(mut s: app.App, i: u64, now: str) -> bool needs { std.s
                 return true
             }
             let visible = s.tabs[i].doc.text != text
-            s.bring_in(i, text, outside)
+            let problem = s.bring_in(i, text, outside)
+            if !problem.is_empty() {
+                s.tell_outside(problem)
+                return true
+            }
             if !visible { return true }
             if unsaved {
                 s.tell_outside("Changes by another program were added to $name")
@@ -87,7 +91,8 @@ priv fn App.take_outside(mut s: app.App, i: u64, now: str) -> bool needs { std.s
 }
 
 // Makes the note `text`, as one step of undo, with the cursor and the page where they were.
-priv fn App.bring_in(mut s: app.App, i: u64, text: str, outside: core.document.Outside) needs { std.sys.Fs, std.sys.Clock, editor.Measure } {
+// Returns what the user has to know if its version could not be written, or nothing.
+priv fn App.bring_in(mut s: app.App, i: u64, text: str, outside: core.document.Outside) -> str needs { std.sys.Fs, std.sys.Clock, editor.Measure } {
     let old: str = s.tabs[i].doc.text.clone()
     if old != text {
         let top = s.tabs[i].ed.top_offset()
@@ -115,8 +120,9 @@ priv fn App.bring_in(mut s: app.App, i: u64, text: str, outside: core.document.O
     s.changes += 1
     // Unsaved text goes to the version when it is saved.
     if !s.tabs[i].doc.is_dirty() && s.keep_version(i) is .Err(e) {
-        s.notify("The change is in the note, but not in its version: $e")
+        return "The change is in ${s.tabs[i].doc.name()}, but not in its version: $e"
     }
+    ""
 }
 
 /// Replaces unsaved text by what is in the file, as the user chose. False if it can't be read.
@@ -125,7 +131,8 @@ pub fn App.load_outside(mut s: app.App, i: u64) -> bool needs { std.sys.Fs, std.
     match move s.tabs[i].doc.outside() {
         .Changed { outside } => {
             let text: str = outside.text.clone()
-            s.bring_in(i, text, outside)
+            let problem = s.bring_in(i, text, outside)
+            if !problem.is_empty() { s.notify(problem) }
             return true
         }
         .Same | .Later => {}
