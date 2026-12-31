@@ -40,7 +40,7 @@ choosing shortcuts, a window 500 px wide, and scrolling a code block of 5000 lin
 
 1.2.0 was released on 2026-12-30, and the user guide, README and PRD are up to date with it.
 
-1.3.0 (tasks 12 to 23) is built and not released. All 354 tests pass. Seen in the real window:
+1.3.0 (tasks 12 to 23, changes by other programs, and the sheet app) was released on 2026-12-31. All 370 tests pass. Seen in the real window:
 texts suggested after `{`, pairs, View opening by resting on it, and Ctrl+click on a pinned note.
 Alt+S, enclosing a selection, and Ctrl+click in the file tree and the search are only tested automatically.
 Waiting for the user: a preview of search results, and a smaller text size in the versions pane.

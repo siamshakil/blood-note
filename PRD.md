@@ -394,7 +394,7 @@ blood build app.main -o out/BloodNote.exe
 Copy-Item tools/ripgrep/* out/
 ```
 
-Version 1.2.0 had 323 tests. Version 1.3.0 has 354.
+Version 1.2.0 had 323 tests. Version 1.3.0 has 370.
 
 ## 8. Future ideas
 
@@ -404,7 +404,7 @@ Several cursors at once (paused). A preview of what a search found, and a smalle
 
 | Version | Date | What changed |
 |---|---|---|
-| 1.3.0 | not released | **Pinned notes**, **tags**, **snippets**, **text variables**, selecting, moving and indenting lines with the keyboard, brackets and quotes in pairs, enclosing a selection, Ctrl+click to open a note at the right, submenus that open by resting on them, and quicker pasting |
+| 1.3.0 | 2026-12-31 | **Pinned notes**, **tags**, **snippets**, **text variables**, selecting, moving and indenting lines with the keyboard, brackets and quotes in pairs, enclosing a selection, Ctrl+click to open a note at the right, submenus that open by resting on them, quicker pasting, **changes by other programs** shown at once, and a button for a **sheet app** |
 | 1.2.0 | 2026-12-30 | **Versions** are branches that saving writes to, and can be merged and detached. **Outline**, **scratchpad**, **own shortcuts**, decimal places, boxes for code blocks, swapping panes, web and Markdown links, and more buttons |
 | 1.1.1 | 2026-12-29 | **Search across notes** by name and text (Ctrl+Shift+F), **headings and separating lines** in Markdown notes, and **autosave**, which is off at first |
 | 1.1.0 | 2026-12-29 | Pin on top, golden Calc results and an outline around the page in Sanguine. Ctrl+F also closes the search |
