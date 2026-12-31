@@ -68,6 +68,22 @@ priv fn merge(mut step: editor.Step, batch: Vec<editor.Change>) -> bool {
     false
 }
 
+/// Adds a batch to the newest step, however old that is, so that both are undone together.
+pub fn History.join(mut h: editor.History, move batch: Vec<editor.Change>, before: editor.Sel, after: editor.Sel) {
+    let n = h.undo.len()
+    if n == 0 {
+        h.record(move batch, before, after, 0, false)
+        return
+    }
+    for s in h.redo { h.bytes -= s.bytes }
+    h.redo.clear()
+    let added = batch_bytes(batch)
+    h.bytes += added
+    h.undo[n - 1].bytes += added
+    h.undo[n - 1].after = after
+    h.undo[n - 1].batches.push(move batch)
+}
+
 /// Records a batch made at `now_ns`. `grouped` edits join the typing step they continue.
 pub fn History.record(mut h: editor.History, move batch: Vec<editor.Change>, before: editor.Sel, after: editor.Sel, now_ns: u64, grouped: bool) {
     for s in h.redo { h.bytes -= s.bytes }

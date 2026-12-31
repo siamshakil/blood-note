@@ -1,5 +1,7 @@
 namespace app
 
+priv const ZEN_HINT: str = "Press F12 or Esc to leave"
+
 // The keyboard shortcuts and what each command does.
 
 pub struct Shortcut {
@@ -83,6 +85,7 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         .Select { id } => {
             if s.index_of(id) is .Some(i) { s.select(i) }
         }
+        .PressTab { id } => s.press_tab(id)
         .NextTab => {
             let next = (s.active + 1) % s.tabs.len()
             s.select(s.other() ?? next)
@@ -93,7 +96,10 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         .Pomodoro => s.start_pomodoro()
         .LogTime => s.log_time()
         .InsertDate => s.insert_date()
-        .SetWord => s.set_word()
+        .SetWord => {
+            s.menu = .None
+            s.set_word()
+        }
         .Calc => {
             s.menu = .None
             s.calculate_active()
@@ -162,7 +168,7 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
             s.zen_bottom = false
             s.look_stale = true
             s.focus = .Some(.Editor)
-            if s.zen { s.notify("Press F12 or Esc to leave") }
+            if s.zen { s.notify(ZEN_HINT) } else if s.notice == ZEN_HINT { s.notice = "" }
         }
         .Escape => {
             if s.suggestions.is_some() {
@@ -295,6 +301,50 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
         .OpenScratchpad => s.open_scratchpad()
         .OpenSheet => s.open_sheet()
         .PickSheetApp => { let _ = s.pick_sheet_app() }
+        .TabMenu { id } => {
+            if s.index_of(id) is .Some(i) {
+                s.select(i)
+                s.context = .Some(app.Context { x: s.mouse_x, y: s.mouse_y, id, on_tab: true })
+                s.menu = .Context
+            }
+        }
+        .CutText => s.text_key('x')
+        .CopyText => s.text_key('c')
+        .PasteText => s.text_key('v')
+        .SelectAll => s.text_key('a')
+        .HuntSelected => {
+            s.menu = .None
+            let text = vault.util.trim(s.tabs[s.active].ed.slice(s.tabs[s.active].ed.selection()))
+            if !text.is_empty() {
+                s.hunt.query = text
+                s.show_hunt()
+            }
+        }
+        .FollowLink { link } => {
+            s.menu = .None
+            s.follow(s.active, link)
+        }
+        .FollowBeside { link } => {
+            s.menu = .None
+            s.open_beside(.FollowLink { link: link.clone() })
+        }
+        .CopyLink { link } => {
+            s.menu = .None
+            s.focus = .Some(.Editor)
+            s.effects.push(.Copy { text: vault.links.web_address(link) ?? link.clone() })
+        }
+        .Print => s.print()
+        .ExportPdf => s.export_pdf()
+        .NewWindow => s.new_window()
+        .TabToWindow { id } => s.tab_to_window(id)
+        .LinkPreview => {
+            s.settings.link_preview = !s.settings.link_preview
+            s.preview = .None
+        }
+        .LiveCalc => {
+            s.settings.live_calc = !s.settings.live_calc
+            if s.settings.live_calc { s.calculate_soon(s.active) }
+        }
         .Hunt => s.open_hunt()
         .CloseHunt => s.close_hunt()
         .HuntStep { down } => s.hunt_step(down)

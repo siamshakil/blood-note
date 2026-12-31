@@ -48,6 +48,18 @@ pub fn preview_items(s: app.App, mut out: Vec<app.Item>) {
     let p = s.theme.palette()
     let at = box.at
     out.push(Item.Panel { at, fill: p.popup, radius: 10.0, shadow: 20.0, edge: 1.0 })
+    if box.text is .Some(text) {
+        let (left, above) = if s.preview is .Some(preview) && preview.peek is .Some(peek) && peek.edges is .Some(edges) { (edges.w, edges.h) } else { (0.0f32, 0.0f32) }
+        if above > 0.0 {
+            out.push(Item.PeekEdge { at: rect(text.x + left, text.y, text.w - left, above), side: false })
+            out.push(Item.PeekEdge { at: rect(text.x, text.y + above, left, text.h - above), side: true })
+        }
+        out.push(Item.Peek { at: rect(text.x + left, text.y + above, text.w - left, text.h - above) })
+        let foot = rect(at.x, text.y + text.h, at.w, PEEK_FOOT)
+        out.push(Item.Words { at: rect(foot.x + 12.0, foot.y + 4.0, foot.w - 24.0, 18.0), text: box.caption.clone(), size: 12.5, ink: .Muted, align: 0u8, bold: false, face: 0u8 })
+        out.push(Item.Press { button: app.Btn { at: foot, label: "Preview: ${box.caption}", command: .Some(.OpenPreview), style: .Frame } })
+        return
+    }
     if box.path is .Some(path) && s.slot_of(path) is .Some(i) {
         out.push(Item.Picture { clip: box.image, place: box.image, image: texture_for(s, i, box.image.w) })
     }

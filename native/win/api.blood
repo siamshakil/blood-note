@@ -111,6 +111,24 @@ pub extern service Api {
     fn set_position(hwnd: u64, after: u64, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32 = "SetWindowPos"
     fn dwm_set(hwnd: u64, attribute: u32, mut value: u32, size: u32) -> i32 = "DwmSetWindowAttribute"
 
+    @c_symbol("blood_win_magnet_cb")
+    fn magnet_callback() -> std.ffi.CFn<win.MagnetTag>
+    fn set_subclass(hwnd: u64, callback: std.ffi.CFn<win.MagnetTag>, id: u64, data: u64) -> i32 = "SetWindowSubclass"
+    fn remove_subclass(hwnd: u64, callback: std.ffi.CFn<win.MagnetTag>, id: u64) -> i32 = "RemoveWindowSubclass"
+    fn next_subclass(hwnd: u64, message: u32, wide: u64, long: u64) -> u64 = "DefSubclassProc"
+    fn find_class(parent: u64, after: u64, @ptr class: [u16], title: u64) -> u64 = "FindWindowExW"
+    fn window_rect(hwnd: u64, mut rect: win.Rect) -> i32 = "GetWindowRect"
+    fn dwm_rect(hwnd: u64, attribute: u32, mut rect: win.Rect, size: u32) -> i32 = "DwmGetWindowAttribute"
+    fn dwm_get(hwnd: u64, attribute: u32, mut value: u32, size: u32) -> i32 = "DwmGetWindowAttribute"
+    fn is_zoomed(hwnd: u64) -> i32 = "IsZoomed"
+    fn is_iconic(hwnd: u64) -> i32 = "IsIconic"
+    fn is_visible(hwnd: u64) -> i32 = "IsWindowVisible"
+    fn is_arranged(hwnd: u64) -> i32 = "IsWindowArranged"
+    fn window_text(hwnd: u64, @ptr mut out: [u16], size: i32) -> i32 = "GetWindowTextW"
+    fn key_now(key: i32) -> i16 = "GetAsyncKeyState"
+    fn peek_rect(mut destination: win.Rect, source: u64, bytes: u64) -> () = "RtlMoveMemory"
+    fn poke_rect(destination: u64, source: win.Rect, bytes: u64) -> () = "RtlMoveMemory"
+
     fn cursor_position(mut point: win.Point) -> i32 = "GetCursorPos"
     fn key_state(key: i32) -> i16 = "GetKeyState"
     fn window_at(move point: win.Point) -> u64 = "WindowFromPoint"

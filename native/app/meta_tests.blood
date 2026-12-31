@@ -1,0 +1,42 @@
+namespace app
+
+priv const WITH_META: str = "---\nname: x\nlong_name: a value of many words that has to go on below itself\n---\n# Title\n> one\n> two\ntext\n"
+
+test "metadata_is_a_card_until_the_cursor_is_in_it" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/v/a.md", WITH_META)
+        let s = start()
+        s.open_path("C:/v/a.md")
+        s.settle()
+        let i = s.active
+        // The cursor starts below it, and the file is not changed.
+        assert s.tabs[i].ed.caret() == s.tabs[i].meta_end && !s.tabs[i].dirty()
+        assert s.tabs[i].ed.kind(0) is .Meta && s.tabs[i].ed.kind(3) is .Meta && s.tabs[i].ed.kind(4) is .Heading
+        assert s.tabs[i].ed.kind(5) == .Quote { first: true, last: false } && s.tabs[i].ed.kind(6) == .Quote { first: false, last: true } && s.tabs[i].ed.kind(7) == .Plain
+        // Values stand below each other, also in the rows where a long one goes on.
+        let first = s.tabs[i].ed.x_of(10, false)
+        let second = s.tabs[i].ed.x_of(23, false)
+        assert first == second && first > 40.0
+        s.handle(.Size { w: 420.0, h: 700.0 })
+        let row = s.tabs[i].ed.row_of(60, false)
+        assert row.start > 0 && s.tabs[i].ed.x_of(row.at + row.start, false) == s.tabs[i].ed.x_of(23, false)
+
+        press_key(mut s, .Up)
+        assert s.tabs[i].ed.kind(0) == .Rule && s.tabs[i].ed.kind(1) == .Plain
+        press_key(mut s, .Down)
+        assert s.tabs[i].ed.kind(1) is .Meta
+        send(mut s, .ToggleVersions)
+        assert s.tabs[i].ed.kind(1) == .Plain
+    }
+}
+
+test "other_files_have_no_card_and_no_quotes" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/v/a.txt", WITH_META)
+        let s = start()
+        s.open_path("C:/v/a.txt")
+        s.settle()
+        for p in 0..8u64 { assert s.tabs[s.active].ed.kind(p) == .Plain }
+        assert s.tabs[s.active].ed.caret() == 0
+    }
+}

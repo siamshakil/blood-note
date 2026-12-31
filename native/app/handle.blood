@@ -2,9 +2,16 @@ namespace app
 
 // Every message goes through `handle`; `settle` brings the rest up to date afterwards.
 
+/// What a key does in the text, for a command of a menu.
+pub fn App.text_key(mut s: app.App, c: u32) needs { std.sys.Fs, win.Desktop, editor.Measure } {
+    s.menu = .None
+    s.focus = .Some(.Editor)
+    editor_input(mut s, s.active_id(), .Key { key: ui.KeyIn.Char { ch: c }, mods: ui.Mods { cmd: true }, time_ns: s.now_ns })
+}
+
 priv fn editor_input(mut s: app.App, id: u64, move input: editor.Input) needs { std.sys.Fs, win.Desktop, editor.Measure } {
     // Under a dialog nothing is typed, but the end of a drag and the focus still arrive.
-    let edits = input is .Key || input is .Text || input is .Compose || input is .Down || input is .Wheel
+    let edits = input is .Key || input is .Text || input is .Compose || input is .Down || input is .Context || input is .Wheel
     if s.dialog.is_some() && edits { return }
     let .Some(i) = s.index_of(id) else { return }
     if input is .Focus {
@@ -12,7 +19,7 @@ priv fn editor_input(mut s: app.App, id: u64, move input: editor.Input) needs { 
         s.in_tree = false
     }
     if input is .Blur && s.editing == .Some(id) { s.editing = .None }
-    if input is .Down {
+    if input is .Down || input is .Context {
         if s.renaming.is_some() { s.rename_commit() }
         s.menu = .None
         // Clicking in the other pane makes it the one written in; the wheel only scrolls it.
@@ -28,6 +35,7 @@ priv fn editor_input(mut s: app.App, id: u64, move input: editor.Input) needs { 
     }
     if s.suggests_for(id) && suggestion_key(mut s, input) { return }
     // What is typed, or changes an open box, asks for suggestions again.
+    let undoes = input is .Key { key, mods, time_ns: _ } && mods.cmd && (key == ui.KeyIn.Char { ch: 'z' } || key == ui.KeyIn.Char { ch: 'y' })
     let types = input is .Text || input is .Compose || input is .Key
     let before = (s.tabs[i].ed.revision(), s.tabs[i].ed.caret())
     if input is .Blur && !s.over_suggestions() { s.suggestions = .None }
@@ -51,10 +59,13 @@ priv fn editor_input(mut s: app.App, id: u64, move input: editor.Input) needs { 
                 s.settings.font_size = std.f32.clamp(std.f32.round(s.settings.font_size + steps), FONT_MIN, FONT_MAX)
                 s.look_stale = true
             }
+            .Context { at } => s.show_context(i, at)
             .Focused => {}
         }
     }
     let changed = s.tabs[i].ed.revision() != before.0
+    // What was taken back stays so, until something else is written.
+    if undoes { s.tabs[i].calc_at = 0 }
     if changed && (types || s.suggests_for(id)) {
         s.suggest_at_cursor(i)
     } else if !changed && s.tabs[i].ed.caret() != before.1 && s.suggests_for(id) {
@@ -175,6 +186,7 @@ pub fn App.handle(mut s: app.App, move msg: app.Msg) needs { std.sys.Fs, win.Des
             if input is .Focus { s.in_versions = false }
             s.read_version(move input)
         }
+        .Peek { input } => s.peek_input(move input)
         .PictureDrag { x, y, press } => s.drag_picture(x, y, press)
         .PictureWheel { x, y, dy } => s.zoom_picture(x, y, dy)
         .Size { w, h } => {
@@ -214,6 +226,7 @@ pub fn App.tick(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop, editor.
     if s.autosave() { changed = true }
     if s.hunt_tick() { changed = true }
     if s.rest_on_menu() { changed = true }
+    if s.calculate_live() { changed = true }
     if s.timer.tick(s.now_ns) {
         s.time_up()
         changed = true
@@ -227,6 +240,7 @@ pub fn App.tick(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop, editor.
         changed = true
     }
     if s.uncalculated.len() > 0 { changed = true }
+    if s.peek_tick() { changed = true }
     let preview = preview_state(s)
     if slide(mut s) { changed = true }
     s.settle()
@@ -254,6 +268,7 @@ pub fn App.settle(mut s: app.App) needs { std.sys.Fs, editor.Measure, std.sys.Cl
         s.reveal(s.active, caret)
     }
     s.place_suggestions()
+    s.watch_metadata()
     s.mark()
     s.follow_scroll()
     s.update_preview()

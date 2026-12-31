@@ -178,11 +178,20 @@ pub fn Document.outside(d: Document) -> Look needs { std.sys.Fs } {
 }
 
 /// The text with both the unsaved changes and those of the other program. None if both changed
-/// the same lines, or if it is not known what the file was before.
+/// the same words, or if it is not known what the file was before.
 pub fn Document.joined(d: Document, outside: Outside) -> Option<str> {
     if !d.dirty { return .Some(outside.text.clone()) }
     if !d.based { return .None }
     let merged = core.merge.three_way(d.saved_text, d.text, outside.text, "", "")
+    if merged.conflicts > 0 { return .None }
+    .Some(merged.text.clone())
+}
+
+/// The same with all three texts put through `clean` first, for changes that only clash in what
+/// it takes away.
+pub fn Document.joined_without(d: Document, outside: Outside, clean: |str| -> str) -> Option<str> {
+    if !d.based { return .None }
+    let merged = core.merge.three_way(clean(d.saved_text), clean(d.text), clean(outside.text), "", "")
     if merged.conflicts > 0 { return .None }
     .Some(merged.text.clone())
 }

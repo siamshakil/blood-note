@@ -21,6 +21,9 @@ pub fn App.watch_pointer(mut s: app.App) -> bool needs { win.Desktop, std.sys.Fs
         }
         s.autosave_reminder()
         s.look_at = 0
+        // A sheet or note with values for this one may have been saved.
+        if s.tabs[s.active].doc.text.contains("]].") { s.calculate_soon(s.active) }
+        s.others_soon(s.active)
         s.tell_back()
     }
     if !at.active && s.window_active { s.autosave_all() }

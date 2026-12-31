@@ -101,6 +101,18 @@ pub layer Memory: win.Desktop, win.Control needs { std.sys.Fs } {
         exists_or_fail(path)?
         note(state, "start_program $path")
     }
+    fn start_with(program: str, args: Vec<str>) fails { win.Error } {
+        win.check_program_path(program)?
+        exists_or_fail(program)?
+        note(state, "start_with $program ${std.text.join(args, " ")}")
+    }
+    fn open_sheet(program: str, sheet: str) fails { win.Error } {
+        win.check_program_path(program)?
+        // The paths of the files in tests are not those of Windows.
+        if !sheet.ends_with(".bsheet") { fail win.Error.Refused { why: "not a sheet" } }
+        exists_or_fail(program)?
+        note(state, "open_sheet $program $sheet")
+    }
     fn clipboard_image(owner: Option<win.Hwnd>) -> Option<win.ClipImage> fails { win.Error } {
         std.sync.Shared.with_mutex<win.MemoryState, Option<win.ClipImage>>(state, |mut st: win.MemoryState| -> Option<win.ClipImage> {
             st.image.clone()
@@ -177,6 +189,7 @@ pub layer Memory: win.Desktop, win.Control needs { std.sys.Fs } {
         std.sync.Shared.with_mutex<win.MemoryState, win.LocalTime>(state, |mut st: win.MemoryState| -> win.LocalTime { st.time })
     }
     fn process_id() -> u32 { 1u32 }
+    fn magnetic(_window: win.Hwnd) {}
 
     fn add_window(title: str, window: win.Hwnd) {
         std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.windows.push((title.clone(), window)) })

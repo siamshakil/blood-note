@@ -22,6 +22,18 @@ pub fn App.open_sheet(mut s: app.App) needs { win.Desktop } {
     }
 }
 
+/// Opens a sheet in that program.
+pub fn App.open_in_sheet_app(mut s: app.App, sheet: str) needs { win.Desktop } {
+    if s.settings.sheet_app.is_empty() && !s.pick_sheet_app() { return }
+    let program = s.settings.sheet_app.clone()
+    try {
+        win.Desktop.open_sheet(program, sheet)?
+    } catch {
+        win.Error.Missing => { s.dialog = .Some(.Error { message: "The sheet app is no longer here:\n$program\n\nChoose it again: menu, Settings, Sheet app." }) }
+        e => { s.dialog = .Some(.Error { message: "Could not open the sheet:\n$sheet\n$e" }) }
+    }
+}
+
 /// Asks for the sheet program. False if none was chosen.
 pub fn App.pick_sheet_app(mut s: app.App) -> bool needs { win.Desktop } {
     s.menu = .None

@@ -573,3 +573,27 @@ test "calc: a chosen number of decimals" {
     std.test.assert_eq("large", format_places(1234567890123.0, .Some(1)), "1234567890123.0")
     std.test.assert_eq("usual", format_places(0.5, .None), "0.5")
 }
+
+priv fn no_notes(_from: str, _link: str) -> Result<vault.calc.Fetched, str> { .Err("no notes") }
+
+priv fn worked_out(text: str) -> str {
+    match vault.calc.calculate("a.md", text, .None, { from, link => no_notes(from, link) }) {
+        .Ok(outcome) => vault.calc.apply(text, outcome.edits),
+        .Err(errors) => std.text.join(errors, "; "),
+    }
+}
+
+test "a set without a name only shows its result" {
+    assert worked_out("{set 8+9+1}") == "{set 8+9+1==>18}"
+    assert worked_out("{set 8+9+2==>18} and {set 8*2 ==> 1}") == "{set 8+9+2==>19} and {set 8*2 ==> 16}"
+    assert worked_out("{set a = 4} {set a*2+[[x]].y}").contains("no notes")
+    assert worked_out("{set a = 4}\n{set a*2} {set sqrt(a)}{set a*2}") == "{set a = 4}\n{set a*2==>8} {set sqrt(a)==>2}{set a*2==>8}"
+    // Ordinary text and code.
+    for text in ["{set up the table}", "{set 18}", "{set aside}", "{set a-b-c for x}", "`{set 1+1}`", "{set 1+}", "{set}"] {
+        assert worked_out(text) == text
+    }
+    assert worked_out("{set 1/0}") == "Line 1: division by zero"
+    let done = "x {set 8+9+1==>18} y"
+    assert vault.calc.apply(done, vault.calc.clear(done)) == "x {set 8+9+1} y"
+    assert vault.calc.variable_names("{set a = 1} {set a+1}") == ["a"]
+}

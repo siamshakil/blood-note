@@ -20,15 +20,20 @@ priv struct Row {
     on: bool = false
 }
 
-priv fn menu_rows(s: app.App, mut out: Vec<app.Item>, x: f32, bottom: f32, rows: Vec<Row>) {
+priv fn menu_rows(s: app.App, mut out: Vec<app.Item>, x: f32, bottom: f32, rows: Vec<Row>, from: Option<f32> = .None) {
     let lines: u64 = 0
     let gaps: u64 = 0
     for r in rows { if r.label.is_empty() { gaps += 1 } else { lines += 1 } }
     let others = gaps.to_f64().to_f32() * 9.0 + 12.0
     // In a very low window, the rows are a little lower so that all of them fit.
-    let row = std.f32.min(29.0, (bottom - 8.0 - others) / lines.to_f64().to_f32())
+    let floor = if from.is_some() { s.height } else { bottom }
+    let row = std.f32.min(29.0, (floor - 8.0 - others) / lines.to_f64().to_f32())
     let h = lines.to_f64().to_f32() * row + others
     let y = std.f32.max(bottom - h, 4.0)
+    if from is .Some(top) {
+        // Below the place, or above it if there is no room.
+        y = if top + h + 4.0 <= s.height { top } else { std.f32.max(top - h, 4.0) }
+    }
     sheet(s, mut out, rect(x, y, 236.0, h))
     let at = y + 6.0
     for r in rows {
@@ -85,10 +90,13 @@ pub fn App.rest_on_menu(mut s: app.App) -> bool {
 priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
     let rows: Vec<Row> = []
     rows.push(menu_row("New", ICON_NEW, s.key_for("new"), .New))
+    rows.push(menu_row("New window", ICON_WINDOW, s.key_for("new-window"), .NewWindow))
     rows.push(menu_row("Open…", ICON_OPEN, s.key_for("open"), .Open))
     rows.push(menu_row("Save", ICON_SAVE, s.key_for("save"), .Save))
     rows.push(menu_row("Save as…", ICON_SAVE_AS, s.key_for("save-as"), .SaveAs))
     rows.push(menu_row("Rename…", ICON_RENAME, "", .RenameActive))
+    rows.push(menu_row("Print…", ICON_PRINT, s.key_for("print"), .Print))
+    rows.push(menu_row("Save as PDF…", ICON_PDF, s.key_for("pdf"), .ExportPdf))
     rows.push(menu_row("Zip it…", ICON_ZIP, "", .Zip))
     rows.push(line())
     rows.push(menu_row("Find and replace", ICON_SEARCH, s.key_for("find"), .Find))
@@ -129,6 +137,8 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         sub.push(Row { label: "Autosave", icon: ICON_SAVE, hint: if s.settings.autosave { "On" } else { "Off" }, command: .Some(.Autosave), on: s.settings.autosave })
         let places = if s.settings.decimals is .Some(n) { "$n" } else { "Auto" }
         sub.push(menu_row("Edit snippets", ICON_RENAME, "", .EditSnippets))
+        sub.push(Row { label: "Calc while typing", icon: ICON_CALC, hint: s.live_calc_hint(), command: .Some(.LiveCalc), on: s.settings.live_calc })
+        sub.push(Row { label: "Preview links", icon: ICON_PREVIEW, hint: s.peek_hint(), command: .Some(.LinkPreview), on: s.settings.link_preview })
         sub.push(menu_row("Decimal places", ICON_CALC, places, .Show { menu: .Decimals }))
         sub.push(menu_row("Sheet app…", ICON_SHEET, s.sheet_app_name(), .PickSheetApp))
         sub.push(line())
@@ -145,6 +155,46 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
         }
         menu_rows(s, mut out, x, bottom, sub)
     }
+}
+
+// The menu of the right button.
+priv fn context_menu(s: app.App, mut out: Vec<app.Item>) {
+    let .Some(c) = s.context else { return }
+    let rows: Vec<Row> = []
+    if c.on_tab {
+        rows.push(menu_row("Move to a new window", ICON_WINDOW, s.key_for("tab-window"), .TabToWindow { id: c.id }))
+        rows.push(menu_row("Rename…", ICON_RENAME, "", .RenameStart { id: c.id }))
+        rows.push(menu_row("Pin or unpin the note", ICON_PINNED, "", .PinNote))
+        rows.push(line())
+        rows.push(menu_row("Close", ICON_CLOSE, s.key_for("close"), .CloseTab { id: c.id }))
+    } else {
+        let sel = s.tabs[s.active].ed.selection()
+        let some = sel.end > sel.start
+        if c.link is .Some(link) {
+            rows.push(menu_row("Open the link", ICON_OPEN, "Ctrl+click", .FollowLink { link: link.clone() }))
+            if vault.links.web_address(link).is_none() { rows.push(menu_row("Open at the right", ICON_SIDE, "", .FollowBeside { link: link.clone() })) }
+            rows.push(menu_row("Copy the link", ICON_COPY, "", .CopyLink { link: link.clone() }))
+            rows.push(line())
+        }
+        let cut: Option<app.Command> = if some { .Some(.CutText) } else { .None }
+        let copy: Option<app.Command> = if some { .Some(.CopyText) } else { .None }
+        rows.push(Row { label: "Cut", icon: ICON_CUT, hint: "Ctrl+X", command: cut })
+        rows.push(Row { label: "Copy", icon: ICON_COPY, hint: "Ctrl+C", command: copy })
+        rows.push(menu_row("Paste", ICON_PASTE, "Ctrl+V", .PasteText))
+        rows.push(menu_row("Select all", ICON_SELECT, "Ctrl+A", .SelectAll))
+        if some {
+            rows.push(line())
+            rows.push(menu_row("Search all notes for it", ICON_SEARCH, "", .HuntSelected))
+            rows.push(menu_row("Make it a {set}", ICON_CALC, s.key_for("set-word"), .SetWord))
+        }
+        if c.value {
+            rows.push(line())
+            rows.push(menu_row("Calculate", ICON_CALC, s.key_for("calc"), .Calc))
+            rows.push(menu_row("Clear results", ICON_CLEAR, s.key_for("clear"), .ClearResults))
+        }
+    }
+    let x = std.f32.clamp(c.x, 4.0, std.f32.max(s.width - 240.0, 4.0))
+    menu_rows(s, mut out, x, s.height, rows, .Some(c.y))
 }
 
 // Where the status bar has its mode button.
@@ -470,6 +520,7 @@ pub fn overlay_items(s: app.App, mut screen: app.Screen) {
         .Appearance => appearance(s, mut screen.over)
         .Motion => motion(s, mut screen.over)
         .Shortcuts => key_list(s, mut screen.over)
+        .Context => context_menu(s, mut screen.over)
     }
     screen.dismiss = true
 }

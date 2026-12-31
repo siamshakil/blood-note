@@ -7,7 +7,7 @@ test "F9 writes texts and numbers, and a new text takes the place of the old one
         // Notes are calculated when they open.
         s.open_path("/vault/a.md")
         s.settle()
-        assert text_of(s) == "{set FN_1 = \"one\ntwo {thk}\"} {set thk = 8}\nA {place FN_1} : one\ntwo {thk}, B {thk = 8}\n"
+        assert text_of(s) == "{set FN_1 = \"one\ntwo {thk}\"} {set thk = 8}\nA {place FN_1} : one\ntwo 8, B {thk = 8}\n"
         send(mut s, .Calc)
         assert s.notice == "Calc: up to date"
         // A longer text, with the cursor behind it staying where it is.
@@ -15,11 +15,11 @@ test "F9 writes texts and numbers, and a new text takes the place of the old one
         let end = s.tabs[s.active].ed.len()
         s.tabs[s.active].ed.set_selection(end, end)
         send(mut s, .Calc)
-        assert text_of(s) == "{set FN_1 = \"first\ntwo {thk}\"} {set thk = 8}\nA {place FN_1} : first\ntwo {thk}, B {thk = 8}\n"
+        assert text_of(s) == "{set FN_1 = \"first\ntwo {thk}\"} {set thk = 8}\nA {place FN_1} : first\ntwo 8, B {thk = 8}\n"
         assert s.tabs[s.active].ed.caret() == s.tabs[s.active].ed.len()
         hit_ctrl(mut s, 'z')
         send(mut s, .Calc)
-        assert text_of(s).contains("} : first\ntwo {thk}, B")
+        assert text_of(s).contains("} : first\ntwo 8, B")
         send(mut s, .ClearResults)
         assert text_of(s) == "{set FN_1 = \"first\ntwo {thk}\"} {set thk = 8}\nA {place FN_1}, B {thk}\n"
     }
@@ -38,5 +38,37 @@ test "a placed text that was changed by hand is left alone" {
         send(mut s, .New)
         typed(mut s, "{set thk = 8}\n{set B = \"t")
         assert s.suggestions.is_none()
+    }
+}
+
+test "a value in a placed text follows a table, also after the note was closed" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "```table\na = 100\nb = 3 * a\n```\n{set t = \"here {b} times\"}\n{place t}\n")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        assert text_of(s).contains("{place t} : here 300 times\n") && text_of(s).contains("\"here {b} times\"")
+        send(mut s, .Calc)
+        assert s.notice == "Calc: up to date"
+        send(mut s, .ClearResults)
+        assert text_of(s).ends_with("{place t}\n")
+        // Written with another value, which nothing remembers.
+        put("/vault/b.md", "{set b = 7}\n{set t = \"here {b} times\"}\n{place t} : here 300 times.\n")
+        s.open_path("/vault/b.md")
+        s.settle()
+        assert text_of(s).ends_with("{place t} : here 7 times.\n")
+    }
+}
+
+test "a placed text takes values from other notes, and keeps a name that has none" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/plate.md", "{set thk = 6}")
+        put("/vault/a.md", "{set t = \"{[[plate]].thk} mm, {[[gone]].x}, {who}\"}\n{place t}")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        assert text_of(s).ends_with("{place t} : 6 mm, {[[gone]].x}, {who}")
+        send(mut s, .Calc)
+        assert s.notice.contains("{[[gone]].x} in a text has no value")
     }
 }

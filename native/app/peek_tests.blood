@@ -1,0 +1,123 @@
+namespace app
+
+priv fn peek_vault() needs { std.sys.Fs } {
+    marked_vault()
+    let long = "---\nkind: plate\n---\n# Long\n> quote\n"
+    for i in 0..200u64 { long.push("line $i\n") }
+    put("/vault/main.md", "a [[long]] b\n\n\n\n\n\n[[gears.bsheet]] [[gone]] https://a.b/c [t](two.md)\n")
+    put("/vault/long.md", long)
+    put("/vault/two.md", "short")
+    put("/vault/gears.bsheet", "bsheet 1\n---\n1\t=A1*2\n")
+}
+
+priv fn peek_top(s: app.App) -> u64 {
+    if s.preview is .Some(p) && p.peek is .Some(k) { return k.reader.top_offset() }
+    0
+}
+
+priv fn peek_text(s: app.App) -> str {
+    if s.preview is .Some(p) && p.peek is .Some(k) { return k.reader.text() }
+    "<none>"
+}
+
+test "resting_on_a_note_link_shows_the_note_and_the_wheel_scrolls_it" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        peek_vault()
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/vault/main.md")
+        let link = place_of(mut s, "[[long]]")
+        hover(mut s, link)
+        // Not at once.
+        assert s.preview_layout().is_none()
+        wait(mut s)
+        assert s.preview_layout() is .Some(l) && l.caption == "long.md" && l.at.h <= PEEK_H + PEEK_FOOT
+        assert peek_text(s).starts_with("---\nkind: plate")
+        if s.preview is .Some(p) && p.peek is .Some(k) {
+            assert k.reader.kind(1) is .Meta && k.reader.kind(3) is .Heading && k.reader.kind(4) is .Quote
+        }
+        // It stays with the mouse on it, and scrolls without moving the note below.
+        let on = if s.preview_layout() is .Some(l) { (l.at.x + 30.0, l.at.y + 40.0) } else { (0.0f32, 0.0f32) }
+        hover(mut s, on)
+        wait(mut s)
+        assert s.preview_layout().is_some()
+        for _ in 0..5 { s.handle(.Peek { input: .Wheel { dx: 0.0, dy: 72.0, precise: true, mods: ui.Mods {}, time_ns: s.now_ns } }) }
+        for _ in 0..40 {
+            s.now_ns += 16000000
+            let _ = s.tick()
+        }
+        assert peek_top(s) > 0 && s.tabs[s.active].ed.top_offset() == 0
+        // A click opens it.
+        s.handle(.Peek { input: .Down { x: 30.0, y: 40.0, mods: ui.Mods {}, clicks: 1u32, time_ns: s.now_ns } })
+        assert s.tabs[s.active].doc.name() == "long.md" && s.preview.is_none()
+    }
+}
+
+test "unsaved_text_missing_notes_and_other_links" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        peek_vault()
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/vault/two.md")
+        typed(mut s, "new ")
+        s.open_path("/vault/main.md")
+        let md = place_of(mut s, "[t](")
+        hover(mut s, md)
+        wait(mut s)
+        assert peek_text(s) == "new short"
+        // Small, as there is little in it.
+        assert s.preview_layout() is .Some(l) && l.at.h < 80.0
+        let gone = place_of(mut s, "[[gone]]")
+        hover(mut s, gone)
+        wait(mut s)
+        assert peek_text(s) == "<none>" && s.preview_layout() is .Some(m) && m.caption.contains("gone")
+        let web = place_of(mut s, "https")
+        hover(mut s, web)
+        wait(mut s)
+        assert s.preview_layout().is_none()
+        // Off, nothing comes.
+        send(mut s, .LinkPreview)
+        assert s.peek_hint() == "Off" && !parse_settings(std.json.encode(s.settings)).link_preview
+        let long = place_of(mut s, "[[long]]")
+        hover(mut s, long)
+        wait(mut s)
+        assert s.preview.is_none()
+    }
+}
+
+test "a_sheet_is_printed_by_blood_sheet_only" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        peek_vault()
+        put("C:/apps/excel.exe", "")
+        put("C:/apps/BloodSheet.exe", "")
+        let s = start()
+        s.now_ns = 1000000000
+        s.settings.sheet_app = "C:/apps/excel.exe"
+        s.open_path("/vault/main.md")
+        let link = place_of(mut s, "[[gears")
+        hover(mut s, link)
+        wait(mut s)
+        assert s.sheet_jobs.is_empty() && s.preview_layout() is .Some(l) && l.caption.contains("needs Blood Sheet")
+
+        // The one beside the program will do.
+        s.own_path = "C:/apps/BloodNote.exe"
+        let away = place_of(mut s, "https")
+        hover(mut s, away)
+        wait(mut s)
+        hover(mut s, link)
+        wait(mut s)
+        assert s.sheet_jobs.len() == 1 && s.sheet_jobs[0].program.ends_with("BloodSheet.exe")
+        assert s.preview_layout() is .Some(m) && m.caption == "gears.bsheet  Loading…"
+        // The answer for another sheet is not for this one.
+        s.sheet_read(app.SheetRead { path: "/vault/other.bsheet", result: .Ok("9"), took: 1 })
+        assert peek_text(s) == ""
+        let path: str = s.sheet_jobs[0].path.clone()
+        s.sheet_read(app.SheetRead { path: path.clone(), result: .Ok("1\t2\n"), took: 80000000 })
+        s.settle()
+        assert peek_text(s) == "1  2" && s.peek_hint() == "80 ms"
+        assert s.preview_layout() is .Some(n) && n.caption == "gears.bsheet"
+        assert s.preview is .Some(shown) && shown.peek is .Some(k) && k.edges is .Some(e) && e.head.text() == "A  B" && e.side.text() == "1"
+        s.handle(.Do { command: .OpenPreview })
+        assert s.tabs[s.active].doc.name() == "main.md" && s.preview.is_none()
+    }
+}

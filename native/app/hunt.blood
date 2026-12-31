@@ -17,6 +17,7 @@ const HUNT_TOP: f32 = 92.0
 /// Shorter words, in bytes, would find nearly everything.
 const HUNT_SHORTEST: u64 = 2
 const BEFORE: u64 = 14
+const MORE: str = "More in this note…"
 // How much of a line is shown after the words.
 const AFTER: u64 = 90
 
@@ -43,6 +44,8 @@ pub struct Hit {
     pub shown: str
     /// The words are in the note's name, not in its text.
     pub named: bool = false
+    /// The first line that is not listed, as the note has too many.
+    pub more: bool = false
 }
 
 /// What the worker answers.
@@ -73,6 +76,8 @@ pub struct Hunting {
     /// How many of `hits` are names. They come first.
     pub names: u64 = 0
     pub names_cut: bool = false
+    /// How many of `hits` only say that there is more in a note.
+    pub more: u64 = 0
     /// There were more than are listed.
     pub cut: bool = false
     pub error: str = ""
@@ -192,13 +197,34 @@ pub fn hunt_arguments(folder: str, query: str) -> Vec<str> {
         "--iglob", "*.md", "--iglob", "*.markdown", "--iglob", "*.txt",
     ]
     args.push("--max-count")
-    args.push("$HUNT_EACH")
+    // One more, to know whether there are more than are listed.
+    args.push("${HUNT_EACH + 1}")
     args.push("--regexp")
     // Some of the line around the words, as paragraphs can be very long.
     args.push(".{0,40}(?:${core.search.escaped(query)}).{0,$AFTER}")
     args.push("--")
     args.push(folder.clone())
     args
+}
+
+/// What ripgrep is started with to list the notes that are not UTF-8, which can't be opened: `.`
+/// only stands for whole characters, so these have a line that is not made of them.
+pub fn unreadable_arguments(folder: str) -> Vec<str> {
+    [
+        "--no-config", "--no-messages", "--no-ignore", "--files-with-matches", "--null", "--text", "--encoding", "none",
+        "--invert-match", "--max-filesize", "20M", "--iglob", "*.md", "--iglob", "*.markdown", "--iglob", "*.txt",
+        "--regexp", "^.*$", "--", folder.clone(),
+    ]
+}
+
+/// Leaves out the places in the files of a list with a zero byte after each.
+pub fn without_files(hits: Vec<app.Hit>, list: str) -> Vec<app.Hit> {
+    let bad: Set<str> = []
+    for path in list.split("\0") { if !path.is_empty() { bad.insert(vault.util.path_key(path)) } }
+    if bad.is_empty() { return hits.clone() }
+    let out: Vec<app.Hit> = []
+    for hit in hits { if !bad.contains(vault.util.path_key(hit.path)) { out.push(hit.clone()) } }
+    out
 }
 
 /// Runs ripgrep for the names and then for the texts. Slow, so not on the window's thread.
@@ -218,7 +244,11 @@ pub fn hunt_files(job: app.Hunt) -> Result<Vec<app.Hit>, str> needs { std.sys.Pr
         // 1 is for nothing found. 2 is also for a file that could not be read; what was found counts.
         if out.status == .Code(2u8) && out.stdout.is_empty() && !out.stderr.is_empty() { return .Err("ripgrep: ${core.trim(out.stderr)}") }
         for hit in parse_hits(out.stdout, job.query) { hits.push(hit.clone()) }
-        return .Ok(move hits)
+        if hits.is_empty() { return .Ok(move hits) }
+        let check = std.sys.command(program)
+        check.args = unreadable_arguments(job.folder)
+        check.timeout_ns = 10000000000
+        return .Ok(without_files(hits, std.sys.Process.run_status(check)?.stdout))
     } catch {
         std.sys.IoError { kind, .. } => {
             if kind == .NotFound { return .Err("rg.exe is missing. It belongs beside BloodNote.exe.") }
@@ -355,7 +385,10 @@ priv fn open_hits(s: app.App) -> Vec<app.Hit> {
             if last is .Some((l, at)) && l == line && m.start < at + AFTER { continue }
             if last is .Some((l, _)) && l == line {} else { lines += 1 }
             last = .Some((line, m.end))
-            if lines > HUNT_EACH { break }
+            if lines > HUNT_EACH {
+                out.push(app.Hit { path: path.clone(), tab: .Some(tab.doc.id), line, col: m.start - start, shown: MORE, more: true })
+                break
+            }
             let end = std.text.find_byte_in(text, start, text.len(), '\n')
             let stop = text.floor_char_boundary(std.num.min(m.end + AFTER, end))
             out.push(app.Hit { path: path.clone(), tab: .Some(tab.doc.id), line, col: m.start - start, shown: shorten(text[start..stop], m.start - start) })
@@ -384,6 +417,34 @@ priv fn names_first(s: app.App, rest: Vec<app.Hit>) -> Vec<app.Hit> {
     names
 }
 
+// Lists only the first lines of each note, and one row for the rest. The places are in order.
+priv fn first_lines(hits: Vec<app.Hit>) -> Vec<app.Hit> {
+    let out: Vec<app.Hit> = []
+    let path: str = ""
+    let line: Option<u64> = .None
+    let lines: u64 = 0
+    for hit in hits {
+        if hit.named { continue }
+        if hit.path != path {
+            path = hit.path.clone()
+            line = .None
+            lines = 0
+        }
+        if line != .Some(hit.line) {
+            line = .Some(hit.line)
+            lines += 1
+            if lines == HUNT_EACH + 1 {
+                let more = hit.clone()
+                more.shown = MORE
+                more.more = true
+                out.push(more)
+            }
+        }
+        if lines <= HUNT_EACH { out.push(hit.clone()) }
+    }
+    out
+}
+
 // Puts the names first, then the open notes, then the files by their path.
 priv fn list_hits(mut s: app.App, found: Vec<app.Hit>) {
     let open: Set<str> = []
@@ -406,9 +467,11 @@ priv fn list_hits(mut s: app.App, found: Vec<app.Hit>) {
     s.hunt.names_cut = all.len() > HUNT_NAMES
     if s.hunt.names_cut { all.truncate(HUNT_NAMES) }
     s.hunt.names = all.len()
-    for hit in rest { if !hit.named { hits.push(hit.clone()) } }
+    for hit in first_lines(rest) { hits.push(hit.clone()) }
     s.hunt.cut = hits.len() > HUNT_MOST
     if s.hunt.cut { hits.truncate(HUNT_MOST) }
+    s.hunt.more = 0
+    for hit in hits { if hit.more { s.hunt.more += 1 } }
     for hit in hits { all.push(hit.clone()) }
     hits = move all
     s.hunt.rows.clear()
@@ -513,7 +576,7 @@ priv fn hunt_status(s: app.App) -> str {
     let h = s.hunt
     if !h.error.is_empty() { return h.error.clone() }
     if h.waiting && h.hits.len() == 0 { return "Searching…" }
-    let found = h.hits.len() - h.names
+    let found = h.hits.len() - h.names - h.more
     let names = if h.names_cut { "The first ${h.names} names" } else if h.names == 1 { "1 name" } else { "${h.names} names" }
     if found == 0 && h.names > 0 { return names }
     if found == 0 {
@@ -525,7 +588,8 @@ priv fn hunt_status(s: app.App) -> str {
     }
     let before = if h.names > 0 { "$names, " } else { "" }
     if h.cut { return if h.names > 0 { "${before}first $found places" } else { "The first $found places" } }
-    let places = if found == 1 { "${before}1 place" } else { "$before$found places" }
+    let places = if found == 1 { "${before}1 place" } else if h.more > 0 { "${before}more than $found places" } else { "$before$found places" }
+    if h.more > 0 && h.names == 0 { places = "More than $found places" }
     if h.notes == 1 { "$places in 1 note" } else { "$places in ${h.notes} notes" }
 }
 
@@ -556,7 +620,7 @@ pub fn hunt_items(s: app.App, mut out: Vec<app.Item>) {
         let text = if row.head { row.name.clone() } else { hit.shown.clone() }
         out.push(Item.Press { button: app.Btn {
             at: rect(at.x + 4.0 + indent, y, at.w - 8.0 - indent, HUNT_ROW), label: text.clone(), text,
-            icon: if hit.named { ICON_NEW } else { "" }, hint: if hit.named { folder_name(hit.path) } else { "" }, hint_w: 90.0,
+            icon: if hit.named { ICON_NEW } else { "" }, hint: if row.head || hit.named { folder_name(hit.path) } else { "" }, hint_w: 90.0,
             tip: if row.head || hit.named { hit.path.clone() } else { "" }, command: .Some(.OpenHit { row: i }), style: .TreeRow,
             on: s.hunt.selected == .Some(i), accent: row.head,
         } })

@@ -67,6 +67,29 @@ pub fn start_program_file(path: str) -> () needs { win.Api } fails { win.Error }
     launch(.Some("open"), win.native_path(path), .None)?
 }
 
+/// Starts a program with arguments, each in quotes.
+pub fn start_program_with(path: str, args: Vec<str>) -> () needs { win.Api } fails { win.Error } {
+    win.check_program_path(path)?
+    if !win.file_exists(path) { fail win.Error.Missing }
+    let all = ""
+    for arg in args {
+        // A backslash before the last quote would be one with it.
+        if arg.contains("\"") || arg.ends_with("\\") { fail win.Error.Refused { why: "bad character" } }
+        if !all.is_empty() { all.push(" ") }
+        all.push("\"$arg\"")
+    }
+    launch(.Some("open"), win.native_path(path), .Some(all))?
+}
+
+/// Opens a sheet with a program the user has chosen. Only an `.exe` and a `.bsheet` file, both with
+/// their full path, so a link in a note can't start anything else.
+pub fn open_sheet_file(program: str, sheet: str) -> () needs { win.Api } fails { win.Error } {
+    win.check_program_path(program)?
+    win.check_sheet_path(sheet)?
+    if !win.file_exists(program) { fail win.Error.Missing }
+    launch(.Some("open"), win.native_path(program), .Some("\"${win.native_path(sheet)}\""))?
+}
+
 /// Opens a web or mail address in the user's browser or mail program. Anything else is refused.
 pub fn open_web_address(address: str) -> () needs { win.Api } fails { win.Error } {
     win.check_web_address(address)?

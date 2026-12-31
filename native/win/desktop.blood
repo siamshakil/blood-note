@@ -15,6 +15,10 @@ pub service Desktop {
     fn pick_program(owner: Option<win.Hwnd>, folder: Option<str>) -> Option<str> fails { win.Error };
     /// Starts a program that the user has chosen. Never call it with something from a note.
     fn start_program(path: str) fails { win.Error };
+    /// Starts a program with these arguments.
+    fn start_with(program: str, args: Vec<str>) fails { win.Error };
+    /// Opens a `.bsheet` file with a program that the user has chosen.
+    fn open_sheet(program: str, sheet: str) fails { win.Error };
     fn clipboard_image(owner: Option<win.Hwnd>) -> Option<win.ClipImage> fails { win.Error };
     fn clipboard_has_text() -> bool;
     fn font_families() -> Vec<str>;
@@ -34,6 +38,8 @@ pub service Desktop {
     /// Above all other windows, also when another one is used.
     fn set_on_top(window: win.Hwnd, on: bool) fails { win.Error };
     fn pointer(window: win.Hwnd) -> Option<win.Pointer>;
+    /// It sticks to other windows of ours while it is moved, and those that touch move together.
+    fn magnetic(window: win.Hwnd);
     fn now() -> win.LocalTime fails { win.Error };
     fn process_id() -> u32;
 }
@@ -61,6 +67,8 @@ pub layer Live: win.Desktop needs { win.Api, win.Com, std.sys.Clock } {
     fn save_file(owner: Option<win.Hwnd>, suggested: str, folder: Option<str>) -> Option<str> fails { win.Error } { win.ask_save(owner, suggested, folder)? }
     fn pick_program(owner: Option<win.Hwnd>, folder: Option<str>) -> Option<str> fails { win.Error } { win.ask_program(owner, folder)? }
     fn start_program(path: str) fails { win.Error } { win.start_program_file(path)? }
+    fn start_with(program: str, args: Vec<str>) fails { win.Error } { win.start_program_with(program, args)? }
+    fn open_sheet(program: str, sheet: str) fails { win.Error } { win.open_sheet_file(program, sheet)? }
     fn clipboard_image(owner: Option<win.Hwnd>) -> Option<win.ClipImage> fails { win.Error } { win.read_clipboard_image(owner)? }
     fn clipboard_has_text() -> bool { win.has_clipboard_text() }
     fn font_families() -> Vec<str> { win.installed_families() }
@@ -78,6 +86,7 @@ pub layer Live: win.Desktop needs { win.Api, win.Com, std.sys.Clock } {
     fn set_title_bar_colors(window: win.Hwnd, dark: bool, background: u32, text: u32) -> bool { win.set_window_colors(window, dark, background, text) }
     fn set_on_top(window: win.Hwnd, on: bool) fails { win.Error } { win.set_window_on_top(window, on)? }
     fn pointer(window: win.Hwnd) -> Option<win.Pointer> { win.window_pointer(window) }
+    fn magnetic(window: win.Hwnd) { win.make_magnetic(window) }
     fn now() -> win.LocalTime fails { win.Error } { local_now()? }
     fn process_id() -> u32 { win.Api.process_id() }
 }

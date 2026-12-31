@@ -62,6 +62,81 @@ pub fn code_blocks(text: str) -> Vec<Block> {
     out
 }
 
+/// Lines next to each other that start with `>`, from the top. Only as the very first sign, and
+/// not in code.
+pub fn quotes(text: str) -> Vec<Block> {
+    let out: Vec<Block> = []
+    if !text.contains(">") { return out }
+    let blocks = code_blocks(text)
+    let b: u64 = 0
+    let index: u64 = 0
+    let start: u64 = 0
+    while start < text.len() {
+        while b < blocks.len() && blocks[b].last < index { b += 1 }
+        let in_code = b < blocks.len() && blocks[b].first <= index
+        if text.byte(start) == '>' && !in_code {
+            let n = out.len()
+            if n > 0 && out[n - 1].last + 1 == index { out[n - 1].last = index } else { out.push(Block { first: index, last: index }) }
+        }
+        start = std.text.find_byte_in(text, start, text.len(), '\n') + 1
+        index += 1
+    }
+    out
+}
+
+/// A line of the metadata: the text of its name, and where its value starts.
+@derive(Copy, Eq, Show)
+pub struct MetaLine {
+    pub start: u64
+    pub name_end: u64
+    pub value: u64
+    pub end: u64
+}
+
+/// The metadata at the top of a note, between two lines of dashes.
+pub struct Meta {
+    /// With both lines of dashes.
+    pub lines: Vec<MetaLine>
+    /// Where the text after it starts, or the end of the text.
+    pub after: u64
+}
+
+/// The metadata of a note, if it starts with some.
+pub fn metadata(text: str) -> Option<Meta> {
+    if !text.starts_with("---") { return .None }
+    let lines: Vec<MetaLine> = []
+    let start: u64 = 0
+    let named = false
+    while start <= text.len() {
+        let end = std.text.find_byte_in(text, start, text.len(), '\n')
+        let line = vault.util.trim_end(text[start..end].clone())
+        let marks = line == "---" || (line == "..." && start > 0)
+        if start == 0 && !marks { return .None }
+        if marks {
+            lines.push(MetaLine { start, name_end: start, value: end, end })
+            if start > 0 { return if named { .Some(Meta { lines, after: std.num.min(end + 1, text.len()) }) } else { .None } }
+        } else {
+            let name = name_length(line)
+            if name > 0 { named = true }
+            // A line without a name belongs to the one above, and so stands below its value.
+            let value = start + if name > 0 { name + 1 } else { 0 }
+            while value < end && (text.byte(value) == ' ' || text.byte(value) == '\t') { value += 1 }
+            lines.push(MetaLine { start, name_end: start + name, value, end })
+        }
+        start = end + 1
+    }
+    .None
+}
+
+// How long the name before a `:` is, or 0.
+priv fn name_length(line: str) -> u64 {
+    if line.is_empty() || line.byte(0) == ' ' || line.byte(0) == '\t' || line.byte(0) == '-' || line.byte(0) == '#' { return 0 }
+    for i in 0..line.len() {
+        if line.byte(i) == ':' && (i + 1 == line.len() || line.byte(i + 1) == ' ') { return i }
+    }
+    0
+}
+
 /// Whether a place in the text is in a code block.
 pub fn is_in_code(text: str, at: u64) -> bool {
     let index: u64 = 0

@@ -66,6 +66,69 @@ pub fn is_markdown(name: str) -> bool {
     low.ends_with(".md") || low.ends_with(".markdown")
 }
 
+// Adds what the quoted lines and the metadata look like.
+priv fn with_boxes(move kinds: Vec<(u64, editor.LineKind)>, quotes: Vec<vault.headings.Block>, meta: Vec<(u64, editor.LineKind)>) -> Vec<(u64, editor.LineKind)> {
+    if quotes.is_empty() && meta.is_empty() { return kinds }
+    let out: Vec<(u64, editor.LineKind)> = meta.clone()
+    let n = meta.len()
+    for one in kinds { if one.0 >= n { out.push(one) } }
+    for q in quotes {
+        if q.first < n { continue }
+        for i in q.first..q.last + 1 { out.push((i, editor.LineKind.Quote { first: i == q.first, last: i == q.last })) }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// Whether the metadata of a tab is plain text now: while the cursor or the selection is in it.
+priv fn meta_is_text(t: app.Tab) -> bool { t.ed.selection().start < t.meta_end }
+
+// The card with the metadata: its lines, and the colours of the names.
+priv fn meta_card(mut s: app.App, i: u64, mut colors: Vec<editor.Colored>) -> Vec<(u64, editor.LineKind)> {
+    let out: Vec<(u64, editor.LineKind)> = []
+    s.tabs[i].meta_end = 0
+    // Beside a version, both show the text as it is, so that they can be compared.
+    if i == s.active && s.versions.is_some() { return out }
+    let .Some(meta) = vault.headings.metadata(s.tabs[i].doc.text) else { return out }
+    s.tabs[i].meta_end = meta.after
+    s.tabs[i].meta_text = meta_is_text(s.tabs[i])
+    if s.tabs[i].meta_text { return out }
+    card_of(s.theme.palette(), s.tabs[i].doc.text, meta, std.f32.round(s.settings.font_size), s.tabs[i].ed.column_width(), mut colors)
+}
+
+priv fn card_of(p: app.Palette, text: str, meta: vault.headings.Meta, size: f32, width: f32, mut colors: Vec<editor.Colored>) -> Vec<(u64, editor.LineKind)> {
+    let out: Vec<(u64, editor.LineKind)> = []
+    let longest: u64 = 0
+    for line in meta.lines {
+        let chars: u64 = 0
+        for c in text[line.start..line.name_end].chars() { chars += 1 }
+        longest = std.num.max(longest, chars)
+    }
+    let room = longest.to_f64().to_f32() * size * 0.56 + size * 1.5
+    let indent = std.f32.round(std.f32.min(room, width * 0.4)).to_u64().to_u32()
+    let n = meta.lines.len()
+    for k in 0..n {
+        let line = meta.lines[k]
+        let dashes = k == 0 || k + 1 == n
+        if dashes {
+            colors.push(colored(line.start, line.end, ui.Color.clear()))
+        } else {
+            colors.push(colored(line.start, line.name_end, p.muted.color()))
+            if line.value > line.name_end { colors.push(colored(line.name_end, line.value, ui.Color.clear())) }
+        }
+        out.push((k, editor.LineKind.Meta { first: k == 0, last: k + 1 == n, skip: if dashes { 0u32 } else { (line.value - line.start).to_u32() }, indent: if dashes { 0u32 } else { indent } }))
+    }
+    out
+}
+
+/// Shows the metadata as text once the cursor comes into it, and as a card after that.
+pub fn App.watch_metadata(mut s: app.App) {
+    for pane in s.panes() {
+        let t = s.tabs[pane.tab]
+        if t.meta_end > 0 && !t.behind && meta_is_text(t) != t.meta_text { s.marked = 0 }
+    }
+}
+
 // How the lines of a text look: headings, separating lines and code blocks, in order.
 priv fn kinds_of(lines: Vec<vault.headings.Line>, blocks: Vec<vault.headings.Block>) -> Vec<(u64, editor.LineKind)> {
     let out: Vec<(u64, editor.LineKind)> = []
@@ -90,36 +153,80 @@ priv fn kinds_of(lines: Vec<vault.headings.Line>, blocks: Vec<vault.headings.Blo
     out
 }
 
-priv fn mark_one(mut s: app.App, i: u64) {
+// The colours of links, tags and the signs of headings, and how the lines look without metadata.
+priv fn dressed(s: app.App, text: str, markdown: bool) -> (Vec<editor.Colored>, Vec<(u64, editor.LineKind)>, Vec<vault.headings.Block>) {
     let p = s.theme.palette()
-    // While a long text waits for its pause, the marks move with the edits.
-    if s.tabs[i].behind { return }
     let links: Vec<editor.Colored> = []
-    for span in vault.links.find_every(s.tabs[i].doc.text) {
+    for span in vault.links.find_every(text) {
         links.push(colored(span.start, span.end, p.accent.color()))
     }
     let lines: Vec<vault.headings.Line> = []
     let blocks: Vec<vault.headings.Block> = []
-    if is_markdown(s.tabs[i].doc.name()) {
-        lines = vault.headings.find(s.tabs[i].doc.text)
-        blocks = vault.headings.code_blocks(s.tabs[i].doc.text)
+    let quotes: Vec<vault.headings.Block> = []
+    if markdown {
+        lines = vault.headings.find(text)
+        blocks = vault.headings.code_blocks(text)
+        quotes = vault.headings.quotes(text)
         // One within a link is a part of the link.
         let spans = std.mem.take(mut links)
         let k: u64 = 0
-        for tag in vault.tags.find(s.tabs[i].doc.text) {
+        for tag in vault.tags.find(text) {
             while k < spans.len() && spans[k].range.end <= tag.start { k += 1 }
             if k == spans.len() || spans[k].range.start >= tag.end { links.push(colored(tag.start, tag.end, s.theme.result().color())) }
         }
         for span in spans { links.push(span) }
     }
     for line in lines { links.push(colored(line.start, line.marks_end, p.muted.color().with_alpha(0.6))) }
-    s.tabs[i].ed.set_text_colors(move links)
-    s.tabs[i].ed.set_kinds(kinds_of(lines, blocks))
+    (links, kinds_of(lines, blocks), quotes)
+}
+
+priv fn results_in(text: str) -> Vec<core.TextRange> {
     let results: Vec<core.TextRange> = []
-    for shown in vault.calc.results(s.tabs[i].doc.text) {
+    for shown in vault.calc.results(text) {
         results.push(core.TextRange { start: shown.formula_end, end: shown.end })
     }
-    s.tabs[i].ed.set_results(results)
+    results
+}
+
+/// The look of a note in its preview, as in the editor.
+pub fn App.dress_peek(s: app.App, mut ed: editor.Editor, text: str, markdown: bool) {
+    let (colors, kinds, quotes) = dressed(s, text, markdown)
+    let meta: Vec<(u64, editor.LineKind)> = []
+    if markdown && vault.headings.metadata(text) is .Some(found) {
+        meta = card_of(s.theme.palette(), text, found, peek_look(s).size, PEEK_W, mut colors)
+        // Without a cursor in it, it would be plain text for nobody.
+        ed.set_selection(found.after, found.after)
+    }
+    ed.set_text_colors(move colors)
+    ed.set_kinds(with_boxes(kinds, quotes, meta))
+    ed.set_results(results_in(text))
+}
+
+/// The look of a part of a sheet in its preview: a font of one width, faint for the letters and numbers.
+pub fn App.dress_table(s: app.App, mut ed: editor.Editor, text: str, faint: bool) {
+    let kinds: Vec<(u64, editor.LineKind)> = []
+    let k: u64 = 0
+    for _ in text.split("\n") {
+        kinds.push((k, editor.LineKind.Code { first: false, last: false }))
+        k += 1
+    }
+    ed.set_options(false, 0u64, false)
+    ed.set_text(text)
+    if faint { ed.set_text_colors([colored(0, text.len(), s.theme.palette().muted.color())]) }
+    ed.set_kinds(kinds)
+}
+
+priv fn mark_one(mut s: app.App, i: u64) {
+    let p = s.theme.palette()
+    // While a long text waits for its pause, the marks move with the edits.
+    if s.tabs[i].behind { return }
+    let markdown = is_markdown(s.tabs[i].doc.name())
+    let (links, kinds, quotes) = dressed(s, s.tabs[i].doc.text, markdown)
+    let meta: Vec<(u64, editor.LineKind)> = []
+    if markdown { meta = meta_card(mut s, i, mut links) }
+    s.tabs[i].ed.set_text_colors(move links)
+    s.tabs[i].ed.set_kinds(with_boxes(kinds, quotes, meta))
+    s.tabs[i].ed.set_results(results_in(s.tabs[i].doc.text))
     let found: Vec<editor.Colored> = []
     // What is new or gone, compared with the chosen version.
     let gone: Vec<u64> = []
@@ -169,7 +276,9 @@ priv fn mark_version(mut s: app.App) needs { editor.Measure } {
         lines = vault.headings.find(pane.reader.text())
         blocks = vault.headings.code_blocks(pane.reader.text())
     }
-    pane.reader.set_kinds(kinds_of(lines, blocks))
+    let quotes: Vec<vault.headings.Block> = []
+    if is_markdown(s.tabs[s.active].doc.name()) { quotes = vault.headings.quotes(pane.reader.text()) }
+    pane.reader.set_kinds(with_boxes(kinds_of(lines, blocks), quotes, []))
     pane.reader.refresh()
     s.versions = .Some(move pane)
 }

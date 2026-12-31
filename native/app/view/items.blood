@@ -68,6 +68,10 @@ pub enum Item {
     VersionTree { at: ui.Rect }
     /// The text of the selected version.
     Version { at: ui.Rect }
+    /// The text of a preview.
+    Peek { at: ui.Rect }
+    /// The letters above a sheet, and the numbers beside it.
+    PeekEdge { at: ui.Rect, side: bool }
     /// An image, cut off at the edges of `clip`.
     Picture { clip: ui.Rect, place: ui.Rect, image: Option<ui.ImageId> }
     /// Takes the wheel and dragging over the image.
@@ -124,6 +128,13 @@ pub const ICON_CALC: str = "\u{e8ef}"
 pub const ICON_SHEET: str = "\u{e80a}"
 pub const ICON_VIEW: str = "\u{e7f4}"
 pub const ICON_SETTINGS: str = "\u{e713}"
+pub const ICON_PRINT: str = "\u{e749}"
+pub const ICON_PDF: str = "\u{ea90}"
+pub const ICON_PREVIEW: str = "\u{e8ff}"
+pub const ICON_WINDOW: str = "\u{e8a7}"
+pub const ICON_CUT: str = "\u{e8c6}"
+pub const ICON_PASTE: str = "\u{e77f}"
+pub const ICON_SELECT: str = "\u{e8b3}"
 pub const ICON_COPY: str = "\u{e8c8}"
 pub const ICON_SEARCH: str = "\u{e721}"
 pub const ICON_SWAP: str = "\u{e8ab}"

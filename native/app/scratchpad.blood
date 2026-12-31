@@ -9,7 +9,15 @@ pub fn App.is_scratchpad(s: app.App, i: u64) -> bool {
 
 /// Opens what the program was started with, or else the scratchpad.
 pub fn App.open_first(mut s: app.App, files: [str]) needs { std.sys.Fs } {
-    if files.len() == 0 { s.open_scratchpad() } else { s.open_files(files) }
+    if files.len() == 0 {
+        s.open_scratchpad()
+    } else if files[0] == NEW_WINDOW {
+        s.open_files(files[1..files.len()])
+    } else if files[0] == TAKE && files.len() == 2 {
+        s.take_over(files[1])
+    } else {
+        s.open_files(files)
+    }
 }
 
 /// Opens the scratchpad, and makes it if it is gone.

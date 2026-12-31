@@ -199,3 +199,42 @@ test "versions: the list is replaced on the real file system" {
         std.test.assert_eq("moved", History.open(std.path.join(dir.path(), "story.md"))?.current(), .Some(first))
     }
 }
+
+test "versions: a note that was renamed or moved elsewhere finds its versions" {
+    provide { std.sys.MemFs } {
+        let file: str = note("elsewhere")?
+        let folder: str = vault.util.parent(file) ?? ""
+        let text: str = "# Plan\none\ntwo\nthree\nfour"
+        let history = History.open(file)?
+        let _ = history.add("Base", text, 1, now())?
+        let new: str = "$folder/new.md"
+        std.sys.write_text(new, text)?
+        // The first one is still there, or in use.
+        std.sys.write_text(file, text)?
+        assert(left_behind(new, text, .None, []).is_none())
+        std.sys.Fs.remove(file)?
+        assert(left_behind(new, text, .None, [file.clone()]).is_none())
+        assert(left_behind(new, text, .None, []) == .Some(file.clone()))
+        // Line endings make no difference.
+        std.sys.write_text("$folder/.versions/essay.md/1 Base.md", text.replace("\n", "\r\n"))?
+        assert(left_behind(new, text, .None, []) == .Some(file.clone()))
+        std.sys.write_text("$folder/.versions/essay.md/1 Base.md", text)?
+        // Written on since, but not another text.
+        assert(left_behind(new, "# Plan\none\n2\nthree\nfour\nfive\nsix\nseven", .None, []) == .Some(file.clone()))
+        assert(left_behind(new, "# Plan\none\n2\n3\n4", .None, []).is_none())
+        assert(left_behind(new, "", .None, []).is_none())
+        // In another folder, only when all are looked through.
+        let far: str = "$folder/x/y/far.md"
+        assert(left_behind(far, text, .None, []).is_none())
+        assert(left_behind(far, text, .Some(folder.clone()), []) == .Some(file.clone()))
+        note_renamed(file, far)?
+        std.test.assert_eq("moved", History.open(far)?.text(1)?, text)
+        // A note that has versions keeps them, and two that would do are none.
+        assert(left_behind(far, text, .Some(folder.clone()), []).is_none())
+        let one = History.open("$folder/one.md")?
+        let _ = one.add("Base", text, 1, now())?
+        let two = History.open("$folder/two.md")?
+        let _ = two.add("Base", text, 1, now())?
+        assert(left_behind(new, text, .None, []).is_none())
+    }
+}

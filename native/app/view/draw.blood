@@ -290,11 +290,12 @@ priv fn tab_face(s: app.App, mut v: ui.View<app.Msg>, at: ui.Rect, id: u64, labe
         shadow_alpha: if active { 0.2 } else { 0.0 }
     })
     v.stack("tab", fixed(at.w, at.h, ui.StyleId.none()), { mut v =>
-        v.button_box("press", label, ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, st, .Do { command: .Select { id } })
+        v.button_box("press", label, ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, st, .Do { command: .PressTab { id } })
         v.on_input({ move e =>
             match move e.kind {
                 .Down { button, clicks } => {
                     if button == .Middle { return .Send(.Do { command: .CloseTab { id } }) }
+                    if button == .Right { return .Send(.Do { command: .TabMenu { id } }) }
                     if button == .Left && clicks == 2u32 { return .Send(.Do { command: .RenameStart { id } }) }
                     .Pass
                 }
@@ -662,6 +663,15 @@ priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips
                     }
                 })
             }
+            if b.command is .Some(shown) && shown is .OpenPreview {
+                // Not for the note below, where it would close the preview.
+                v.on_input({ move e =>
+                    match move e.kind {
+                        .Wheel { dx, dy, precise } => .Send(.Peek { input: .Wheel { dx, dy, precise, mods: ui.Mods {}, time_ns: e.time_ns } })
+                        _ => .Pass
+                    }
+                })
+            }
             if b.command is .Some(command) && command is .PickFont { name: _ } {
                 v.on_input({ move e =>
                     match move e.kind {
@@ -682,6 +692,7 @@ priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips
         .Divider { at, stacked } => v.col_at("div", i, layer(at), { mut v => divider(s, mut v, at, stacked) })
         .Tree { at: _ } => {}
         .HuntList { at: _ } => {}
+        .Peek { at: _ } | .PeekEdge { at: _, side: _ } => {}
         .OutlineList { at: _ } => {}
         .PinnedList { at: _ } => {}
         .VersionTree { at: _ } => {}
@@ -704,6 +715,13 @@ priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips
             })
         }
     }
+}
+
+// Without the box of a code block.
+priv fn table_look(s: app.App) -> editor.Look {
+    let look = peek_look(s)
+    look.code = ui.Color.clear()
+    look
 }
 
 pub fn draw(s: app.App, mut v: ui.View<app.Msg>) {
@@ -736,6 +754,24 @@ pub fn draw(s: app.App, mut v: ui.View<app.Msg>) {
                     let look = s.editor_look()
                     v.col("version", layer(at), { mut v =>
                         editor.view(pane.reader, "text", look, mut v, { move input => app.Msg.Version { input } })
+                    })
+                }
+            }
+            .PeekEdge { at, side } => {
+                if s.preview is .Some(preview) && preview.peek is .Some(peek) && peek.edges is .Some(edges) {
+                    let look = table_look(s)
+                    v.col(if side { "peekside" } else { "peekhead" }, layer(at), { mut v =>
+                        editor.view(if side { edges.side } else { edges.head }, "text", look, mut v, { move input =>
+                            if input is .Wheel { app.Msg.Peek { input } } else if input is .Down { app.Msg.Do { command: .OpenPreview } } else { app.Msg.Ignore }
+                        })
+                    })
+                }
+            }
+            .Peek { at } => {
+                if s.preview is .Some(preview) && preview.peek is .Some(peek) {
+                    let look = if peek.edges.is_some() { table_look(s) } else { peek_look(s) }
+                    v.col("peek", layer(at), { mut v =>
+                        editor.view(peek.reader, "text", look, mut v, { move input => app.Msg.Peek { input } })
                     })
                 }
             }

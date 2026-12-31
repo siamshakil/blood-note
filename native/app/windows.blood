@@ -1,0 +1,86 @@
+namespace app
+
+// More than one window: each is a run of the program of its own.
+
+/// Starts with an empty note, also if there is a scratchpad.
+pub const NEW_WINDOW: str = "--new-window"
+/// Takes over the note another window put into a file.
+pub const TAKE: str = "--take"
+
+priv fn start_own(mut s: app.App, args: Vec<str>) -> bool needs { win.Desktop } {
+    try {
+        win.Desktop.start_with(s.own_path, args)?
+        return true
+    } catch {
+        e => { s.dialog = .Some(.Error { message: "Could not open a new window.\n$e" }) }
+    }
+    false
+}
+
+pub fn App.new_window(mut s: app.App) needs { win.Desktop } {
+    s.menu = .None
+    let _ = start_own(mut s, [NEW_WINDOW])
+}
+
+/// Gives a note to a window of its own, with what is not saved. `id` 0 is the active one.
+pub fn App.tab_to_window(mut s: app.App, id: u64) needs { std.sys.Fs, win.Desktop } {
+    s.menu = .None
+    let i = s.index_of(id) ?? s.active
+    let own = s.tabs[i].doc.id
+    s.sync(i)
+    if s.tabs[i].doc.is_pristine() && !s.tabs[i].dirty() {
+        s.notify("An empty note is already in a window")
+        return
+    }
+    if !s.tabs[i].dirty() && s.tabs[i].doc.path is .Some(path) {
+        if start_own(mut s, [NEW_WINDOW, vault.util.tidy(path)]) { s.close_tab(own) }
+        return
+    }
+    let file = std.path.join(s.data, "moved-${s.now_ns}-$own.json")
+    try {
+        std.sys.Fs.make_dir_all(s.data)?
+        std.sys.write_text(file, std.json.encode(s.tabs[i].doc.to_unsaved()))?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            s.dialog = .Some(.Error { message: "Could not move the note to a new window: $kind" })
+            return
+        }
+    }
+    if start_own(mut s, [TAKE, file.clone()]) {
+        s.close_tab(own)
+    } else {
+        remove_file(file)
+    }
+}
+
+/// The other side of that. The file goes once its text is in a tab.
+pub fn App.take_over(mut s: app.App, file: str) needs { std.sys.Fs } {
+    try {
+        let one = std.json.decode<core.recovery.Unsaved>(std.sys.Fs.read_text(file)?)?
+        let _ = s.take_back([one])
+        remove_file(file)
+    } catch {
+        std.sys.IoError { kind, .. } => { s.dialog = .Some(.Error { message: "The note could not be taken over: $kind\nIts text is in $file" }) }
+        _ => { s.dialog = .Some(.Error { message: "The note could not be taken over.\nIts text is in $file" }) }
+    }
+}
+
+priv fn remove_file(file: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(file)? } catch {
+        // Left behind, it does no harm.
+        std.sys.IoError { .. } => {}
+    }
+}
+
+/// The menu of the right button at a character of the text.
+pub fn App.show_context(mut s: app.App, i: u64, at: Option<u64>) {
+    let c = app.Context { x: s.mouse_x, y: s.mouse_y, id: s.tabs[i].doc.id }
+    if at is .Some(byte) {
+        let text = s.tabs[i].ed.text()
+        c.link = link_at(text, byte)
+        c.value = vault.calc.is_value_at(text, byte)
+    }
+    s.suggestions = .None
+    s.context = .Some(c)
+    s.menu = .Context
+}

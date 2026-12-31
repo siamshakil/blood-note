@@ -1,0 +1,90 @@
+namespace app
+
+priv fn right_click(mut s: app.App, on: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    let i = s.active
+    let text: str = s.tabs[i].ed.text()
+    let at = std.text.find_sub_in(text, 0, text.len(), on) ?? 0
+    let place = s.tabs[i].ed.rect_of(at + 1)
+    s.handle(.Edit { id: s.tabs[i].doc.id, input: .Context { x: place.x + 1.0, y: place.y + 4.0 } })
+}
+
+priv fn menu_labels(s: app.App) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in s.screen().over { if item is .Press { button } && button.command.is_some() { out.push(button.label.clone()) } }
+    out
+}
+
+priv fn log_of(what: str) -> Vec<str> needs { win.Control } { win.Control.log().filter { line => line.starts_with(what) } }
+
+test "the_right_button_shows_what_fits_the_place" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/v/a.md", "plain [[b]] {set x = 4} https://a.b/c")
+        put("C:/v/b.md", "other")
+        let s = start()
+        s.open_path("C:/v/a.md")
+        s.settle()
+        right_click(mut s, "plain")
+        assert s.menu == .Context && menu_labels(s) == ["Paste", "Select all"]
+        click(mut s, "Select all")
+        assert s.menu == .None && s.tabs[s.active].ed.selection().end == s.tabs[s.active].ed.len()
+        // The selection stays under a click in it.
+        right_click(mut s, "[[b]]")
+        assert menu_labels(s) == ["Open the link", "Open at the right", "Copy the link", "Cut", "Copy", "Paste", "Select all", "Search all notes for it", "Make it a {set}"]
+        send(mut s, .Escape)
+        assert s.menu == .None
+        s.tabs[s.active].ed.set_selection(0, 0)
+        right_click(mut s, "{set x")
+        assert menu_labels(s) == ["Paste", "Select all", "Calculate", "Clear results"]
+        right_click(mut s, "https")
+        assert menu_labels(s) == ["Open the link", "Copy the link", "Paste", "Select all"]
+        click(mut s, "Copy the link")
+        assert s.effects.len() == 1 && s.effects[0] is .Copy { text } && text == "https://a.b/c"
+        right_click(mut s, "[[b]]")
+        click(mut s, "Open at the right")
+        assert s.tabs.len() == 2 && s.tabs[s.active].doc.name() == "b.md" && s.split is .Some(split) && split.second
+    }
+}
+
+test "a_tab_moves_to_a_window_with_its_unsaved_text" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/apps/BloodNote.exe", "")
+        put("C:/v/a.md", "one")
+        put("C:/v/b.md", "two")
+        let s = start()
+        s.own_path = "C:/apps/BloodNote.exe"
+        send(mut s, .NewWindow)
+        assert log_of("start_with") == ["start_with C:/apps/BloodNote.exe --new-window"]
+        s.open_path("C:/v/a.md")
+        s.open_path("C:/v/b.md")
+        s.settle()
+        send(mut s, .TabToWindow { id: s.active_id() })
+        assert s.tabs.len() == 1 && s.tabs[0].doc.name() == "a.md"
+        assert log_of("start_with")[1].contains("--new-window") && log_of("start_with")[1].ends_with("b.md")
+
+        typed(mut s, "new ")
+        send(mut s, .TabMenu { id: s.active_id() })
+        assert menu_labels(s)[0] == "Move to a new window"
+        click(mut s, "Move to a new window")
+        assert s.tabs.len() == 1 && s.tabs[0].doc.is_pristine()
+        let line = log_of("start_with")[2]
+        let moved: str = line[(std.text.find_sub_in(line, 0, line.len(), "--take ") ?? 0) + 7..line.len()].clone()
+
+        let other = start()
+        other.open_first([TAKE, moved.clone()])
+        assert other.tabs[0].doc.name() == "a.md" && other.tabs[0].doc.text == "new one" && other.tabs[0].dirty()
+        assert file(moved) == "<missing>"
+    }
+}
+
+
+test "a_window_that_can_not_be_opened_leaves_the_note" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/v/a.md", "one")
+        let s = start()
+        s.own_path = "C:/apps/Gone.exe"
+        s.open_path("C:/v/a.md")
+        typed(mut s, "x")
+        send(mut s, .TabToWindow { id: 0 })
+        assert s.dialog is .Some(.Error { message: _ }) && s.tabs[s.active].doc.text == "xone"
+    }
+}

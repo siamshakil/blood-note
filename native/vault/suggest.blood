@@ -61,6 +61,7 @@ priv fn text_of(docs: [Doc], path: str) -> str needs { std.sys.Fs } {
         if doc.path is .Some(other) && vault.util.same_file(other, path) { return doc.text.clone() }
     }
     let text: Option<str> = try vault.util.read_note(path)
+    if vault.sheets.is_sheet(path) { return vault.sheets.as_note(text ?? "") }
     text ?? ""
 }
 

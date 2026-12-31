@@ -1,0 +1,143 @@
+/// Named cells of a Blood Sheet file. The file has their last values in its first lines, such as
+/// `name thk = B3 -> 12.5`, so a note can use them without the sheet program.
+namespace vault.sheets
+
+pub fn is_sheet(path: str) -> bool { std.text.lower(path).ends_with(".bsheet") }
+
+/// The names as a note would have them, `{set thk = 12.5}`. Names without a number are left out.
+pub fn as_note(text: str) -> str {
+    let out: str = ""
+    for whole in text.lines() {
+        let line: str = vault.util.trim(whole)
+        // The cells come after this.
+        if line == "---" { break }
+        if !line.starts_with("name ") { continue }
+        let (at, _) = split_at(line, "=") ?? continue
+        let name: str = vault.util.trim(line[5..at].clone())
+        let (_, after) = split_at(line, " -> ") ?? continue
+        let value: str = vault.util.trim(line[after..line.len()].clone())
+        if name.contains(".") || name.contains("\\") || name.is_empty() || !is_plain(value) { continue }
+        out.push("{set $name = $value}\n")
+    }
+    out
+}
+
+priv fn split_at(line: str, sign: str) -> Option<(u64, u64)> {
+    match std.text.find_sub_in(line, 0, line.len(), sign) {
+        .Some(at) => .Some((at, at + sign.len())),
+        .None => .None,
+    }
+}
+
+priv fn is_plain(value: str) -> bool {
+    if value.is_empty() { return false }
+    match try std.num.parse_f64(value) {
+        .Ok(n) => std.f64.is_finite(n),
+        .Err(_) => false,
+    }
+}
+
+test "the names of a sheet are read with their values" {
+    let text = "bsheet 1\nname thk = B3 -> 12.5\nname n_holes = B4:B6 -> 4\nname kind = B7 -> steel\nname old = C1\nname low = C2 -> -3\nstyle A1 = bold\n---\nname x = A1 -> 5\n"
+    assert vault.sheets.as_note(text) == "{set thk = 12.5}\n{set n_holes = 4}\n{set low = -3}\n"
+    assert vault.sheets.as_note("a\tb\n") == ""
+    assert vault.sheets.is_sheet("C:\\x\\Gears.BSheet") && !vault.sheets.is_sheet("a.md")
+}
+
+/// The start of a sheet as a table for a font of one width.
+pub struct Table {
+    /// The letters of the columns.
+    pub head: str = ""
+    /// The numbers of the rows.
+    pub side: str = ""
+    pub text: str = ""
+    pub rows: u64 = 0
+    /// There is more than this.
+    pub cut: bool = false
+}
+
+priv const TABLE_ROWS: u64 = 200
+priv const TABLE_COLUMNS: u64 = 20
+priv const CELL_CHARS: u64 = 28
+
+priv fn chars_in(text: str) -> u64 {
+    let n: u64 = 0
+    for _ in text.chars() { n += 1 }
+    n
+}
+
+priv fn shortened(cell: str) -> str {
+    if chars_in(cell) <= CELL_CHARS { return cell.clone() }
+    let at: u64 = 0
+    for _ in 0..CELL_CHARS - 1 { at += vault.util.char_len(cell, at) }
+    "${cell[0..at]}…"
+}
+
+priv fn padded(text: str, width: u64, right: bool) -> str {
+    let gap: str = " ".repeat(width - std.num.min(chars_in(text), width))
+    if right { "$gap$text" } else { "$text$gap" }
+}
+
+/// What `BloodSheet show` prints, with its columns lined up. Numbers stand at the right.
+pub fn as_table(printed: str) -> Table {
+    let out = Table {}
+    let rows: Vec<Vec<str>> = []
+    let widths: Vec<u64> = []
+    for line in printed.lines() {
+        if rows.len() == TABLE_ROWS {
+            out.cut = true
+            break
+        }
+        let row: Vec<str> = []
+        for cell in vault.util.trim_end(line).split("\t") {
+            if row.len() == TABLE_COLUMNS {
+                out.cut = true
+                break
+            }
+            // A line break within a cell is printed as these two signs.
+            let text = shortened(cell.replace("\\n", " ↵ "))
+            if row.len() == widths.len() { widths.push(1) }
+            widths[row.len()] = std.num.max(widths[row.len()], chars_in(text))
+            row.push(text)
+        }
+        rows.push(row)
+    }
+    // Empty rows at the end say nothing.
+    while !rows.is_empty() && rows[rows.len() - 1].len() == 1 && rows[rows.len() - 1][0].is_empty() { rows.truncate(rows.len() - 1) }
+    if rows.is_empty() { return out }
+    out.rows = rows.len()
+    let side = chars_in("${rows.len()}")
+    let head = ""
+    for c in 0..widths.len() {
+        let letter: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[c..c + 1].clone()
+        // In the middle, as numbers are at the right and words at the left.
+        let before: str = " ".repeat((widths[c] - 1) / 2)
+        head.push(padded("$before$letter", widths[c] + 2, false))
+    }
+    out.head = vault.util.trim_end(head)
+    for r in 0..rows.len() {
+        let line = ""
+        for c in 0..rows[r].len() {
+            line.push(padded(rows[r][c], widths[c], is_plain(rows[r][c])))
+            line.push("  ")
+        }
+        if r > 0 {
+            out.text.push("\n")
+            out.side.push("\n")
+        }
+        out.side.push(padded("${r + 1}", side, true))
+        out.text.push(vault.util.trim_end(line))
+    }
+    out
+}
+
+test "a printed sheet becomes a table with lined up columns" {
+    let table = vault.sheets.as_table("part\tcount\nbolt M8\t12.5\n\t3\n\n\n")
+    assert table.head == "   A       B" && table.side == "1\n2\n3"
+    assert table.text == "part     count\nbolt M8   12.5\n             3"
+    assert table.rows == 3 && !table.cut
+    let long: str = "x".repeat(40)
+    assert vault.sheets.as_table(long).text == "${"x".repeat(27)}…"
+    assert vault.sheets.as_table("a\n".repeat(300)).cut && vault.sheets.as_table("a\n".repeat(300)).rows == 200
+    assert vault.sheets.as_table("").rows == 0
+}

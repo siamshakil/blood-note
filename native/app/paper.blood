@@ -1,0 +1,133 @@
+namespace app
+
+// Printing and PDF. The note becomes a web page in the data folder, and Edge, a part of Windows, prints it.
+
+/// A page that becomes a PDF, for the worker.
+pub struct PdfJob {
+    pub program: str
+    pub page: str
+    pub pdf: str
+    /// A profile of its own, so that a running browser does not take the job over.
+    pub profile: str
+}
+
+pub struct PdfDone {
+    pub pdf: str
+    pub error: str
+}
+
+priv const BROWSERS: [str; 4] = [
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+    "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+]
+
+priv fn browser() -> Option<str> needs { std.sys.Fs } {
+    for path in BROWSERS { if vault.util.is_file(path) { return .Some(path.clone()) } }
+    .None
+}
+
+// Writes the page. None if that failed, which it then has said.
+priv fn write_page(mut s: app.App, i: u64, name: str, prints: bool) -> Option<str> needs { std.sys.Fs } {
+    s.sync(i)
+    let text: str = s.tabs[i].doc.text.clone()
+    let from: Option<str> = .None
+    if s.tabs[i].doc.path is .Some(p) { from = .Some(p.clone()) }
+    s.finder.begin()
+    let images: Map<str, str> = []
+    for link in vault.page.pictures(text) {
+        if (move s.finder.find_image(from, link)) is .Ok(path) { images.insert(link.clone(), vault.page.file_address(absolute_path(path))) }
+    }
+    let html = vault.page.html(text, s.tabs[i].doc.name(), s.settings.font, is_markdown(s.tabs[i].doc.name()) || from.is_none(), images, prints)
+    let folder = std.path.join(s.data, "print")
+    let file = std.path.join(folder, name)
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text(file, html)?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            s.dialog = .Some(.Error { message: "Could not write the page $file:\n$kind" })
+            return .None
+        }
+    }
+    .Some(file)
+}
+
+priv fn no_browser(mut s: app.App) { s.dialog = .Some(.Error { message: "Printing needs Microsoft Edge or Google Chrome, and neither was found." }) }
+
+/// Shows the note in Edge with its print window open.
+pub fn App.print(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
+    s.menu = .None
+    let .Some(program) = browser() else {
+        no_browser(mut s)
+        return
+    }
+    let .Some(page) = write_page(mut s, s.active, "print.html", true) else { return }
+    try {
+        win.Desktop.start_with(program, ["--app=${vault.page.file_address(absolute_path(page))}", "--no-first-run", "--user-data-dir=${absolute_path(std.path.join(s.data, "print/window"))}"])?
+        s.notify("Opening the print window…")
+    } catch {
+        e => { s.dialog = .Some(.Error { message: "Could not start the browser to print.\n$e" }) }
+    }
+}
+
+/// Asks where the PDF goes and has it made.
+pub fn App.export_pdf(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
+    s.menu = .None
+    let .Some(program) = browser() else {
+        no_browser(mut s)
+        return
+    }
+    let i = s.active
+    let name = s.tabs[i].doc.name()
+    let dot = std.text.rfind(name, ".") catch { NotFound { .. } => name.len() }
+    let folder: Option<str> = .None
+    if s.tabs[i].doc.path is .Some(path) { folder = vault.util.parent(path) }
+    let chosen: Option<str> = .None
+    try {
+        chosen = win.Desktop.save_file(s.window, "${name[0..dot]}.pdf", folder)?
+    } catch {
+        e => { s.dialog = .Some(.Error { message: "The save dialog could not be opened.\n$e" }) }
+    }
+    let .Some(pdf) = chosen else { return }
+    let .Some(page) = write_page(mut s, i, "pdf-${s.now_ns}.html", false) else { return }
+    s.pdfs.push(app.PdfJob { program, page: absolute_path(page), pdf, profile: absolute_path(std.path.join(s.data, "print/browser")) })
+    s.notify("Making the PDF…")
+}
+
+/// Has the browser make the PDF. Takes a second or more, so not on the window's thread.
+pub fn make_pdf(job: app.PdfJob) -> app.PdfDone needs { std.sys.Process, std.sys.Fs } {
+    let error = ""
+    // An older file with this name must not pass for the new one.
+    let part = "${job.page}.pdf"
+    try {
+        let cmd = std.sys.command(job.program)
+        cmd.args = ["--headless", "--disable-gpu", "--no-first-run", "--disable-extensions", "--no-pdf-header-footer", "--user-data-dir=${job.profile}", "--print-to-pdf=$part", vault.page.file_address(job.page)]
+        cmd.timeout_ns = 60000000000
+        let _ = std.sys.Process.run_status(cmd)?
+        if vault.util.is_file(part) {
+            let bytes = std.sys.Fs.read(part)?
+            std.sys.Fs.write(job.pdf, bytes)?
+        } else {
+            error = "the browser made no file"
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => { error = if kind == .TimedOut { "it took too long" } else { "$kind" } }
+    }
+    remove_file(part)
+    remove_file(job.page)
+    app.PdfDone { pdf: job.pdf.clone(), error }
+}
+
+pub fn App.pdf_done(mut s: app.App, done: app.PdfDone) needs { win.Desktop } {
+    if !done.error.is_empty() {
+        s.dialog = .Some(.Error { message: "Could not make ${done.pdf}: ${done.error}.\nIf it is open in another program, close it there first." })
+        return
+    }
+    s.tree.refresh()
+    s.notify("Saved as ${vault.util.file_name(done.pdf) ?? done.pdf.clone()}")
+    try { win.Desktop.reveal(done.pdf)? } catch {
+        e => { s.notify("Saved, but Windows could not show it: $e") }
+    }
+}

@@ -37,6 +37,10 @@ pub struct Settings {
     pub sound: bool
     /// Saves notes that have a file without being asked.
     pub autosave: bool
+    /// Brings results up to date while writing.
+    pub live_calc: bool
+    /// Notes and sheets are shown when the mouse rests on a link to them.
+    pub link_preview: bool
     /// Decimals of results, or none for as many as needed, up to three.
     pub decimals: Option<u64>
     /// The note that is opened at the start, or nothing.
@@ -54,7 +58,7 @@ pub fn Settings.new() -> app.Settings {
     Settings {
         font: "", font_file: "", font_size: FONT_DEFAULT, theme: "Sky", text_width: WIDTH_DEFAULT,
         full_width: false, line_numbers: false, wrap: true, motion: core.motion.Motion.new(),
-        goal: 0, sound: true, autosave: false, decimals: .None, scratchpad: "", sheet_app: "", pinned: [], keys: [], spot: .None,
+        goal: 0, sound: true, autosave: false, live_calc: true, link_preview: true, decimals: .None, scratchpad: "", sheet_app: "", pinned: [], keys: [], spot: .None,
     }
 }
 
@@ -95,6 +99,9 @@ priv struct Stored {
     @std.Json(omit_empty)
     autosave: Option<bool> = .None
     @std.Json(omit_empty)
+    live_calc: Option<bool> = .None
+    link_preview: Option<bool> = .None
+    @std.Json(omit_empty)
     decimals: Option<u64> = .None
     @std.Json(omit_empty)
     scratchpad: Option<str> = .None
@@ -121,6 +128,8 @@ priv fn fill(mut s: app.Settings, stored: app.Stored) {
     if stored.goal is .Some(v) { s.goal = v }
     if stored.sound is .Some(v) { s.sound = v }
     if stored.autosave is .Some(v) { s.autosave = v }
+    if stored.live_calc is .Some(v) { s.live_calc = v }
+    if stored.link_preview is .Some(v) { s.link_preview = v }
     s.decimals = stored.decimals
     if stored.scratchpad is .Some(v) { s.scratchpad = v.clone() }
     if stored.sheet_app is .Some(v) { s.sheet_app = v.clone() }

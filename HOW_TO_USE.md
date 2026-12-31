@@ -1,6 +1,6 @@
 # How to use Blood Note
 
-User manual for version 1.3.0.
+User manual for version 1.6.0.
 
 Everything Blood Note can do, and how to do it. For a short overview, see the [README](README.md). The exact rules are in the [product document](PRD.md).
 
@@ -21,11 +21,14 @@ Everything Blood Note can do, and how to do it. For a short overview, see the [R
 - [Images](#images)
 - [Versions](#versions)
 - [Zip it](#zip-it)
+- [Print and PDF](#print-and-pdf)
+- [More windows](#more-windows)
 - [Zen mode and full screen](#zen-mode-and-full-screen)
 - [Themes, fonts and other settings](#themes-fonts-and-other-settings)
 - [Example: an IELTS or GRE essay](#example-an-ielts-or-gre-essay)
 - [Your own shortcuts](#your-own-shortcuts)
 - [All shortcuts](#all-shortcuts)
+- [Commands without a window](#commands-without-a-window)
 - [Questions](#questions)
 
 ## First steps
@@ -34,7 +37,7 @@ Everything Blood Note can do, and how to do it. For a short overview, see the [R
 2. Press Ctrl+S to save it, preferably in the folder where you keep your notes. Links, images, versions and Zip it only work in saved notes.
 3. Everything else is in the menu, at the left end of the status bar at the bottom. Rest the mouse on a button to see what it does.
 
-The buttons at the bottom right, above the status bar, are from left to right: calculate, clear results, file tree, outline, versions, theme, split view, swap the two notes (only in split view) and pin on top. A narrow window shows fewer of them; everything is in the menu too.
+The buttons at the bottom right, above the status bar, are from left to right: calculate, clear results, open a sheet, file tree, outline, pinned notes, versions, new window, theme, split view, swap the two notes (only in split view) and pin on top. A narrow window shows fewer of them; everything is in the menu too.
 
 ## Files and tabs
 
@@ -43,14 +46,14 @@ The buttons at the bottom right, above the status bar, are from left to right: c
 | New note | Ctrl+N |
 | Open one or more files | Ctrl+O, or "Open with" in Windows |
 | Save / save as | Ctrl+S / Ctrl+Shift+S |
-| Rename the note and its file | Double-click its tab quickly, or **Rename** in the menu. Enter confirms, Esc cancels |
+| Rename the note and its file | Click its tab twice within about a second, or **Rename** in the menu. Enter confirms, Esc cancels |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab |
 | Close the tab | Ctrl+W |
 
 - `.txt` and `.md` files can be opened. In `.md` files, [headings and lines](#writing) are shown as such. Other Markdown is shown as plain text.
 - A dot on the tab means there are unsaved changes. You are asked before they are lost.
-- About a second after another program finishes writing, the note takes the changes. Your cursor stays with the text. Ctrl+Z undoes the change in one step. A notice tells you what happened, also when you come back to the window. Press F9 to update Calc results.
-- Blood Note joins the changes with your unsaved text. If you both changed the same lines, your text stays as it is. A notice tells you to press Ctrl+S to choose Save as, Overwrite, Load file or Cancel.
+- About a second after another program finishes writing, the note takes the changes. Your cursor stays with the text. Ctrl+Z undoes the change in one step. A notice tells you what happened, also when you come back to the window. Calc results follow by themselves.
+- Blood Note joins the changes with your unsaved text. Changes to different words of one paragraph are joined too. If you both changed the same words, your text stays as it is. A notice tells you to press Ctrl+S to choose Save as, Overwrite, Load file or Cancel.
 - **Autosave** is in the menu under Settings, and off at first. It saves notes that have a file when you pause, leave the window or close them. It saves joined changes too. If the changes can't be joined or the file is gone, it pauses for that note and tells you. Press Ctrl+S to decide. Calculated results are saved too, also those from opening a note.
 - After a crash or power cut, unsaved text is back at the next start. Save it then, as it isn't in the file yet.
 
@@ -69,6 +72,23 @@ From then on, it opens at every start, and it always saves itself, also with aut
 
 To use another program, choose **Sheet app…** in the menu under Settings.
 
+A note and a sheet can use each other's values and open each other:
+
+| In a note | What it does |
+|---|---|
+| `[[gears.bsheet]]` | Ctrl+click opens the sheet. After `[[`, sheets are suggested too |
+| `{[[gears.bsheet]].thk}` | The value of the cell named `thk` in the sheet |
+| `{set half = [[gears.bsheet]].thk / 2}` | The same in a formula |
+
+| In a Blood Sheet cell | What it does |
+|---|---|
+| `[[motor-plate]]` | Ctrl+click opens the note |
+| `=NOTE("motor-plate","thk")` | The value of `{set thk = 12.5}` in the note |
+
+Name a cell in Blood Sheet with Ctrl+F3. Values are read from the saved file, so save the sheet or note first. A note takes new values with F9, while you type, when the other note changes in Blood Note, and when you come back to the window.
+
+**Windows that stick:** drag a Blood Note or Blood Sheet window near another one, and it is drawn to its edge. Windows that touch then move together. Hold Ctrl to move one alone, and press Esc while dragging to put them back.
+
 ## Writing
 
 - **Undo and redo:** Ctrl+Z and Ctrl+Y.
@@ -78,6 +98,9 @@ To use another program, choose **Sheet app…** in the menu under Settings.
 - **Headings:** in `.md` files, `# `, `## ` and `### ` at the start of a line make it bold and larger. The first kind also gets a line below it.
 - **Separating line:** `---` alone on a line. You see the dashes while the cursor is on it.
 - **Code blocks:** in `.md` files, what is between two lines of ` ``` ` has a box and a font of one width, also `table` blocks. `# comment` in them is no heading.
+- **Quotes:** in `.md` files, lines whose first character is `>` have a box. Lines next to each other share one.
+- **Metadata:** in `.md` files, what is between two `---` lines at the very top is shown as a card, with names at the left and values at the right. Put the cursor in it to edit it as plain text. The file isn't changed.
+- **Right mouse button:** cut, copy, paste and select all, and more for what you click: a link, a value or selected text.
 - **Select a line:** Shift+Space. Again takes the next line too.
 - **Move lines:** Alt+Up and Alt+Down, for the line of the cursor or all selected lines.
 - **Indent lines:** Alt+Right adds four spaces, Alt+Left takes them away.
@@ -196,9 +219,10 @@ Ctrl+Shift+F opens a list on the left, in the place of the file tree. Type at le
 
 - It searches the `.md` and `.txt` files of your Obsidian vault if the note is in one, or else the note's folder and the folders in it. Hidden folders, such as `.versions`, and files over 20 MB are left out.
 - **Names** are at the top, with their folder on the right. All words you type have to be in the name, in any order: `plan harb` finds `Harbour plan.md`. Click one, or press Enter, to open it.
-- **Places in the text** are below, grouped by note. There, exactly what you type is searched for. Open notes come first, with what you see in them, saved or not.
+- **Places in the text** are below, grouped by note, with its folder on the right. There, exactly what you type is searched for. Open notes come first, with what you see in them, saved or not.
 - Click a place to open the note there. Or press the down arrow in the box, and then Enter. Esc closes the list.
-- It lists up to 20 lines of each note, and up to 500 places in all, and up to 50 names.
+- It lists up to 20 lines of each note, and up to 500 places in all, and up to 50 names. If a note has more, **More in this note…** goes to the first place that is not listed.
+- Files that are not UTF-8 text are left out, as Blood Note can't open them.
 
 It needs `rg.exe` beside `BloodNote.exe`. Keep them together if you move the program.
 
@@ -243,8 +267,10 @@ The plate is {width = 120} x {length = 240} mm, so {area = 28800} mm2.
 | Constant | `pi` |
 
 - **Without a table:** `{set thk = 8}` defines a value in the middle of your text. Formulas work too: `{set area = thk * 20}`.
+- **Only a result:** `{set 8+9+1}` becomes `{set 8+9+1==>18}`.
 - **From a word:** select it and press Alt+S. `width` becomes `{set width = }`, with the cursor where the value goes.
 - **Text instead of a number:** `{set FN_1 = "any text"}`, also over several lines. Write `{place FN_1}` where you want it, and F9 writes the text after it: `{place FN_1} : any text`. Change the text and press F9, and it is replaced everywhere in the note. If you change what was written by hand, or change the `{set}` without pressing F9 before you close the note, Blood Note can't tell where the old text ends. It then leaves it alone and tells you; delete the old text and press F9. After `{`, your texts are in the list of suggestions, and choosing one writes `{place FN_1}`.
+- **Values in a text:** write a name in brackets, such as `{set note_1 = "Cut {b} pieces"}`. With `b` at 300, `{place note_1}` gives `Cut 300 pieces`, and F9 updates it when `b` changes. `{[[motor-plate]].thickness}` works too. A name that isn't defined stays as `{b}`. Don't change such a number by hand where the text is placed, as F9 replaces it.
 - **From another note:** `[[motor-plate]].thickness` in a formula, or `{[[motor-plate]].thickness}` in the text.
 - **Units** aren't calculated. Put them in the name, such as `thk_mm`.
 - **Names that aren't defined** count as 0, and a message tells you which ones they are.
@@ -252,12 +278,12 @@ The plate is {width = 120} x {length = 240} mm, so {area = 28800} mm2.
 - **Clear results**, in the menu or with the eraser button, removes all results and keeps the formulas.
 - **Decimal places**, in the menu under Settings: *Auto* shows up to 3 and leaves out zeros at the end. With a number from 0 to 10, every result has exactly that many. Only what is shown is rounded, and Calc goes on with the full value. Press F9 to see the change.
 
-Notes are also calculated when you open them.
+Notes are also calculated when you open them, and about half a second after you stop typing. **Calc while typing**, in the menu under Settings, turns the second one off. It also shows how long the last time took. While you type, nothing is said about errors; press F9 to see them. Other open notes that use a value from this one follow too.
 
 ## Links and the file tree
 
 - Type `[[` and choose a note from the box: up and down to choose, Tab or Enter to accept, Esc to close.
-- Ctrl+click on a link opens the note.
+- Ctrl+click on a link opens the note. If there is no such note, it is made beside this one.
 - **Web links:** addresses such as `https://example.com`, `www.example.com` or `mailto:me@example.com`, and `[text](https://example.com)`, have the colour of links. Ctrl+click opens them in your browser or mail program.
 - **Markdown links** to files work too: `[text](folder/note.md)`, also to `.txt` files and images. The path starts at the note's own folder.
 - `[[note|other text]]` and `[[note#heading]]` work too. The heading is ignored.
@@ -271,7 +297,9 @@ Notes are found in the same folder, or anywhere in your Obsidian vault if the no
 
 **Use an existing image:** type `![[` and choose one, or write `![label](path/photo.png)`.
 
-**Look at it:** rest the mouse on the link for a preview. Click the preview, or Ctrl+click the link, to open the image next to your text. There you can:
+**Look at it:** rest the mouse on the link for a preview. Links to notes and sheets have one too, which scrolls: move the mouse onto it and turn the wheel. Click it to open the note or sheet. Sheets need Blood Sheet, and show their first 200 rows, with the column letters and row numbers always in view. *Preview links*, in the menu under Settings, turns these off and shows how long the last one took.
+
+For an image: Click the preview, or Ctrl+click the link, to open the image next to your text. There you can:
 
 - zoom with the mouse wheel and move the image by dragging it
 - double-click to fit it again
@@ -290,16 +318,25 @@ Versions let you try a direction without losing the text you had. Something like
 
 As saving writes to the open version, make a new version to keep a text exactly as it is.
 
-- **Merge:** hold Ctrl and click two or more versions, then **Merge**. Their changes come together in a new version, and the old ones stay. Where two versions changed the same line, both texts are kept between `<<<<<<<` and `>>>>>>>` for you to choose.
+- **Merge:** hold Ctrl and click two or more versions, then **Merge**. Their changes come together in a new version, and the old ones stay. Where two versions changed the same words, or one of them rewrote most of a paragraph, both texts are kept between `<<<<<<<` and `>>>>>>>` for you to choose.
 - **Detach** (the arrow button) saves a version as a note of its own beside this one, with a link back to it.
 - **Compare with…** compares two versions with each other.
 - The open version can only be deleted if it is the last one.
 
-Versions are plain text files in the folder `.versions` next to the note. In notes from Blood Note 1.1.1, a text that was in no version becomes the version `Working copy`.
+Versions are plain text files in the folder `.versions` next to the note. If you rename a note in another program, its versions come along when you open it, and if you move it within a vault, when you open its versions. The text has to be mostly the same. In notes from Blood Note 1.1.1, a text that was in no version becomes the version `Working copy`.
 
 ## Zip it
 
 **Zip it…** in the menu puts a note into one zip file, to hand it over or keep it. Choose what goes in: images, linked notes and versions. Versions are off at first, so that you don't give old drafts away by accident. The zip is saved next to the note, and the links still work after unzipping.
+
+## Print and PDF
+
+**Print…** and **Save as PDF…** are in the menu. Metadata, headings, quotes, tables, lists, bold text and images are shown as such on paper. Both use Microsoft Edge, which is part of Windows, or else Google Chrome. To leave out the date and address at the edges of a print, turn off "Headers and footers" under *More settings* in the print window.
+
+## More windows
+
+- **Ctrl+Shift+N**, or the button in the lower bar, opens another window.
+- Right-click a tab and choose **Move to a new window**. Text that isn't saved goes with it.
 
 ## Zen mode and full screen
 
@@ -334,11 +371,12 @@ You can use F1 to F12 (not F11), and Ctrl or Alt with a letter, digit or sign. C
 
 ## All shortcuts
 
-These are the usual ones. New version, Clear results, Swap panes, Open scratchpad and Open a sheet have none, but you can give them one.
+These are the usual ones. New version, Clear results, Swap panes, Open scratchpad, Open a sheet, Print, Save as PDF and Move the note to a new window have none, but you can give them one.
 
 | Shortcut | Action |
 |---|---|
 | Ctrl+N or Ctrl+T | New note |
+| Ctrl+Shift+N | New window |
 | Ctrl+O | Open |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
 | Ctrl+W | Close the tab |
@@ -368,6 +406,20 @@ These are the usual ones. New version, Clear results, Swap panes, Open scratchpa
 | F12 or Ctrl+Shift+Z | Zen mode |
 | F11 | Full screen |
 | Esc | Close what is open, or leave zen mode |
+
+## Commands without a window
+
+For scripts and for programs such as Claude Code:
+
+| Command | What it does |
+|---|---|
+| `BloodNote.exe names plate.md` | Lists the variables with value and formula |
+| `BloodNote.exe get plate.md thk` | Shows a value |
+| `BloodNote.exe set plate.md thk "25/2"` | Changes a variable, calculates and saves |
+| `BloodNote.exe calc plate.md` | Calculates and saves |
+| `BloodNote.exe check plate.md` | Lists what is wrong, and saves nothing |
+
+If anything is wrong, nothing is saved and the exit code is 1. In PowerShell, add `| Out-String` to see the answer. `--help` lists the commands too.
 
 ## Questions
 

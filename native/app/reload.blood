@@ -2,7 +2,7 @@ namespace app
 
 // Changes that other programs, such as an AI agent, make to an open file. They come into the
 // note by themselves. Text that is not saved is never lost: it is joined with what came, and if
-// both changed the same lines, nothing happens until the user has chosen.
+// both changed the same words, nothing happens until the user has chosen.
 
 /// How often the files are looked at.
 pub const LOOK_NS: u64 = 500000000
@@ -16,7 +16,7 @@ pub struct Watch {
     pub seen: str = ""
     /// The same from the last look. A file is only read once it has stopped changing.
     pub before: str = ""
-    /// Both changed the same lines, and the user has not chosen yet.
+    /// Both changed the same words, and the user has not chosen yet.
     pub clash: bool = false
 }
 
@@ -67,10 +67,16 @@ priv fn App.take_outside(mut s: app.App, i: u64, now: str) -> bool needs { std.s
         .Changed { outside } => {
             let unsaved = s.tabs[i].doc.is_dirty()
             s.tabs[i].watch.seen = now.clone()
-            let .Some(text) = s.tabs[i].doc.joined(outside) else {
+            let joined = s.tabs[i].doc.joined(outside)
+            // Old results are no reason to ask; new ones follow at once.
+            if joined.is_none() && s.settings.live_calc && !s.is_snippets(i) {
+                let placed: Vec<str> = s.tabs[i].placed.clone()
+                joined = s.tabs[i].doc.joined_without(outside, { text => without_results(text, placed) })
+            }
+            let .Some(text) = joined else {
                 s.tabs[i].watch.clash = true
                 s.tabs[i].auto.held = true
-                s.tell_outside("$name: another program changed the same lines. Ctrl+S to choose")
+                s.tell_outside("$name: another program changed the same words. Ctrl+S to choose")
                 return true
             }
             let visible = s.tabs[i].doc.text != text
@@ -88,6 +94,12 @@ priv fn App.take_outside(mut s: app.App, i: u64, now: str) -> bool needs { std.s
             return true
         }
     }
+}
+
+priv fn without_results(text: str, placed: Vec<str>) -> str {
+    let texts = vault.texts.clear(text, placed)
+    let edits = vault.texts.merged(vault.calc.clear(texts.rest), texts.edits)
+    vault.calc.apply(text, edits.view_of())
 }
 
 // Makes the note `text`, as one step of undo, with the cursor and the page where they were.
@@ -113,6 +125,10 @@ priv fn App.bring_in(mut s: app.App, i: u64, text: str, outside: core.document.O
             let to = s.tabs[i].ed.floor(std.num.min(vault.calc.moved(top, edits.view_of()), s.tabs[i].ed.len()))
             s.tabs[i].ed.scroll_to_top_offset(to)
         }
+        // The results belong to the same step of undo.
+        s.tabs[i].led = false
+        s.calculate_soon(i)
+        s.others_soon(i)
     }
     s.tabs[i].doc.accept(outside)
     s.tabs[i].auto = app.Auto {}

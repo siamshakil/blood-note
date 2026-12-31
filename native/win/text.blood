@@ -114,6 +114,12 @@ pub fn check_program_path(path: str) -> () fails { win.Error } {
     if !std.text.lower(path).ends_with(".exe") { fail win.Error.Refused { why: "not a program" } }
 }
 
+/// Whether this may be given to the sheet program.
+pub fn check_sheet_path(path: str) -> () fails { win.Error } {
+    check_plain_path(path)?
+    if !std.text.lower(path).ends_with(".bsheet") { fail win.Error.Refused { why: "not a sheet" } }
+}
+
 fn check_plain_path(path: str) -> () fails { win.Error } {
     let p = native_path(path)
     if has_nul(p) || p.contains("\"") { fail win.Error.Refused { why: "bad character" } }

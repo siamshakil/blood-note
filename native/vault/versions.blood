@@ -500,10 +500,83 @@ pub fn files(note: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
-/// Keeps the versions with a note that got another name in the same folder.
+// At most this many folders are looked through for versions that were left behind.
+priv const MOST_FOLDERS: u64 = 5000
+
+/// The former path of a note whose versions stayed behind when another program renamed or moved
+/// it: that note is gone, and the text of its current version is that of this note, or most of its
+/// lines are still in it. None if the note has versions, or if more than one would do. Looks in
+/// the note's folder, or in all of `root`. `open` are notes that are in use, also without a file.
+pub fn left_behind(note: str, text: str, root: Option<str>, open: [str]) -> Option<str> needs { std.sys.Fs } {
+    let .Some(beside) = vault.util.parent(note) else { return .None }
+    if vault.util.trim(text).is_empty() || vault.util.is_dir(folder_of(note)) { return .None }
+    let used: Set<str> = []
+    for path in open { used.insert(vault.util.path_key(path)) }
+    let folders: Vec<str> = [(root ?? beside).clone()]
+    let equal: Vec<str> = []
+    let alike: Vec<str> = []
+    let at: u64 = 0
+    while at < folders.len() {
+        let folder: str = folders[at].clone()
+        at += 1
+        if root.is_some() {
+            for name in folders_in(folder) {
+                if !name.starts_with(".") && folders.len() < MOST_FOLDERS { folders.push(vault.util.join(folder, name)) }
+            }
+        }
+        for name in folders_in(vault.util.join(folder, FOLDER)) {
+            let old: str = vault.util.join(folder, name)
+            if used.contains(vault.util.path_key(old)) || vault.util.is_file(old) { continue }
+            let .Some(last) = last_text(old) else { continue }
+            if last == text { equal.push(old) } else if mostly_in(last, text) { alike.push(old) }
+        }
+    }
+    if equal.len() == 1 { return .Some(equal[0].clone()) }
+    if equal.is_empty() && alike.len() == 1 { return .Some(alike[0].clone()) }
+    .None
+}
+
+priv fn folders_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let found = try std.sys.Fs.list(folder)
+    let .Ok(entries) = found else { return out }
+    for entry in entries {
+        // Not links to folders, as they could lead in circles.
+        if entry.kind == .Dir { out.push(entry.name.clone()) }
+    }
+    out
+}
+
+priv fn last_text(note: str) -> Option<str> needs { std.sys.Fs } {
+    let opened: Option<History> = try History.open(note)
+    let .Some(history) = opened else { return .None }
+    let .Some(id) = history.current() else { return .None }
+    let text: Option<str> = try history.text(id)
+    let .Some(found) = text else { return .None }
+    // As in an open note, whatever wrote the file.
+    .Some(found.replace("\r\n", "\n"))
+}
+
+// Whether two of three lines of `old` are in `new`. A few lines say too little.
+priv fn mostly_in(old: str, new: str) -> bool {
+    let there: Set<str> = []
+    for line in new.split("\n") { there.insert(vault.util.trim(line)) }
+    let all: u64 = 0
+    let kept: u64 = 0
+    for line in old.split("\n") {
+        let bare: str = vault.util.trim(line)
+        if bare.is_empty() { continue }
+        all += 1
+        if there.contains(bare) { kept += 1 }
+    }
+    kept >= 3 && kept * 3 >= all * 2
+}
+
+/// Keeps the versions with a note that got another name or another folder.
 pub fn note_renamed(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let old: str = folder_of(from)
     let new: str = folder_of(to)
     if vault.util.same_path(old, new) || !vault.util.is_dir(old) { return }
+    if vault.util.parent(new) is .Some(folder) { std.sys.Fs.make_dir_all(folder)? }
     std.sys.Fs.rename(old, new)?
 }

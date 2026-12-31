@@ -4,6 +4,8 @@ namespace app
 
 priv fn make_tab(move doc: core.document.Document) -> app.Tab {
     let ed = editor.Editor.new(doc.text)
+    // Below the metadata, which is a card until the cursor is in it.
+    if is_markdown(doc.name()) && vault.headings.metadata(doc.text) is .Some(meta) { ed.set_selection(meta.after, meta.after) }
     let seen = ed.revision()
     app.Tab { doc, ed, seen }
 }
@@ -46,6 +48,9 @@ pub fn App.sync_all(mut s: app.App) {
 pub fn App.typed_in(mut s: app.App, i: u64) {
     if s.tabs[i].ed.revision() == s.tabs[i].seen { return }
     s.tabs[i].behind = true
+    s.tabs[i].led = false
+    s.calculate_soon(i)
+    s.others_soon(i)
     if s.tabs[i].ed.len() < SMALL_TEXT {
         s.sync(i)
     } else {
@@ -235,8 +240,9 @@ pub fn App.toggle_split(mut s: app.App, stacked: bool) {
     s.split = .Some(app.Split { stacked, other, second: false, ratio: 0.5 })
 }
 
-/// Makes changes to a document as one undo step, keeping the cursor at the same place.
-pub fn App.apply_edits(mut s: app.App, i: u64, edits: [vault.calc.Edit]) {
+/// Makes changes to a document as one undo step, keeping the cursor at the same place. `joined`
+/// makes them a part of the last step.
+pub fn App.apply_edits(mut s: app.App, i: u64, edits: [vault.calc.Edit], joined: bool = false) {
     if edits.len() == 0 { return }
     s.sync(i)
     let anchor = vault.calc.moved(s.tabs[i].ed.anchor(), edits)
@@ -245,7 +251,8 @@ pub fn App.apply_edits(mut s: app.App, i: u64, edits: [vault.calc.Edit]) {
     for e in edits {
         changes.push(editor.Edit { range: core.TextRange { start: e.range.start, end: e.range.end }, text: e.text.clone() })
     }
-    s.tabs[i].ed.apply_edits(changes)
+    if joined { s.tabs[i].ed.join_edits(changes) } else { s.tabs[i].ed.apply_edits(changes) }
+    if !joined { s.tabs[i].led = false }
     s.tabs[i].ed.set_selection(anchor, caret)
     s.sync_quiet(i)
 }

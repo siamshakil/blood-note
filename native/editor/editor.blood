@@ -94,6 +94,8 @@ pub struct Editor {
     priv top: u64 = 0
     priv sub: f32 = 0.0
     priv scroll_x: f32 = 0.0
+    /// Without scroll bars, as it follows another one.
+    priv follows: bool = false
     // Pixels scrolled so far, so the gliding caret doesn't bend with scrolling.
     priv vscroll: f64 = 0.0
     priv work_p: u64 = 0
@@ -420,6 +422,18 @@ pub fn Editor.replace(mut ed: editor.Editor, range: core.TextRange, text: str) {
 pub fn Editor.apply_edits(mut ed: editor.Editor, edits: Vec<editor.Edit>) {
     let changes = changes_of(ed, edits)
     commit(mut ed, move changes, .None, 0, false)
+}
+
+/// The same, as a part of the last undo step: what follows from a change goes with it.
+pub fn Editor.join_edits(mut ed: editor.Editor, edits: Vec<editor.Edit>) {
+    let changes = changes_of(ed, edits)
+    if changes.len() == 0 { return }
+    let before = Sel { anchor: ed.anchor, caret: ed.caret }
+    apply_changes(mut ed, changes)
+    ed.upstream = false
+    ed.goal_x = .None
+    let after = Sel { anchor: ed.anchor, caret: ed.caret }
+    ed.history.join(move changes, before, after)
 }
 
 /// Makes the document `text` as one undo step, changing only what differs.

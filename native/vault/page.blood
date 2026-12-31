@@ -1,0 +1,330 @@
+/// A note as a web page, for printing and PDF. It looks like the note on screen: the metadata, code,
+/// tables, quotes and pictures, and each line on a line of its own. Everything in the note is only
+/// text here, so nothing in it can run.
+namespace vault.page
+
+priv const STYLE: str = "@page{margin:18mm 16mm}*{box-sizing:border-box}body{font:11pt/1.5 FONT'Segoe UI','Nirmala UI',sans-serif;color:#1c1c1e;margin:0;overflow-wrap:anywhere;-webkit-print-color-adjust:exact;print-color-adjust:exact}p{margin:0}.gap{height:.8em}h1,h2,h3,h4,h5,h6{margin:.7em 0 .25em;line-height:1.25;break-after:avoid}h1{font-size:1.6em;border-bottom:1px solid #ccc;padding-bottom:.15em}h2{font-size:1.35em}h3{font-size:1.15em}h4,h5,h6{font-size:1em}hr{border:0;border-top:1px solid #bbb;margin:.8em 0}.box{background:#f3f4f6;border-radius:6px;padding:.5em .8em;margin:.4em 0}pre{font:9.5pt/1.45 Consolas,'Cascadia Mono',monospace;white-space:pre-wrap;margin:.4em 0}code{font:.9em Consolas,monospace;background:#f0f1f3;border-radius:3px;padding:0 .25em}.line{display:flex;justify-content:space-between;gap:1.5em;min-height:1.45em}.line b{color:#1a62b5;font-weight:600;white-space:nowrap}.meta b.t{display:block}.meta td{padding:0 1.4em 0 0;vertical-align:top}.meta td:first-child{color:#777;white-space:nowrap}.meta td:last-child{width:100%}.li{display:flex}.li>span:first-child{flex:none;width:1.5em}table.grid{border-collapse:collapse;margin:.4em 0}table.grid td,table.grid th{border:1px solid #bbb;padding:.2em .6em;text-align:left;vertical-align:top}tr,img{break-inside:avoid}img{max-width:100%;max-height:230mm}a{color:#1a62b5;text-decoration:none}"
+
+/// Text that is only text in a page.
+pub fn escaped(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+
+/// The address of a file on this computer.
+pub fn file_address(path: str) -> str {
+    let out = "file:///"
+    let slashed: str = path.replace("\\", "/")
+    for i in 0..slashed.len() {
+        let b: u8 = slashed.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == ':' || b == '.' || b == '-' || b == '_' || b == '~'
+        if plain { out.push_byte(b & 127) } else { out.push("%${hex(b / 16)}${hex(b % 16)}") }
+    }
+    out
+}
+
+priv fn hex(n: u8) -> str {
+    let digits: str = "0123456789ABCDEF"
+    digits[n.to_u64()..n.to_u64() + 1].clone()
+}
+
+priv struct Page {
+    body: str = ""
+    // An open block of its kind: quoted lines, or rows of a table.
+    quote: bool = false
+    grid: bool = false
+}
+
+/// The whole page. `images` has the address for each link to a picture that was found, and `markdown` is false
+/// for a plain text file. `prints` asks for a printer once it is shown.
+pub fn html(text: str, name: str, font: str, markdown: bool, images: Map<str, str>, prints: bool) -> str {
+    let page = Page {}
+    if markdown {
+        lines_of(mut page, text, images)
+    } else {
+        for line in text.split("\n") { page.body.push(plain_line(escaped(line))) }
+    }
+    let face = if font.is_empty() { "" } else { "'${font.replace("'", "").replace("<", "").replace("\\", "").replace(";", "").replace("}", "")}'," }
+    let script = if prints { "<script>onload=function(){print()};onafterprint=function(){close()}</script>" } else { "" }
+    let style = STYLE.replace("FONT", face)
+    "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>${escaped(name)}</title><style>$style</style>$script</head><body>\n${page.body}</body></html>\n"
+}
+
+priv fn plain_line(inner: str) -> str { if vault.util.trim(inner).is_empty() { "<div class=\"gap\"></div>\n" } else { "<p>$inner</p>\n" } }
+
+priv fn close_blocks(mut page: Page) {
+    if page.quote { page.body.push("</div>\n") }
+    if page.grid { page.body.push("</table>\n") }
+    page.quote = false
+    page.grid = false
+}
+
+priv fn lines_of(mut page: Page, text: str, images: Map<str, str>) {
+    let lines: Vec<str> = []
+    for line in text.split("\n") { lines.push(vault.util.trim_end(line)) }
+    let at: u64 = 0
+    if vault.headings.metadata(text) is .Some(meta) {
+        page.body.push("<div class=\"box meta\"><b class=\"t\">Metadata</b><table>\n")
+        for k in 1..meta.lines.len() - 1 {
+            let line = meta.lines[k]
+            page.body.push("<tr><td>${escaped(text[line.start..line.name_end].clone())}</td><td>${inline(text[line.value..line.end].clone(), images)}</td></tr>\n")
+        }
+        page.body.push("</table></div>\n")
+        at = meta.lines.len()
+    }
+    let blocks = vault.headings.code_blocks(text)
+    let b: u64 = 0
+    while at < lines.len() {
+        while b < blocks.len() && blocks[b].first < at { b += 1 }
+        if b < blocks.len() && blocks[b].first == at {
+            close_blocks(mut page)
+            code(mut page, lines, blocks[b])
+            at = blocks[b].last + 1
+            continue
+        }
+        // A table has a line of dashes below its head.
+        let head = lines[at].contains("|") && at + 1 < lines.len() && is_dashes(lines[at + 1]) && !page.grid
+        if head || (page.grid && lines[at].contains("|")) {
+            if head { close_blocks(mut page); page.body.push("<table class=\"grid\">\n"); page.grid = true }
+            if !is_dashes(lines[at]) {
+                let cell = if head { "th" } else { "td" }
+                page.body.push("<tr>")
+                for part in cells(lines[at]) { page.body.push("<$cell>${inline(part, images)}</$cell>") }
+                page.body.push("</tr>\n")
+            }
+            at += 1
+            continue
+        }
+        line_of(mut page, lines[at], images)
+        at += 1
+    }
+    close_blocks(mut page)
+}
+
+priv fn code(mut page: Page, lines: Vec<str>, block: vault.headings.Block) {
+    let calc = vault.util.trim(lines[block.first]) == "```table"
+    let last = block.last
+    // Without the lines of marks, if the block has an end.
+    let close = vault.util.trim(lines[last])
+    if last > block.first && !close.is_empty() && (vault.util.trim(close.replace("`", "")).is_empty() || vault.util.trim(close.replace("~", "")).is_empty()) { last -= 1 }
+    page.body.push("<pre class=\"box\">")
+    for i in block.first + 1..last + 1 {
+        if calc && std.text.find_sub_in(lines[i], 0, lines[i].len(), "==>") is .Some(arrow) {
+            let left = vault.util.trim_end(lines[i][0..arrow].clone())
+            page.body.push("<div class=\"line\"><span>${escaped(left)}</span><b>${escaped(lines[i][arrow..lines[i].len()].clone())}</b></div>")
+        } else if calc {
+            page.body.push("<div class=\"line\"><span>${escaped(lines[i])}</span></div>")
+        } else {
+            page.body.push("${escaped(lines[i])}\n")
+        }
+    }
+    page.body.push("</pre>\n")
+}
+
+priv fn is_dashes(line: str) -> bool {
+    if !line.contains("-") || !line.contains("|") { return false }
+    for i in 0..line.len() {
+        let c: u8 = line.byte(i)
+        if c != '-' && c != '|' && c != ':' && c != ' ' { return false }
+    }
+    true
+}
+
+// The cells of a row. A link can have a `\|` in it.
+priv fn cells(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let row: str = vault.util.trim(line)
+    let from: u64 = if row.starts_with("|") { 1 } else { 0 }
+    for i in from..row.len() {
+        if row.byte(i) != '|' || (i > 0 && row.byte(i - 1) == '\\') { continue }
+        out.push(vault.util.trim(row[from..i].clone()))
+        from = i + 1
+    }
+    if from < row.len() { out.push(vault.util.trim(row[from..row.len()].clone())) }
+    out
+}
+
+priv fn line_of(mut page: Page, line: str, images: Map<str, str>) {
+    if page.grid { close_blocks(mut page) }
+    if line.starts_with(">") {
+        if !page.quote { page.body.push("<div class=\"box\">\n") }
+        page.quote = true
+        page.body.push(plain_line(inline(vault.util.trim(line[1..line.len()].clone()), images)))
+        return
+    }
+    close_blocks(mut page)
+    let lead: u64 = 0
+    let indent: u64 = 0
+    while lead < line.len() && (line.byte(lead) == ' ' || line.byte(lead) == '\t') {
+        indent += if line.byte(lead) == '\t' { 4 } else { 1 }
+        lead += 1
+    }
+    let rest: str = line[lead..line.len()].clone()
+    let marks: u64 = 0
+    while marks < rest.len() && rest.byte(marks) == '#' { marks += 1 }
+    if marks > 0 && marks <= 6 && marks < rest.len() && rest.byte(marks) == ' ' && lead <= 3 {
+        page.body.push("<h$marks>${inline(vault.util.trim(rest[marks..rest.len()].clone()), images)}</h$marks>\n")
+        return
+    }
+    if rest.len() >= 3 && lead <= 3 && (rest.replace("-", "").is_empty() || rest.replace("*", "").is_empty() || rest.replace("_", "").is_empty()) {
+        page.body.push("<hr>\n")
+        return
+    }
+    if item_mark(rest) is .Some(end) {
+        let mark: str = rest[0..end].clone()
+        let shown = if mark.len() == 1 { "•" } else { mark }
+        let inside: str = rest[end + 1..rest.len()].clone()
+        if inside.starts_with("[ ] ") {
+            shown = "☐"
+            inside = inside[4..inside.len()].clone()
+        } else if inside.starts_with("[x] ") || inside.starts_with("[X] ") {
+            shown = "☑"
+            inside = inside[4..inside.len()].clone()
+        }
+        page.body.push("<div class=\"li\" style=\"margin-left:${indent * 5 + 6}pt\"><span>$shown</span><span>${inline(inside, images)}</span></div>\n")
+        return
+    }
+    if indent > 0 && !rest.is_empty() {
+        page.body.push("<p style=\"margin-left:${indent * 5}pt\">${inline(rest, images)}</p>\n")
+        return
+    }
+    page.body.push(plain_line(inline(rest, images)))
+}
+
+// Where the mark of a list item ends: `-`, `*`, `+` or a number with a dot, and a space.
+priv fn item_mark(text: str) -> Option<u64> {
+    if text.starts_with("- ") || text.starts_with("* ") || text.starts_with("+ ") { return .Some(1) }
+    let n: u64 = 0
+    while n < text.len() && n < 6 && text.byte(n) >= '0' && text.byte(n) <= '9' { n += 1 }
+    if n == 0 || n + 1 >= text.len() || (text.byte(n) != '.' && text.byte(n) != ')') || text.byte(n + 1) != ' ' { return .None }
+    .Some(n + 1)
+}
+
+// Links, pictures, code, and bold, italic and struck text within a line.
+priv fn inline(line: str, images: Map<str, str>) -> str {
+    let out = ""
+    let links = vault.links.find_every(line)
+    let k: u64 = 0
+    let at: u64 = 0
+    // What is open, in the order it was opened.
+    let open: Vec<str> = []
+    while at < line.len() {
+        while k < links.len() && links[k].start < at { k += 1 }
+        if k < links.len() && links[k].start == at {
+            // The `!` of `![[a.png]]` is before the link.
+            out.push(link_html(line[at..links[k].end].clone(), images))
+            at = links[k].end
+            continue
+        }
+        let c: u8 = line.byte(at)
+        if c == '!' && k < links.len() && links[k].start == at + 1 && images.contains(line[at + 1..links[k].end].clone()) {
+            at += 1
+            continue
+        }
+        if c == '\\' && at + 1 < line.len() && "*_`~#[]|\\".contains(line[at + 1..at + 1 + vault.util.char_len(line, at + 1)]) {
+            out.push(escaped(line[at + 1..at + 2].clone()))
+            at += 2
+            continue
+        }
+        if c == '`' && std.text.find_sub_in(line, at + 1, line.len(), "`") is .Some(end) && end > at + 1 {
+            out.push("<code>${escaped(line[at + 1..end].clone())}</code>")
+            at = end + 1
+            continue
+        }
+        if mark_at(line, at) is .Some(mark) {
+            let tag = if mark.len() == 1 { "i" } else if mark == "~~" { "s" } else { "b" }
+            if !open.is_empty() && open[open.len() - 1] == mark {
+                out.push("</$tag>")
+                open.truncate(open.len() - 1)
+                at += mark.len()
+                continue
+            }
+            if !open.contains(mark) && closes(line, at + mark.len(), mark) {
+                out.push("<$tag>")
+                open.push(mark.clone())
+                at += mark.len()
+                continue
+            }
+        }
+        let n = vault.util.char_len(line, at)
+        out.push(escaped(line[at..at + n].clone()))
+        at += n
+    }
+    while !open.is_empty() {
+        let mark = open[open.len() - 1].clone()
+        out.push(if mark.len() == 1 { "</i>" } else if mark == "~~" { "</s>" } else { "</b>" })
+        open.truncate(open.len() - 1)
+    }
+    out
+}
+
+priv fn mark_at(line: str, at: u64) -> Option<str> {
+    let rest: view str = line[at..line.len()]
+    for mark in ["**", "__", "~~"] { if rest.starts_with(mark) { return .Some(mark.clone()) } }
+    // In "snake_case", it is a letter.
+    if rest.starts_with("_") {
+        let inside = at > 0 && at + 1 < line.len() && is_letter(line.byte(at - 1)) && is_letter(line.byte(at + 1))
+        return if inside { .None } else { .Some("_") }
+    }
+    if rest.starts_with("*") { return .Some("*") }
+    .None
+}
+
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b >= 128 }
+
+// Whether something after `from` ends here: marked text does not start with a space, or end after one.
+priv fn closes(line: str, from: u64, mark: str) -> bool {
+    if from >= line.len() || line.byte(from) == ' ' { return false }
+    let at = from + 1
+    while std.text.find_sub_in(line, at, line.len(), mark) is .Some(end) {
+        if line.byte(end - 1) != ' ' { return true }
+        at = end + 1
+    }
+    false
+}
+
+priv fn link_html(link: str, images: Map<str, str>) -> str {
+    if images.get_cloned(link) is .Some(address) {
+        let size = ""
+        if std.text.find_sub_in(link, 0, link.len(), "|") is .Some(bar) {
+            let after: str = link[bar + 1..link.len()].clone()
+            let digits = after.replace("]", "")
+            let all = !digits.is_empty() && digits.len() < 5
+            for i in 0..digits.len() { if digits.byte(i) < '0' || digits.byte(i) > '9' { all = false } }
+            if all { size = " width=\"$digits\"" }
+        }
+        return "<img src=\"${escaped(address)}\"$size>"
+    }
+    if vault.links.web_address(link) is .Some(address) {
+        let label = link.clone()
+        if link.starts_with("[") && std.text.find_sub_in(link, 0, link.len(), "](") is .Some(cut) { label = link[1..cut].clone() }
+        return "<a href=\"${escaped(address)}\">${escaped(label)}</a>"
+    }
+    if link.starts_with("[[") {
+        let inner: str = link[2..link.len() - 2].clone()
+        if std.text.find_sub_in(inner, 0, inner.len(), "|") is .Some(bar) { inner = inner[bar + 1..inner.len()].clone() }
+        return "<a>${escaped(inner)}</a>"
+    }
+    if link.starts_with("[") && std.text.find_sub_in(link, 0, link.len(), "](") is .Some(cut) { return "<a>${escaped(link[1..cut].clone())}</a>" }
+    escaped(link)
+}
+
+/// The links to pictures in a note, each once.
+pub fn pictures(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for span in vault.links.find_all(text) {
+        let link: str = text[span.start..span.end].clone()
+        if vault.links.image_name(link).is_some() && !out.contains(link) { out.push(link) }
+    }
+    out
+}
+
+test "a note becomes a page and nothing in it can run" {
+    let images: Map<str, str> = []
+    images.insert("[[a.png|300]]", vault.page.file_address("C:\\my x\\a.png"))
+    let text = "---\nname: x\n---\n# A **b**\n> q <script>\n> r\n- one\n  - [x] two\n1. three\n```table\na = 1+1  ==> 2\n```\n| h | i |\n|---|---|\n| 1 | [[n\\|m]] |\n\n![[a.png|300]] snake_case *it* 2 * 3 * 4 `<c>`\n[w](https://a.b?x=\"y\")"
+    let page = vault.page.html(text, "a<b.md", "My 'Font", true, images, false)
+    for part in ["<title>a&lt;b.md</title>", "font:11pt/1.5 'My Font','Segoe UI'", "<td>name</td><td>x</td>", "<h1>A <b>b</b></h1>", "<p>q &lt;script&gt;</p>\n<p>r</p>\n</div>", "<span>•</span><span>one</span>", "<span>☑</span><span>two</span>", "<span>1.</span><span>three</span>",
+        "<span>a = 1+1</span><b>==&gt; 2</b>", "<th>h</th><th>i</th>", "<td>1</td><td><a>m</a></td>", "<img src=\"file:///C:/my%20x/a.png\" width=\"300\"> snake_case <i>it</i> 2 * 3 * 4 <code>&lt;c&gt;</code>", "<a href=\"https://a.b?x=%22y%22\">w</a>"] {
+        if !page.contains(part) { assert page == part }
+    }
+    assert !page.contains("<script")
+    assert vault.page.html("a\n# b", "a.txt", "", false, images, true).contains("<p># b</p>")
+}

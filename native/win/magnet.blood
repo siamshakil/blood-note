@@ -1,0 +1,361 @@
+namespace win
+
+// The window is drawn to the edges of other Blood Note and Blood Sheet windows while it is moved.
+// Windows that touch each other are attached, and move together. With Ctrl, one moves alone.
+// Blood Sheet does the same in `src/magnet.rs`: keep them alike.
+
+/// This near to an edge, the window is at it, on a screen without scaling.
+const NEAR: f64 = 9.0
+/// From here on it is drawn to it, a little faster than the mouse moves. So it never jumps.
+const REACH: f64 = 26.0
+/// Windows with no more than this between them are attached. Scaling can round their places.
+const TOUCHING: i32 = 2i32
+
+fn moved(r: win.Rect, x: i32, y: i32) -> win.Rect {
+    win.Rect { left: r.left + x, top: r.top + y, right: r.right + x, bottom: r.bottom + y }
+}
+
+fn far(n: i32) -> i32 { if n < 0i32 { 0i32 - n } else { n } }
+
+fn touching(a: win.Rect, b: win.Rect) -> bool {
+    let sideways = far(a.right - b.left) <= TOUCHING || far(a.left - b.right) <= TOUCHING
+    let upright = far(a.bottom - b.top) <= TOUCHING || far(a.top - b.bottom) <= TOUCHING
+    // At a corner alone they are not attached.
+    let in_rows = a.top + TOUCHING < b.bottom && b.top + TOUCHING < a.bottom
+    let in_columns = a.left + TOUCHING < b.right && b.left + TOUCHING < a.right
+    sideways && in_rows || upright && in_columns
+}
+
+/// Which of the others are attached to a window, also by way of each other.
+pub fn attached(window: win.Rect, others: [win.Rect]) -> Vec<bool> {
+    let found = Vec.filled<bool>(others.len(), false)
+    let next: Vec<win.Rect> = [window]
+    let at = 0u64
+    while at < next.len() {
+        let from = next[at]
+        at += 1
+        for i in 0..others.len() {
+            if !found[i] && touching(from, others[i]) {
+                found[i] = true
+                next.push(others[i])
+            }
+        }
+    }
+    found
+}
+
+// How much of the way to an edge it goes. `gap` is how far they are from being side by side.
+fn drawn(way: i32, gap: i32, scale: f64) -> i32 {
+    let near = NEAR * scale
+    let reach = REACH * scale
+    let whole = far(way).to_f64()
+    let left = std.num.min(std.num.max(whole - near, 0.0) * reach / (reach - near), whole)
+    let beside = 1.0 - std.num.min(std.num.max(gap.to_f64() - near, 0.0) / (reach - near), 1.0)
+    let go = ((whole - left) * beside + 0.5).to_i64().to_i32()
+    if way < 0i32 { 0i32 - go } else { go }
+}
+
+fn best(ways: [(i32, i32)], scale: f64) -> i32 {
+    let reach = REACH * scale
+    let found: Option<(i32, i32)> = .None
+    for way in ways {
+        if far(way.0).to_f64() >= reach || way.1.to_f64() >= reach { continue }
+        // The first ones win if two are equally near, so windows rather touch than cover.
+        if found is .Some(other) && far(other.0) <= far(way.0) { continue }
+        found = .Some(way)
+    }
+    if found is .Some(way) { drawn(way.0, way.1, scale) } else { 0i32 }
+}
+
+/// Where a window goes: beside another one, or in line with it, if it is near. The numbers of
+/// pixels are multiplied by `scale`.
+pub fn snap(window: win.Rect, others: [win.Rect], scale: f64) -> win.Rect {
+    let ways: Vec<(i32, i32)> = []
+    for o in others {
+        let gap = std.num.max(std.num.max(o.top - window.bottom, window.top - o.bottom), 0i32)
+        ways.push((o.right - window.left, gap))
+        ways.push((o.left - window.right, gap))
+        ways.push((o.left - window.left, gap))
+        ways.push((o.right - window.right, gap))
+    }
+    let now = moved(window, best(ways.view_of(), scale), 0i32)
+    ways.clear()
+    for o in others {
+        let gap = std.num.max(std.num.max(o.left - now.right, now.left - o.right), 0i32)
+        ways.push((o.bottom - now.top, gap))
+        ways.push((o.top - now.bottom, gap))
+        ways.push((o.top - now.top, gap))
+        ways.push((o.bottom - now.bottom, gap))
+    }
+    moved(now, 0i32, best(ways.view_of(), scale))
+}
+
+// What is known since the window was grabbed. Windows calls back with only a number, so it is in
+// memory of its own, in words of 8 bytes.
+const MOVING: u64 = 0
+const PRESSED: u64 = 1
+const PRESS_X: u64 = 2
+const PRESS_Y: u64 = 3
+// From the mouse to the corner of the window.
+const GRAB_X: u64 = 4
+const GRAB_Y: u64 = 5
+// What the window has around what one sees of it: left, top, right and bottom.
+const AROUND: u64 = 6
+const START_X: u64 = 10
+const START_Y: u64 = 11
+const WIDTH: u64 = 12
+const HEIGHT: u64 = 13
+// Whether the attached windows have been moved, and how far.
+const WENT: u64 = 14
+const WENT_X: u64 = 15
+const WENT_Y: u64 = 16
+const OTHERS: u64 = 17
+const ALONG: u64 = 18
+const MOST: u64 = 32
+// Four words for each of the others, and three for each that moves along: window, left and top.
+const FIRST_OTHER: u64 = 20
+const FIRST_ALONG: u64 = 148
+const WORDS: u64 = 244
+
+fn get(state: u64, slot: u64) -> i32 needs { win.Api } {
+    let word = 0u64
+    win.Api.peek_word(mut word, state + slot * 8, 8)
+    word.to_i64().to_i32()
+}
+
+fn put(state: u64, slot: u64, value: i32) needs { win.Api } {
+    let word = value.to_i64().to_u64()
+    win.Api.poke_word(state + slot * 8, mut word, 8)
+}
+
+fn whole(window: u64) -> Option<win.Rect> needs { win.Api } {
+    let r = zero_rect()
+    if win.Api.window_rect(window, mut r) == 0i32 { return .None }
+    .Some(r)
+}
+
+// Without the shadow, which belongs to a window but is not seen as part of it.
+fn seen(window: u64) -> Option<win.Rect> needs { win.Api } {
+    let r = zero_rect()
+    // DWMWA_EXTENDED_FRAME_BOUNDS
+    if win.Api.dwm_rect(window, 9u32, mut r, 16u32) == 0i32 { return .Some(r) }
+    whole(window)
+}
+
+// Windows that fill the screen, or a part of it that Windows has given them, stay there.
+fn is_free(window: u64) -> bool needs { win.Api } {
+    win.Api.is_zoomed(window) == 0i32 && win.Api.is_arranged(window) == 0i32
+}
+
+fn is_ours(window: u64, ending: str) -> bool needs { win.Api } {
+    if win.Api.is_visible(window) == 0i32 || win.Api.is_iconic(window) != 0i32 { return false }
+    let cloaked = 0u32
+    // DWMWA_CLOAKED: on another desktop, for example.
+    if win.Api.dwm_get(window, 14u32, mut cloaked, 4u32) == 0i32 && cloaked != 0u32 { return false }
+    let units = Vec.filled<u16>(512, 0u16)
+    let n = win.Api.window_text(window, mut units.items.slice_mut(0, 512), 512i32)
+    if n <= 0i32 { return false }
+    win.from_wide(units.view_of()).ends_with(ending)
+}
+
+fn our_windows() -> Vec<u64> needs { win.Api } {
+    let found: Vec<u64> = []
+    for (class, ending) in [("BloodUiWindowClass", " - Blood Note"), ("Window Class", " - Blood Sheet")] {
+        let name = win.wide(class)
+        let after = 0u64
+        for _ in 0..200 {
+            after = win.Api.find_class(0, after, name.view_of(), 0)
+            if after == 0 { break }
+            if is_ours(after, ending) { found.push(after) }
+        }
+    }
+    found
+}
+
+fn keep_around(state: u64, whole: win.Rect, seen: win.Rect) needs { win.Api } {
+    put(state, AROUND, seen.left - whole.left)
+    put(state, AROUND + 1, seen.top - whole.top)
+    put(state, AROUND + 2, seen.right - whole.right)
+    put(state, AROUND + 3, seen.bottom - whole.bottom)
+}
+
+fn begin(window: u64, state: u64) needs { win.Api } {
+    put(state, MOVING, 0i32)
+    let pressed = get(state, PRESSED) != 0i32
+    put(state, PRESSED, 0i32)
+    let mouse = zero_point()
+    if win.Api.cursor_position(mut mouse) == 0i32 { return }
+    // Where the button was pressed. The mouse can be further by now, but not much.
+    if pressed {
+        let (x, y) = (get(state, PRESS_X), get(state, PRESS_Y))
+        if far(x - mouse.x) < 200i32 && far(y - mouse.y) < 200i32 { mouse = win.Point { x, y } }
+    }
+    let .Some(place) = whole(window) else { return }
+    let .Some(shown) = seen(window) else { return }
+    let windows: Vec<u64> = []
+    let places: Vec<win.Rect> = []
+    for other in our_windows() {
+        if other == window || windows.len() >= MOST { continue }
+        if seen(other) is .Some(r) {
+            windows.push(other)
+            places.push(r)
+        }
+    }
+    let along = attached(shown, places.view_of())
+    let free = is_free(window)
+    let (n, m) = (0u64, 0u64)
+    for i in 0..windows.len() {
+        if along[i] && free && is_free(windows[i]) {
+            let .Some(r) = whole(windows[i]) else { continue }
+            let slot = FIRST_ALONG + m * 3
+            let handle = windows[i]
+            win.Api.poke_word(state + slot * 8, mut handle, 8)
+            put(state, slot + 1, r.left)
+            put(state, slot + 2, r.top)
+            m += 1
+        } else {
+            let slot = FIRST_OTHER + n * 4
+            put(state, slot, places[i].left)
+            put(state, slot + 1, places[i].top)
+            put(state, slot + 2, places[i].right)
+            put(state, slot + 3, places[i].bottom)
+            n += 1
+        }
+    }
+    put(state, OTHERS, n.to_i64().to_i32())
+    put(state, ALONG, m.to_i64().to_i32())
+    put(state, GRAB_X, place.left - mouse.x)
+    put(state, GRAB_Y, place.top - mouse.y)
+    keep_around(state, place, shown)
+    put(state, START_X, place.left)
+    put(state, START_Y, place.top)
+    put(state, WIDTH, place.right - place.left)
+    put(state, HEIGHT, place.bottom - place.top)
+    put(state, WENT, 0i32)
+    put(state, MOVING, 1i32)
+}
+
+// Moves the attached windows. Those of other programs do it when they get to it, as this one must
+// not wait for them. `how` and `behind` are as for SetWindowPos.
+fn bring(state: u64, x: i32, y: i32, how: u32, behind: u64) needs { win.Api } {
+    for i in 0..get(state, ALONG).to_i64().to_u64() {
+        let slot = FIRST_ALONG + i * 3
+        let other = 0u64
+        win.Api.peek_word(mut other, state + slot * 8, 8)
+        let _ = win.Api.set_position(other, behind, get(state, slot + 1) + x, get(state, slot + 2) + y, 0i32, 0i32, how)
+    }
+}
+
+// SWP_ASYNCWINDOWPOS, NOACTIVATE and NOSIZE, then NOZORDER, or NOMOVE and NOOWNERZORDER.
+const TO_PLACE: u32 = 16405u32
+const TO_FRONT: u32 = 16915u32
+
+fn adjust(window: u64, state: u64, to: u64) needs { win.Api } {
+    if get(state, MOVING) == 0i32 { return }
+    let mouse = zero_point()
+    if win.Api.cursor_position(mut mouse) == 0i32 { return }
+    let r = zero_rect()
+    win.Api.peek_rect(mut r, to, 16)
+    let (width, height) = (r.right - r.left, r.bottom - r.top)
+    if width != get(state, WIDTH) || height != get(state, HEIGHT) {
+        // It filled the screen before, or comes to one with another scaling.
+        put(state, WIDTH, width)
+        put(state, HEIGHT, height)
+        put(state, GRAB_X, r.left - mouse.x)
+        put(state, GRAB_Y, r.top - mouse.y)
+        if whole(window) is .Some(place) {
+            if seen(window) is .Some(shown) { keep_around(state, place, shown) }
+        }
+    }
+    // Always from the mouse. Windows goes on from the last place, so after each edge the window
+    // would be beside the mouse.
+    let (left, top) = (mouse.x + get(state, GRAB_X), mouse.y + get(state, GRAB_Y))
+    let place = win.Rect { left, top, right: left + width, bottom: top + height }
+    // VK_CONTROL
+    if win.Api.key_now(0x11i32) < 0i16 {
+        put(state, ALONG, 0i32)
+    } else {
+        let shown = win.Rect {
+            left: left + get(state, AROUND),
+            top: top + get(state, AROUND + 1),
+            right: place.right + get(state, AROUND + 2),
+            bottom: place.bottom + get(state, AROUND + 3),
+        }
+        let others: Vec<win.Rect> = []
+        for i in 0..get(state, OTHERS).to_i64().to_u64() {
+            let slot = FIRST_OTHER + i * 4
+            others.push(win.Rect { left: get(state, slot), top: get(state, slot + 1), right: get(state, slot + 2), bottom: get(state, slot + 3) })
+        }
+        let scale = std.num.max(win.Api.window_dpi(window), 96u32).to_f64() / 96.0
+        let drawn_to = snap(shown, others.view_of(), scale)
+        place = moved(place, drawn_to.left - shown.left, drawn_to.top - shown.top)
+    }
+    win.Api.poke_rect(to, place, 16)
+    let (x, y) = (place.left - get(state, START_X), place.top - get(state, START_Y))
+    let first = get(state, WENT) == 0i32
+    if first {
+        // Shows attached windows that were behind others. Behind a window that is always on top
+        // (WS_EX_TOPMOST) they would become so as well.
+        let on_top = (win.Api.get_long(window, -20i32) & 8) != 0
+        bring(state, 0i32, 0i32, TO_FRONT, if on_top { 0u64 } else { window })
+    }
+    if first || x != get(state, WENT_X) || y != get(state, WENT_Y) {
+        put(state, WENT, 1i32)
+        put(state, WENT_X, x)
+        put(state, WENT_Y, y)
+        bring(state, x, y, TO_PLACE, 0)
+    }
+}
+
+// The window can be elsewhere in the end, such as after Esc.
+fn finish(window: u64, state: u64) needs { win.Api } {
+    let was = get(state, MOVING) != 0i32 && get(state, WENT) != 0i32
+    put(state, MOVING, 0i32)
+    if !was { return }
+    let .Some(place) = whole(window) else { return }
+    let (x, y) = (0i32, 0i32)
+    // If it fills a part of the screen now, the others stay where they were.
+    if is_free(window) && place.right - place.left == get(state, WIDTH) && place.bottom - place.top == get(state, HEIGHT) {
+        x = place.left - get(state, START_X)
+        y = place.top - get(state, START_Y)
+    }
+    if x != get(state, WENT_X) || y != get(state, WENT_Y) { bring(state, x, y, TO_PLACE, 0) }
+}
+
+@derive(Copy)
+@repr(C, nopad)
+pub struct MagnetTag { priv tag: u8 }
+
+fn signed(word: u64) -> i32 {
+    let n = (word & 65535).to_i64()
+    (if n > 32767 { n - 65536 } else { n }).to_i32()
+}
+
+/// Windows calls this for each message to the window. `state` is the memory above.
+@c_fn("blood_win_magnet_cb")
+pub fn on_magnet(window: u64, message: u32, wide: u64, long: u64, id: u64, state: u64) -> u64 needs { win.Api } {
+    // WM_NCLBUTTONDOWN
+    if message == 0xa1u32 {
+        put(state, PRESSED, 1i32)
+        put(state, PRESS_X, signed(long))
+        put(state, PRESS_Y, signed(long >> 16))
+    }
+    // WM_ENTERSIZEMOVE, WM_MOVING, WM_EXITSIZEMOVE
+    if message == 0x231u32 { begin(window, state) }
+    if message == 0x216u32 { adjust(window, state, long) }
+    if message == 0x232u32 { finish(window, state) }
+    // WM_NCDESTROY
+    if message == 0x82u32 {
+        let _ = win.Api.remove_subclass(window, win.Api.magnet_callback(), id)
+        win.Api.task_free(state)
+    }
+    win.Api.next_subclass(window, message, wide, long)
+}
+
+/// Makes the window magnetic. Call this once.
+pub fn make_magnetic(window: win.Hwnd) needs { win.Api } {
+    let state = win.Api.task_alloc(WORDS * 8)
+    if state == 0 { return }
+    for slot in 0..WORDS { put(state, slot, 0i32) }
+    if win.Api.set_subclass(window.raw, win.Api.magnet_callback(), 0xb100d, state) == 0i32 { win.Api.task_free(state) }
+}

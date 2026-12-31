@@ -107,12 +107,14 @@ test "t17_t18_ctrl_click_opens_the_right_note" {
         assert s.tabs[2].doc.name() == "one.md"
         send(mut s, .Select { id: first })
         ctrl_click(mut s, "[[gone]]")
-        assert s.notice == "Note \"gone\" not found"
-        assert file("/v/gone.md") == "<missing>"
+        // A note that is not there yet is made beside this one.
+        assert s.notice == "Made gone.md" && s.tabs[s.active].doc.name() == "gone.md"
+        assert file("/v/gone.md") == ""
+        send(mut s, .Select { id: first })
         ctrl_click(mut s, "[[#here]]")
         ctrl_click(mut s, "[[twice]]")
         assert error_of(s).starts_with("Several notes are called \"twice\"")
-        assert s.tabs.len() == 3
+        assert s.tabs.len() == 4
         assert s.tabs[0].doc.text == main
     }
 }
@@ -470,5 +472,38 @@ test "ctrl_click_opens_web_links_and_markdown_links" {
         let count: u64 = 0
         for c in s.tabs[s.active].ed.text_colors() { if c.color == blue { count += 1 } }
         assert count == 6
+    }
+}
+
+test "a second click on a tab may take longer than a double-click" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "a")
+        put("/n/b.md", "b")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/n/a.md")
+        s.open_path("/n/b.md")
+        s.settle()
+        let a = s.tabs[0].doc.id
+        // From another tab, too: the first click goes there and the second one renames.
+        send(mut s, .PressTab { id: a })
+        assert s.active == 0 && s.renaming.is_none()
+        s.now_ns += 900000000
+        send(mut s, .PressTab { id: a })
+        assert s.renaming == .Some(a) && s.focus == .Some(.Rename)
+        press_key(mut s, .Escape)
+        assert s.renaming.is_none()
+        // Not after a while, on another tab or with the mouse somewhere else.
+        s.now_ns += 5000000000
+        send(mut s, .PressTab { id: a })
+        s.now_ns += 2000000000
+        send(mut s, .PressTab { id: a })
+        assert s.renaming.is_none()
+        s.mouse_x += 40.0
+        send(mut s, .PressTab { id: a })
+        assert s.renaming.is_none()
+        send(mut s, .PressTab { id: s.tabs[1].doc.id })
+        send(mut s, .PressTab { id: a })
+        assert s.renaming.is_none() && s.active == 0
     }
 }

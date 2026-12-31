@@ -20,7 +20,31 @@ pub enum LineKind {
     Rule
     /// A line of a code block, in a font of one width, on a box behind the whole block.
     Code { first: bool, last: bool }
+    /// A quoted line, on the same kind of box in the usual font.
+    Quote { first: bool, last: bool }
+    /// A line of the metadata at the top, on such a box. What comes after the first `skip` bytes
+    /// starts `indent` points from the left, also in the rows below.
+    Meta { first: bool, last: bool, skip: u32, indent: u32 }
 }
+
+/// Whether a line is the first and the last of a box, if it is in one.
+pub fn LineKind.box(k: editor.LineKind) -> Option<(bool, bool)> {
+    match k {
+        .Code { first, last } | .Quote { first, last } => .Some((first, last)),
+        .Meta { first, last, skip: _, indent: _ } => .Some((first, last)),
+        .Plain | .Heading { level: _ } | .Rule => .None,
+    }
+}
+
+/// Where the hanging part of a line starts: after how many bytes, and how far from the left.
+pub fn LineKind.hanging(k: editor.LineKind) -> Option<(u64, f32)> {
+    let .Meta { first: _, last: _, skip, indent } = k else { return .None }
+    if indent == 0 { return .None }
+    .Some((skip.to_u64(), indent.to_f64().to_f32()))
+}
+
+// The least space between a name that is too long and its value.
+const NAME_GAP: f32 = 10.0
 
 /// The text size of a kind. The largest still fits a row of one and a half times the usual size.
 pub fn LineKind.size(k: editor.LineKind, size: f32) -> f32 {
@@ -125,7 +149,7 @@ pub fn Para.new(move text: str) -> editor.Para {
 /// Changes how the paragraph looks, which means measuring it again. False if it was so already.
 pub fn Para.set_kind(mut p: editor.Para, kind: editor.LineKind) -> bool {
     if p.kind == kind { return false }
-    let same = p.kind.is_heading() == kind.is_heading() && !kind.is_heading() && p.kind.is_code() == kind.is_code()
+    let same = p.kind.hanging() == kind.hanging() && p.kind.is_heading() == kind.is_heading() && !kind.is_heading() && p.kind.is_code() == kind.is_code()
     p.kind = kind
     // No generation is 0, so the next `sync` drops the measures.
     if !same { p.font_gen = 0 }
@@ -187,7 +211,7 @@ pub fn Para.chunk_width(p: editor.Para, i: u64, size: f32) -> f64 {
 }
 
 // Wraps one measured chunk. Spaces hang past the edge; a word wider than the row breaks anywhere.
-priv fn step(text: str, chunk: editor.Chunk, mut w: editor.Wrap, width: f32) {
+priv fn step(text: str, chunk: editor.Chunk, mut w: editor.Wrap, width: f32, hang: Option<(u64, f32)>) {
     let n = chunk.stops.len()
     let limit = width.to_f64()
     let last = w.rows[w.rows.len() - 1]
@@ -200,6 +224,15 @@ priv fn step(text: str, chunk: editor.Chunk, mut w: editor.Wrap, width: f32) {
         let b = chunk.start + chunk.stops[i].to_u64()
         if b <= last { continue }
         let x = w.base + along
+        if hang is .Some(h) {
+            // The rows of the value are all as wide as the room beside the name.
+            if b <= h.0 {
+                w.row_x = x
+                continue
+            }
+            let left = if last == 0 { std.f64.max(h.1.to_f64(), w.row_x + NAME_GAP.to_f64()) } else { h.1.to_f64() }
+            limit = std.f64.max(width.to_f64() - left, 40.0)
+        }
         let first = text.byte(a)
         if first == ' ' || first == '\t' {
             w.brk = b
@@ -232,7 +265,7 @@ pub fn Para.wrap_next(mut p: editor.Para, cfg: editor.Cfg) -> bool needs { edito
     if cfg.width <= 0.0 || p.wrap.next >= p.chunks.len() { return false }
     let i = p.wrap.next
     p.measure_chunk(i, cfg)
-    step(p.text, p.chunks[i], mut p.wrap, cfg.width)
+    step(p.text, p.chunks[i], mut p.wrap, cfg.width, p.kind.hanging())
     if p.wrap.next >= p.chunks.len() { p.guess = .None }
     true
 }
@@ -306,7 +339,7 @@ pub fn Para.row_at(mut p: editor.Para, off: u64, upstream: bool, cfg: editor.Cfg
             while w.next < p.chunks.len() && w.rows[w.rows.len() - 1] <= off {
                 let i = w.next
                 p.measure_chunk(i, cfg)
-                step(p.text, p.chunks[i], mut w, cfg.width)
+                step(p.text, p.chunks[i], mut w, cfg.width, p.kind.hanging())
             }
             let span = span_in(w.rows, off, upstream, len)
             p.guess = .Some(move w)

@@ -164,3 +164,46 @@ test "search across notes finds names too" {
         assert s.hunt.names == 1 && s.hunt.hits[0].path.is_empty()
     }
 }
+
+test "a note with many places says that there are more" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let lines: str = ""
+        let answer: str = ""
+        for n in 1..26 {
+            lines.push("harbour $n\n")
+            if n <= HUNT_EACH + 1 { answer.push("/v/b/n.md\u{0}$n:1:harbour $n\n") }
+        }
+        put("/v/a/n.md", lines)
+        put("/v/b/n.md", lines)
+        put("/v/c/n.md", "harbour")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("/v/a/n.md")
+        hunt_for(mut s, "harbour")
+        told_by_rg(mut s, "$answer/v/c/n.md\u{0}1:1:harbour\n")
+        assert shows(s, "More than 41 places in 3 notes")
+        assert s.hunt.more == 2 && s.hunt.rows.len() == 46
+        // Notes with the same name are told apart by their folders.
+        let items: Vec<app.Item> = []
+        hunt_items(s, mut items)
+        let folders: Vec<str> = []
+        for item in items { if item is .Press { button } && button.accent { folders.push(button.hint.clone()) } }
+        assert folders[0] == "a" && (folders.len() == 1 || folders[1] == "b")
+        // The row goes to the first line that is not listed.
+        assert s.hunt.hits[s.hunt.rows[43].hit].more
+        s.open_hit(43)
+        assert s.tabs[s.active].doc.path == .Some("/v/b/n.md")
+        assert s.tabs[s.active].ed.text()[s.tabs[s.active].ed.selection().start..].starts_with("harbour 21\n")
+        s.open_hit(21)
+        assert s.tabs[s.active].doc.path == .Some("/v/a/n.md")
+        assert s.tabs[s.active].ed.text()[s.tabs[s.active].ed.selection().start..].starts_with("harbour 21\n")
+    }
+}
+
+test "files that can't be opened are left out" {
+    let hits = parse_hits("C:\\n\\a.md\u{0}1:1:plan\nC:\\n\\b.md\u{0}1:1:plan\n", "plan")
+    for hit in parse_names("C:\\n\\Plan.md\u{0}", "plan") { hits.push(hit.clone()) }
+    assert without_files(hits, "").len() == 3
+    let left = without_files(hits, "C:\\n\\b.md\u{0}C:\\n\\Plan.md\u{0}")
+    assert left.len() == 1 && left[0].path == "C:\\n\\a.md"
+}

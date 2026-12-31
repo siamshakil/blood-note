@@ -84,6 +84,28 @@ pub fn Editor.set_options(mut ed: editor.Editor, wrap: bool, columns: u64, numbe
     ed.stale = true
 }
 
+/// Stands as far to the side as another one, such as the first line of a table above the others.
+pub fn Editor.follow_sideways(mut ed: editor.Editor, other: editor.Editor) {
+    if ed.follows && ed.scroll_x == other.scroll_x { return }
+    ed.follows = true
+    ed.scroll_x = other.scroll_x
+    ed.stale = true
+}
+
+/// Has the same line at the top as another one with as many lines, such as the numbers beside a table.
+pub fn Editor.follow_down(mut ed: editor.Editor, mut other: editor.Editor) {
+    let p = other.para_at(other.top)
+    let top = ed.para_start(p)
+    if ed.follows && ed.top == top && ed.sub == other.sub { return }
+    ed.follows = true
+    ed.top = top
+    ed.sub = other.sub
+    ed.stale = true
+}
+
+/// The widest line on screen, without wrapping.
+pub fn Editor.text_width(ed: editor.Editor) -> f32 { ed.frame.max_x }
+
 /// How scrolling and the caret move.
 pub fn Editor.set_motion(mut ed: editor.Editor, motion: core.motion.Motion) { ed.motion = motion }
 
@@ -120,6 +142,9 @@ priv fn prepare(mut ed: editor.Editor) needs { editor.Measure } {
     ed.gutter = gutter
     ed.left = PAD + gutter + (avail - col) / 2.0
 }
+
+/// The width of the text.
+pub fn Editor.column_width(ed: editor.Editor) -> f32 { ed.col_w }
 
 /// The visual row holding `off`; `upstream` picks the one that ends there at a soft wrap.
 pub fn Editor.row_of(mut ed: editor.Editor, off: u64, upstream: bool) -> editor.Row needs { editor.Measure } {
@@ -207,6 +232,15 @@ pub fn Editor.geom(mut ed: editor.Editor, r: editor.Row, x0: f32, x1: f32, near:
         if stops.len() == 0 {
             stops.push(0)
             xs.push(0.0)
+        }
+    }
+    if ed.paras[r.p].kind.hanging() is .Some(h) {
+        if r.start > 0 {
+            for i in 0..xs.len() { xs[i] += h.1 }
+        } else {
+            let from = last_le(stops.view_of(), h.0)
+            let gap = std.f32.max(h.1 - xs[from], if h.0 == 0 { 0.0 } else { NAME_GAP })
+            for i in from..xs.len() { if stops[i] >= h.0 { xs[i] += gap } }
         }
     }
     push_results(ed, r.p, r.at, r.end, stops, mut xs)

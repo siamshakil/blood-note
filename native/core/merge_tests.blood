@@ -33,3 +33,24 @@ test "merge: without a last new line" {
     check("x", "x\ny", "x", "x\ny", 0)
     check("x\ny", "0\nx\ny", "x\ny\nz", "0\nx\ny\nz", 0)
 }
+
+test "merge: changes to other words of a paragraph are both kept" {
+    let was = "The old harbour is quiet at night, but the boats leave early.\nNext\n"
+    let mine = "The old harbour is very quiet at night, but the boats leave early.\nNext\n"
+    let theirs = "The old harbour is quiet at night, but the boats leave late.\nNext\n"
+    check(was, mine, theirs, "The old harbour is very quiet at night, but the boats leave late.\nNext\n", 0)
+    check("- [ ] buy milk", "- [x] buy milk", "- [ ] buy oat milk", "- [x] buy oat milk", 0)
+    // Two lines next to each other, one on each side.
+    check("one two\nthree four\n", "one 2\nthree four\n", "one two\nthree 4\n", "one 2\nthree 4\n", 0)
+    check("পুরনো ঘাট রাতে শান্ত থাকে।", "পুরনো ঘাট রাতে খুব শান্ত থাকে।", "পুরনো বড় ঘাট রাতে শান্ত থাকে।", "পুরনো বড় ঘাট রাতে খুব শান্ত থাকে।", 0)
+    check("a b c\n", "a b c d\n", "0 a b c\n", "0 a b c d\n", 0)
+}
+
+priv fn marked(a: str, b: str) -> str { "<<<<<<< A\n$a\n=======\n$b\n>>>>>>> B" }
+
+test "merge: the same words, words side by side and rewritten passages are conflicts" {
+    check("a red car here", "a blue car here", "a green car here", marked("a blue car here", "a green car here"), 1)
+    check("a red car here", "a blue car here", "a red bus here", marked("a blue car here", "a red bus here"), 1)
+    check("a b", "a b c", "a b d", marked("a b c", "a b d"), 1)
+    check("the cat sat on the mat", "the dog ran to the door", "the cat sat on the mat today", marked("the dog ran to the door", "the cat sat on the mat today"), 1)
+}

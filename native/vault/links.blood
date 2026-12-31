@@ -191,7 +191,7 @@ pub fn linked_file(link: str) -> Option<str> {
     let name: str = percent_decoded(path[0..find_text(path, 0, "#") ?? path.len()].clone())
     if name.contains(":") { return .None }
     let lower: str = std.text.lower(name)
-    if lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".txt") || vault.util.is_picture(name) { .Some(name) } else { .None }
+    if lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".txt") || vault.sheets.is_sheet(lower) || vault.util.is_picture(name) { .Some(name) } else { .None }
 }
 
 priv fn is_ascii_word(b: u8) -> bool {
@@ -389,11 +389,15 @@ pub fn Finder.begin(mut f: Finder) {
     f.fresh.clear()
 }
 
-/// The note a link leads to. `from` is the file with the link, if it has been saved.
+/// The note or sheet a link leads to. `from` is the file with the link, if it has been saved.
 pub fn Finder.find(mut f: Finder, from: Option<str>, link: str) -> Result<str, LinkError> needs { std.sys.Fs } {
     let name: str = target(link)
-    let file: str = if std.text.lower(name).ends_with(".md") { name.clone() } else { "$name.md" }
-    find_file(mut f, from, name, file)
+    if std.text.lower(name).ends_with(".md") || vault.sheets.is_sheet(name) { return find_file(mut f, from, name, name) }
+    let found = find_file(mut f, from, name, "$name.md")
+    if !(found is .Err(.NotFound { .. })) { return found }
+    // Else the sheet with this name, as Blood Sheet does it.
+    let sheet = find_file(mut f, from, name, "$name.bsheet")
+    if sheet is .Ok { sheet } else { found }
 }
 
 /// The note or text that `[text](path)` leads to. Its path is from the note's own folder.
@@ -501,7 +505,7 @@ priv fn entries(folder: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
     }
 }
 
-// All notes and images in a folder and those below it, except in hidden folders such as `.git`.
+// All notes, sheets and images in a folder and those below it, except in hidden folders such as `.git`.
 priv fn list(root: str) -> Map<str, Vec<str>> needs { std.sys.Fs } {
     let listing: Map<str, Vec<str>> = []
     let folders: Vec<str> = [root.clone()]
@@ -514,7 +518,7 @@ priv fn list(root: str) -> Map<str, Vec<str>> needs { std.sys.Fs } {
                 if !name.starts_with(".") {
                     folders.push(path)
                 }
-            } else if name.ends_with(".md") || vault.util.is_picture(name) {
+            } else if name.ends_with(".md") || vault.sheets.is_sheet(name) || vault.util.is_picture(name) {
                 let paths: Vec<str> = listing.get_cloned(name) ?? []
                 paths.push(path)
                 listing.insert(name, paths)
@@ -561,12 +565,12 @@ priv fn is_plain_link(name: str) -> bool {
 pub fn Finder.link_to(mut f: Finder, from: str, to: str) -> Option<str> needs { std.sys.Fs } {
     let .Some(folder) = vault.util.parent(from) else { return .None }
     let .Some(file) = vault.util.file_name(to) else { return .None }
-    // Images keep their ending.
+    // Images and sheets keep their ending.
     let lower: str = std.text.lower(file)
     let ending: u64 = 0
     if lower.ends_with(".md") {
         ending = 3
-    } else if !vault.util.is_picture(lower) {
+    } else if !vault.util.is_picture(lower) && !vault.sheets.is_sheet(lower) {
         return .None
     }
     let name: str = file[0..file.len() - ending].clone()
@@ -618,8 +622,9 @@ priv fn rank(path: str, root: str, typed: str, images: bool) -> Option<Ranked> {
     if images {
         if !vault.util.is_picture(name) { return .None }
     } else {
-        if !name.ends_with(".md") { return .None }
-        name = name[0..name.len() - 3].clone()
+        if name.ends_with(".md") {
+            name = name[0..name.len() - 3].clone()
+        } else if !vault.sheets.is_sheet(name) { return .None }
     }
     if !name.contains(typed) { return .None }
     .Some(Ranked { later: !name.starts_with(typed), len: name.len(), name, path: path.clone() })
@@ -641,7 +646,7 @@ priv fn files_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
-/// Notes, or `images`, whose name contains a text, with their folder. `open` are the notes that
+/// Notes and sheets, or `images`, whose name contains a text, with their folder. `open` are the notes that
 /// come first. `renew` allows listing the vault again if the list is old.
 pub fn Finder.search(mut f: Finder, from: str, typed: str, images: bool, open: [str], renew: bool, limit: u64) -> Vec<Found> needs { std.sys.Fs } {
     let .Some(folder) = vault.util.parent(from) else { return [] }

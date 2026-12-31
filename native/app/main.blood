@@ -77,6 +77,7 @@ priv fn sync_window(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host,
     if h.s.window.is_none() {
         h.s.window = win.Desktop.find_window(h.title)
         if h.s.window is .Some(hwnd) {
+            win.Desktop.magnetic(hwnd)
             if h.start is .Some(spot) {
                 try {
                     win.Desktop.restore_placement(hwnd, win.Placement { x: spot.x, y: spot.y, width: spot.width, height: spot.height, maximized: spot.maximized })?
@@ -202,6 +203,38 @@ priv fn hunter(jobs: std.sync.Channel<app.Hunt>, out: std.sync.Channel<app.Caugh
     }
 }
 
+// Has PDFs made, one after the other.
+priv fn printer(jobs: std.sync.Channel<app.PdfJob>, out: std.sync.Channel<app.PdfDone>) needs { std.sys.Process, std.sys.Fs } {
+    let running = true
+    while running {
+        try {
+            let done = make_pdf(jobs.recv()?)
+            match move out.try_send(move done) {
+                .Ok(_) => {}
+                .Err(_) => {}
+            }
+        } catch {
+            std.sync.ChannelClosed { .. } => { running = false }
+        }
+    }
+}
+
+// Has sheets printed for their preview.
+priv fn sheeter(jobs: std.sync.Channel<app.SheetJob>, out: std.sync.Channel<app.SheetRead>) needs { std.sys.Process } {
+    let running = true
+    while running {
+        try {
+            let done = read_sheet(jobs.recv()?)
+            match move out.try_send(move done) {
+                .Ok(_) => {}
+                .Err(_) => {}
+            }
+        } catch {
+            std.sync.ChannelClosed { .. } => { running = false }
+        }
+    }
+}
+
 // Gives the window the pictures that were read, and takes back the ones no longer shown.
 priv fn textures(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host) needs { ui.WindowHost } {
     for id in std.mem.take(mut h.s.unused) {
@@ -247,7 +280,13 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
         let out: std.sync.Channel<app.Read> = std.sync.Channel.new(0)
         let hunts: std.sync.Channel<app.Hunt> = std.sync.Channel.new(0)
         let caught: std.sync.Channel<app.Caught> = std.sync.Channel.new(0)
+        let papers: std.sync.Channel<app.PdfJob> = std.sync.Channel.new(0)
+        let printed: std.sync.Channel<app.PdfDone> = std.sync.Channel.new(0)
+        let tables: std.sync.Channel<app.SheetJob> = std.sync.Channel.new(0)
+        let shown: std.sync.Channel<app.SheetRead> = std.sync.Channel.new(0)
         scope {
+        let showing = fork { sheeter(tables, shown) }
+        let press = fork { printer(papers, printed) }
         let worker = fork { reader(jobs, out) }
         let searcher = fork { hunter(hunts, caught) }
         let pending: u64 = 0
@@ -271,13 +310,13 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                 // TempoWriter's clock can't fail. The shown time stays.
                 _ => {}
             }
-            let dirty = false
+            // Before the messages: one that the mouse left a link has to know that it is on the preview now.
+            let dirty = h.s.watch_pointer()
             for msg in std.mem.take(mut h.inbox) {
                 h.s.now_ns = r.now_ns()
                 h.s.handle(msg.clone())
                 dirty = true
             }
-            if h.s.watch_pointer() { dirty = true }
             while true {
                 match move out.try_recv() {
                     .Ok(done) => {
@@ -297,6 +336,25 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                     .Err(_) => break,
                 }
             }
+            while true {
+                match move printed.try_recv() {
+                    .Ok(done) => {
+                        if h.s.pdfs_waiting > 0 { h.s.pdfs_waiting -= 1 }
+                        h.s.pdf_done(done)
+                        dirty = true
+                    }
+                    .Err(_) => break,
+                }
+            }
+            while true {
+                match move shown.try_recv() {
+                    .Ok(done) => {
+                        h.s.sheet_read(done)
+                        dirty = true
+                    }
+                    .Err(_) => break,
+                }
+            }
             if h.s.tick() { dirty = true }
             // Before the layout and the wait below, or a long or gliding paste would only go on
             // at the next key or blink.
@@ -306,6 +364,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
             busy = false
             let moving = false
             let due: u64 = 0
+            if h.s.peek_moves() { moving = true }
             for pane in h.s.panes() {
                 let worked = h.s.tabs[pane.tab].ed.work(4000000)
                 if worked { busy = true }
@@ -343,6 +402,20 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                 match move hunts.try_send(app.Hunt { serial: job.serial, folder: job.folder.clone(), query: job.query.clone(), tags: job.tags }) {
                     .Ok(_) => {}
                     .Err(_) => h.s.hunt_done(app.Caught { serial: job.serial, result: .Err("the searcher is gone") }),
+                }
+            }
+            for job in std.mem.take(mut h.s.sheet_jobs) {
+                h.s.sheets_waiting += 1
+                match move tables.try_send(app.SheetJob { program: job.program.clone(), path: job.path.clone() }) {
+                    .Ok(_) => {}
+                    .Err(_) => h.s.sheet_read(app.SheetRead { path: job.path.clone(), result: .Err("the worker is gone"), took: 0 }),
+                }
+            }
+            for job in std.mem.take(mut h.s.pdfs) {
+                let pdf = job.pdf.clone()
+                match move papers.try_send(app.PdfJob { program: job.program.clone(), page: job.page.clone(), pdf: job.pdf.clone(), profile: job.profile.clone() }) {
+                    .Ok(_) => h.s.pdfs_waiting += 1,
+                    .Err(_) => h.s.pdf_done(app.PdfDone { pdf, error: "the worker is gone" }),
                 }
             }
             textures(mut r, mut h)
@@ -389,16 +462,23 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
             if h.s.dialog.is_none() { until = std.num.min(until, std.num.max(h.s.look_at, h.s.now_ns + 1000000)) }
             for i in 0..h.s.tabs.len() {
                 if h.s.tabs[i].behind { until = std.num.min(until, h.s.tabs[i].due) }
+                if h.s.tabs[i].calc_at > 0 { until = std.num.min(until, std.num.max(h.s.tabs[i].calc_at, h.s.now_ns + 50000000)) }
             }
+            if h.s.others_at > 0 { until = std.num.min(until, std.num.max(h.s.others_at, h.s.now_ns + 50000000)) }
             if h.s.preview is .Some(preview) && preview.found.is_none() {
                 until = std.num.min(until, preview.since + PREVIEW_DELAY_NS)
             }
             let wait = if h.s.sliding() { 15u64 } else if busy || moving { 1u64 } else if until > h.s.now_ns { (until - h.s.now_ns) / 1000000 + 1 } else { 1u64 }
             // The workers can't wake the window, so look for their answers often.
+            if h.s.sheets_waiting > 0 { wait = std.num.min(wait, 15) }
+            if h.s.pdfs_waiting > 0 { wait = std.num.min(wait, 100) }
             r.set_idle_wait_ms(if pending > 0 || h.s.hunt.waiting || h.s.tags.waiting { std.num.min(wait, 15) } else { wait })
             running = turn(mut r, mut h)
         }
         h.s.sync_all()
+        // Another window may have changed the settings since. Without changes of its own, this one
+        // only adds its place.
+        if std.json.encode(h.s.settings) == w.settings { h.s.settings = load_settings(h.s.data) }
         if h.s.window is .Some(hwnd) {
             try {
                 // A pinned window starts in its usual size the next time.
@@ -412,6 +492,10 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
         store_settings(h.s.data, h.s.settings)
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(hunts)
+        std.sync.Channel.close(papers)
+        std.sync.Channel.close(tables)
+        let _ = showing.join_ok()
+        let _ = press.join_ok()
         let _ = worker.join_ok()
         let _ = searcher.join_ok()
         }
@@ -419,6 +503,10 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
         std.sync.Channel.release(move out)
         std.sync.Channel.release(move hunts)
         std.sync.Channel.release(move caught)
+        std.sync.Channel.release(move papers)
+        std.sync.Channel.release(move tables)
+        std.sync.Channel.release(move shown)
+        std.sync.Channel.release(move printed)
     }
 }
 
@@ -439,6 +527,35 @@ pub fn check_font(mut s: app.Settings) needs { std.sys.Fs, win.Desktop } {
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Process } {
     let args = std.os.args()
+    let own = ""
+    try { own = std.sys.Process.self_path()? } catch {
+        // Then there is only no new window.
+        std.sys.IoError { .. } => {}
+    }
+    if is_command(args.view_of()) {
+        let failed = false
+        provide { std.Unsafe } {
+            provide { win.Windows } {
+                let settings = load_settings(data_dir(std.sys.Env.var("BLOOD_NOTE_DATA"), std.sys.Env.var("APPDATA")))
+                let said = ""
+                match move run_command(args.view_of(), settings) {
+                    .Ok(text) => said = text,
+                    .Err(why) => {
+                        failed = true
+                        said = "$why\n"
+                    },
+                }
+                provide { std.sys.Host } {
+                    let bytes = std.bytes.of_str(said)
+                    if failed { std.sys.Stdio.eprintln(vault.util.trim(said)) } else {
+                        // Nobody may be listening.
+                        try { std.sys.Stdio.write_out(bytes.view_of())? } catch { std.sys.IoError { .. } => {} }
+                    }
+                }
+            }
+        }
+        return if failed { 1 } else { 0 }
+    }
     carry_over(std.sys.Env.var("APPDATA"))
     let data = data_dir(std.sys.Env.var("BLOOD_NOTE_DATA"), std.sys.Env.var("APPDATA"))
     provide { std.Unsafe } {
@@ -447,7 +564,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Proc
                 let settings = load_settings(data)
                 check_font(mut settings)
                 let start = settings.spot
+                // Not exactly on the window it came from.
+                if args.len() > 0 && (args[0] == NEW_WINDOW || args[0] == TAKE) && start is .Some(spot) {
+                    start = .Some(app.Spot { x: spot.x + 36i32, y: spot.y + 36i32, width: spot.width, height: spot.height, maximized: false })
+                }
                 let h = app.Host { s: App.new(data.clone(), settings), title: "", start }
+                h.s.own_path = own
                 h.s.open_first(args.view_of())
                 let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
                 defer r.close()

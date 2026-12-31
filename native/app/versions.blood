@@ -63,6 +63,28 @@ pub fn App.versions_renamed(mut s: app.App, from: str, to: str) needs { std.sys.
     }
 }
 
+/// Brings back the versions of a note that another program renamed or moved: from the same folder,
+/// or with `wide` from the whole vault. True if there were some.
+pub fn App.find_versions(mut s: app.App, note: str, text: str, wide: bool) -> bool needs { std.sys.Fs } {
+    let root: Option<str> = .None
+    if wide {
+        root = vault.links.vault_of(vault.util.parent(note) ?? "")
+        if root.is_none() { return false }
+    }
+    let open: Vec<str> = []
+    for tab in s.tabs { if tab.doc.path is .Some(p) { open.push(p.clone()) } }
+    let .Some(old) = vault.versions.left_behind(note, text, root, open.view_of()) else { return false }
+    try {
+        vault.versions.note_renamed(old, note)?
+    } catch {
+        // They stay where they were.
+        std.sys.IoError { .. } => { return false }
+    }
+    s.version_changes += 1
+    s.notify("The versions of ${vault.util.file_name(old) ?? old} belong to ${vault.util.file_name(note) ?? note} now")
+    true
+}
+
 /// Whether an image or the versions are next to the text.
 pub fn App.has_side_pane(s: app.App) -> bool { !s.zen && (s.versions.is_some() || s.picture_pane.is_some()) }
 
@@ -116,6 +138,10 @@ priv fn read_versions(mut s: app.App, layout: app.Split) -> app.Versions needs {
     if !note.is_empty() {
         try {
             history = .Some(vault.versions.History.open(note)?)
+            if history is .Some(h) && h.is_empty() {
+                let text: str = s.tabs[s.active].doc.text.clone()
+                if s.find_versions(note, text, true) { history = .Some(vault.versions.History.open(note)?) }
+            }
         } catch {
             std.sys.IoError { kind, .. } => { failure = "Could not read the list of versions: $kind" }
             std.Malformed {..} => { failure = "Could not read the list of versions: it is damaged" }

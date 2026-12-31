@@ -6,7 +6,7 @@ namespace app
 pub fn absolute_path(path: str) -> str needs { std.sys.Fs } {
     let out = path.clone()
     try {
-        if !win.is_absolute_path(path) {
+        if !win.is_absolute_path(win.native_path(path)) {
             let cwd = std.sys.Fs.resolve(".")?
             out = std.path.join(cwd, path)
         }
@@ -36,6 +36,7 @@ pub fn App.open_path(mut s: app.App, path: str) needs { std.sys.Fs } {
     try {
         let doc = core.document.Document.open(id, full)?
         s.uncalculated.push(id)
+        let _ = s.find_versions(full, doc.text, false)
         s.add(move doc)
     } catch {
         core.document.Error { message } => {
@@ -203,6 +204,25 @@ pub fn App.answer(mut s: app.App, answer: app.Answer) needs { std.sys.Fs, win.De
             s.effects.push(.Quit)
         }
     }
+}
+
+// Windows only takes two quick clicks for a double-click. On a tab, the second one may take longer.
+priv const SECOND_CLICK_NS: u64 = 1200000000
+priv const SECOND_CLICK_AWAY: f32 = 6.0
+
+/// A click on a tab goes to it, and a second one on the same place renames it.
+pub fn App.press_tab(mut s: app.App, id: u64) {
+    let .Some(i) = s.index_of(id) else { return }
+    let last = s.pressed_tab
+    s.pressed_tab = .Some((id, s.now_ns, s.mouse_x, s.mouse_y))
+    if last is .Some((tab, at, x, y)) && tab == id && i == s.active && s.now_ns - at < SECOND_CLICK_NS {
+        if std.f32.abs(s.mouse_x - x) <= SECOND_CLICK_AWAY && std.f32.abs(s.mouse_y - y) <= SECOND_CLICK_AWAY {
+            s.pressed_tab = .None
+            s.rename_start(id)
+            return
+        }
+    }
+    s.select(i)
 }
 
 pub fn App.rename_start(mut s: app.App, id: u64) {

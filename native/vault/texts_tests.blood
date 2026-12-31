@@ -40,3 +40,28 @@ test "places in code and names without a text stay as they are" {
     assert place("{set A = \"foo\"}{place A} : food", []).edits.is_empty()
     assert placed("{set বা = \"বাংলা\"}{place বা}", []) == "{set বা = \"বাংলা\"}{place বা} : বাংলা"
 }
+
+priv fn values(a: str, b: str, pi: str) -> Map<str, str> {
+    let out: Map<str, str> = []
+    out.insert("a", a.clone())
+    out.insert("b", b.clone())
+    out.insert("pi", pi.clone())
+    out
+}
+
+test "names in a text get their values, and the old numbers are known" {
+    let note = "{set t = \"{a}{b}, {pi} and {a}\"}\n{place t}. Next"
+    assert place(note, []).asked == ["a", "b", "pi"]
+    let first = vault.calc.apply(note, place_with(note, [], values("1", "-2.5", "3.14")).edits)
+    assert first.ends_with("{place t} : 1-2.5, 3.14 and 1. Next")
+    // Other values, without knowing the old ones. The full stop is not a part of the number.
+    let second = vault.calc.apply(first, place_with(first, [], values("20", "3", "3")).edits)
+    assert second.ends_with("{place t} : 203, 3 and 20. Next")
+    assert vault.calc.apply(second, clear(second, []).edits) == note
+    // Other words are the user's.
+    assert place(second.replace("3 and 20", "3 or 20").clone(), []).said[0].contains("changed by hand")
+}
+
+test "names in code within a text stay" {
+    assert place("{set t = \"`{a}` {b = 2} {c}\"}{place t}", []).asked == ["c"]
+}

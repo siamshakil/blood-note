@@ -1,6 +1,8 @@
 /// Text variables: `{set name = "text"}`, also over several lines, and `{place name}`, after which
 /// the text is written: `{place name} : text`.
 ///
+/// A `{name}` in a text gets its value where the text is placed.
+///
 /// Nothing in a note shows where a text that was written ends. So only a text that is known, being
 /// the value now or one from before, is replaced or removed. Anything else is the user's.
 namespace vault.texts
@@ -24,6 +26,13 @@ priv struct Place {
     foreign: bool
 }
 
+// A known text: what is written as it is, and between those parts the names, which can have been
+// written as any number.
+priv struct Pattern {
+    parts: Vec<str> = []
+    names: Vec<str> = []
+}
+
 priv struct Scan {
     settings: Vec<Setting> = []
     places: Vec<Place> = []
@@ -33,12 +42,14 @@ priv struct Scan {
 pub struct Placed {
     /// From start to end.
     pub edits: Vec<vault.calc.Edit> = []
-    /// The values, to be known the next time.
+    /// The texts as they are set, to be known the next time.
     pub values: Vec<str> = []
     /// What the user has to be told.
     pub said: Vec<str> = []
     /// The note with blanks for all texts, as long as before, so that nothing in them is calculated.
     pub rest: str = ""
+    /// The names in the placed texts that need a value.
+    pub asked: Vec<str> = []
 }
 
 priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' }
@@ -89,21 +100,96 @@ priv fn read_setting(s: str, open: u64, line: u64) -> Option<Setting> {
     .None
 }
 
+priv fn pattern_of(text: str) -> Pattern {
+    let out = Pattern {}
+    let at: u64 = 0
+    for one in vault.calc.names_in(text) {
+        out.parts.push(text[at..one.range.start].clone())
+        out.names.push(text[one.range.start..one.range.end].clone())
+        at = one.range.end
+    }
+    out.parts.push(text[at..text.len()].clone())
+    out
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+// Everywhere a number that starts at `from` can end. It never ends with its point.
+priv fn number_ends(s: str, from: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = from
+    if i < s.len() && s.byte(i) == '-' { i += 1 }
+    let point: bool = false
+    let power: bool = false
+    let digits: bool = false
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if is_digit(b) {
+            digits = true
+            out.push(i + 1)
+        } else if b == '.' && digits && !point && !power {
+            point = true
+        } else if b == 'e' && digits && !power {
+            power = true
+            if i + 1 < s.len() && (s.byte(i + 1) == '-' || s.byte(i + 1) == '+') { i += 1 }
+        } else {
+            break
+        }
+        i += 1
+    }
+    out
+}
+
+// Everywhere the known text that starts at `from` can end.
+priv fn pattern_ends(s: str, from: u64, known: Pattern) -> Vec<u64> {
+    let ends: Vec<u64> = [from]
+    for i in 0..known.parts.len() {
+        if i > 0 {
+            let after: Vec<u64> = []
+            for at in ends {
+                if s[at..s.len()].starts_with(known.names[i - 1]) { after.push(at + known.names[i - 1].len()) }
+                for end in number_ends(s, at) { if !after.contains(end) { after.push(end) } }
+            }
+            ends = after
+        }
+        let next: Vec<u64> = []
+        for at in ends { if s[at..s.len()].starts_with(known.parts[i]) { next.push(at + known.parts[i].len()) } }
+        ends = next
+        if ends.is_empty() { break }
+    }
+    ends
+}
+
 // The longest known text that is written after a place.
-priv fn known_at(s: str, from: u64, known: Vec<str>) -> Option<u64> {
+priv fn known_at(s: str, from: u64, known: Vec<Pattern>) -> Option<u64> {
     let best: Option<u64> = .None
-    let rest: view str = s[from..s.len()]
-    for text in known {
-        if text.is_empty() || !rest.starts_with(text) { continue }
-        let end: u64 = from + text.len()
-        // Not the first part of a longer word.
-        let cuts: bool = end < s.len() && vault.util.is_word(vault.util.char_at(s, end)) && vault.util.is_word(vault.util.char_at(s, vault.util.prev_start(s, end)))
-        if !cuts && end > (best ?? from) { best = .Some(end) }
+    for one in known {
+        for end in pattern_ends(s, from, one) {
+            if end == from { continue }
+            // Not the first part of a longer word.
+            let cuts: bool = end < s.len() && vault.util.is_word(vault.util.char_at(s, end)) && vault.util.is_word(vault.util.char_at(s, vault.util.prev_start(s, end)))
+            if !cuts && end > (best ?? from) { best = .Some(end) }
+        }
     }
     best
 }
 
-priv fn read_place(s: str, open: u64, known: Vec<str>) -> Option<Place> {
+// The text with the values of its names. A name without one stays as it is.
+priv fn filled(text: str, values: Map<str, str>) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    for one in vault.calc.names_in(text) {
+        let .Some(value) = values.get_view(one.name) else { continue }
+        if value.is_empty() { continue }
+        out.push(text[at..one.range.start])
+        out.push(value)
+        at = one.range.end
+    }
+    out.push(text[at..text.len()])
+    out
+}
+
+priv fn read_place(s: str, open: u64, known: Vec<Pattern>) -> Option<Place> {
     let .Some(start) = after_word(s, open, "place") else { return .None }
     let end: u64 = name_end(s, start)
     let bracket: u64 = skip_blank(s, end)
@@ -120,7 +206,7 @@ priv fn read_place(s: str, open: u64, known: Vec<str>) -> Option<Place> {
 }
 
 // Everything outside of code. What is in a text, set or placed, is not looked at.
-priv fn scan(s: str, known: Vec<str>) -> Scan {
+priv fn scan(s: str, known: Vec<Pattern>) -> Scan {
     let out = Scan {}
     let fence: Option<(u8, u64)> = .None
     let code: bool = false
@@ -178,14 +264,15 @@ priv fn needs_scan(text: str) -> bool { text.contains("{") && (text.contains("se
 // What the note has, knowing its own values as well as those from before. The values are found
 // first and wherever they are, as a text that was placed above them can look like open code.
 priv fn scan_all(text: str, before: Vec<str>) -> Scan {
-    let known: Vec<str> = before.clone()
+    let known: Vec<Pattern> = []
+    for one in before { known.push(pattern_of(one)) }
     let at: u64 = 0
     while true {
         let open: u64 = std.text.find_byte_in(text, at, text.len(), '{')
         if open >= text.len() { break }
         at = open + 1
         // Not past its end, as a placed text can have a part of a setting that swallows a real one.
-        if read_setting(text, open, 0) is .Some(found) { known.push(found.value.clone()) }
+        if read_setting(text, open, 0) is .Some(found) { known.push(pattern_of(found.value)) }
     }
     scan(text, known)
 }
@@ -215,6 +302,20 @@ pub fn names(text: str) -> Vec<str> {
     out
 }
 
+/// A `{set name = "text"}`.
+pub struct Written {
+    pub name: str
+    pub value: str
+    pub whole: vault.util.Span
+}
+
+pub fn written(text: str) -> Vec<Written> {
+    let out: Vec<Written> = []
+    if !needs_scan(text) { return out }
+    for one in scan(text, []).settings { out.push(Written { name: one.name.clone(), value: one.value.clone(), whole: one.whole }) }
+    out
+}
+
 /// The name in a `{place name}` that is being typed at `at`, with the bracket after it if there is one.
 pub fn typed_at(text: str, at: u64) -> Option<vault.util.Span> {
     let line: u64 = at
@@ -233,7 +334,11 @@ pub fn typed_at(text: str, at: u64) -> Option<vault.util.Span> {
 }
 
 /// Works out what to write after each `{place name}`. `before` are texts that were written earlier.
-pub fn place(text: str, before: Vec<str>) -> Placed {
+/// The names in `asked` still have no value then.
+pub fn place(text: str, before: Vec<str>) -> Placed { place_with(text, before, []) }
+
+/// The same with the values of the names in the texts.
+pub fn place_with(text: str, before: Vec<str>, answers: Map<str, str>) -> Placed {
     let out = Placed {}
     if !needs_scan(text) {
         out.rest = text.clone()
@@ -253,7 +358,7 @@ pub fn place(text: str, before: Vec<str>) -> Placed {
         out.values.push(one.value.clone())
     }
     for one in found.places {
-        let .Some(value) = values.get_view(one.name) else {
+        let .Some(value) = values.lookup(one.name) else {
             out.said.push("There is no text \"${one.name}\"")
             continue
         }
@@ -261,7 +366,8 @@ pub fn place(text: str, before: Vec<str>) -> Placed {
             out.said.push("The text after {place ${one.name}} was changed by hand. Delete it to get the new one")
             continue
         }
-        let new: str = if value.is_empty() { "" } else { "$BETWEEN$value" }
+        for name in vault.calc.names_in(value) { if !out.asked.contains(name.name) { out.asked.push(name.name.clone()) } }
+        let new: str = if value.is_empty() { "" } else { "$BETWEEN${filled(value, answers)}" }
         let range: vault.util.Span = one.old ?? vault.util.Span { start: one.end, end: one.end }
         if text[range.start..range.end] != new { out.edits.push(vault.calc.Edit { range, text: new }) }
     }

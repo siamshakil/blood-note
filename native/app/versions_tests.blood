@@ -643,3 +643,26 @@ test "zipping_can_be_cancelled_and_needs_a_file" {
         assert s.notice == "Save this note first to zip it"
     }
 }
+
+test "versions come along when a note was renamed or moved in another program" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/v/.obsidian/app.json", "{}")
+        for name in ["one", "two"] {
+            let history = vault.versions.History.open("/v/$name.md")?
+            let _ = history.add("First $name", "text of $name", 3, local_now())?
+        }
+        put("/v/new.md", "text of one")
+        put("/v/deep/two.md", "text of two")
+        let s = start()
+        s.open_path("/v/new.md")
+        assert s.notice.contains("one.md") && s.notice.contains("new.md")
+        s.settle()
+        assert vault.versions.files("/v/one.md").is_empty() && vault.versions.files("/v/new.md").len() > 0
+        // From another folder once the versions are asked for.
+        s.open_path("/v/deep/two.md")
+        assert vault.versions.files("/v/deep/two.md").is_empty()
+        s.toggle_versions()
+        assert vault.versions.files("/v/two.md").is_empty() && vault.versions.files("/v/deep/two.md").len() > 0
+        assert s.versions is .Some(pane) && pane.history is .Some(h) && !h.is_empty()
+    }
+}

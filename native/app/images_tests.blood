@@ -186,7 +186,7 @@ test "resting_on_an_image_link_shows_a_preview" {
         hover(mut s, (900.0, 690.0))
         hover(mut s, two)
         wait(mut s)
-        assert caption(s) == ""
+        assert caption(s) == "two.md"
     }
 }
 

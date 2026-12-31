@@ -29,6 +29,18 @@ impossible, write that under the task and stop; do not guess.
 | 21 | Alt+S: word to `{set word = }` | – | [x] |
 | 22 | Ctrl+click in a list opens a note at the right | – | [x] |
 | 23 | View and Settings open by resting on them | – | [x] |
+| 24 | Values in text variables | 18 | [x] |
+| 25 | Windows that move together with Blood Sheet's | – | [x] |
+| 26 | Sheets in links and in Calc | 25 | [x] |
+| 27 | Results while writing, and `{set 8+9}` | – | [x] |
+| 28 | Ctrl+click makes a missing note | – | [x] |
+| 29 | Quotes and metadata | – | [x] |
+| 30 | Menu of the right button | – | [x] |
+| 31 | More windows | 30 | [x] |
+| 32 | Printing and PDF | – | [x] |
+| 33 | Commands without a window | – | [x] |
+| 34 | Previews of notes and sheets | 26 | [x] |
+| 35 | Ten improvements from the feature list | – | [x] |
 
 ## Where this stands
 
@@ -43,6 +55,11 @@ choosing shortcuts, a window 500 px wide, and scrolling a code block of 5000 lin
 1.3.0 (tasks 12 to 23, changes by other programs, and the sheet app) was released on 2026-12-31. All 370 tests pass. Seen in the real window:
 texts suggested after `{`, pairs, View opening by resting on it, and Ctrl+click on a pinned note.
 Alt+S, enclosing a selection, and Ctrl+click in the file tree and the search are only tested automatically.
+1.3.1 (task 24) is built on this computer and not released. All 374 tests pass.
+1.4.0 (tasks 25 to 33) is built on this computer and not released. All 393 tests pass. Seen in the real
+window with real mouse and keys: all of them except Ctrl+click on a missing note, which is only tested automatically.
+1.5.0 and 1.5.1 (task 34) are built on this computer and not released. All 397 tests pass. Seen in the real window with a real mouse.
+1.6.0 (task 35) is built on this computer and not released. All 406 tests pass. Seen in the real window.
 Waiting for the user: a preview of search results, and a smaller text size in the versions pane.
 
 The user has tried Ctrl+click on versions with a real mouse, and it works. Nothing is open.
@@ -52,7 +69,8 @@ changes in one long paragraph are a conflict. The outline has levels 1 to 3, lik
 The version name in the bottom bar is hidden in a narrow window.
 
 After each new build that passes the tests, copy `native/out/BloodNote.exe` to the user's Apps
-folder as `BloodNote_<version>.exe`. Ask where that is if you don't know.
+folder as `BloodNote.exe`, so that links to it keep working. Move the one before to `archive` there as
+`BloodNote_<its version>.exe`. Ask where that is if you don't know.
 
 ## Rules for every task
 
@@ -263,8 +281,7 @@ the menu shows the new key and the old key does nothing.
 - [x] A paste is handled before the layout and the wait of the same turn. Before, a gliding cursor
       or a long paste stopped until the next key or blink (0.44 s measured).
 - [x] The cursor glide ends in about the time that is set.
-- [ ] Late frames: not proven. Measure with the screen unlocked. The toolkit draws on the
-      low-power graphics chip, also if the screens are on the other one.
+- [x] Late frames: measured in task 35.
 
 **Automated tests:** how long the glide takes. The order in the main loop was measured in a timed copy.
 
@@ -315,3 +332,98 @@ the text into the note.
 - [x] *Open a sheet*, in the lower bar and the menu, starts the program chosen under Settings,
   *Sheet app…*. None is built in: the first time, it asks for the `.exe`.
 - [x] A program that is gone gives a message with its path.
+
+## 24. Values in text variables
+
+**Files:** `vault/texts.blood`, `vault/calc_run.blood`, `app/actions.blood`
+
+- [x] `{set t = "here {b} times"}` and `{place t}` give `here 300 times`, also with a value from a
+  table or another note. The `{set}` keeps `{b}`, and a name that is not defined stays.
+- [x] When `b` changes, F9 replaces the old text, also if the note was closed in between.
+
+## 25. Windows that move together
+
+**Files:** new `win/magnet.blood`, `win/api.blood`, `app/main.blood`
+
+- [x] A Blood Note or Blood Sheet window is drawn in, without a jump, to the edges of the others and
+  of the screen. Windows that touch move together. Ctrl moves one alone, and Esc puts all back.
+  Same distances as `src/magnet.rs` of Blood Sheet: change both or neither.
+
+## 26. Sheets in links and in Calc
+
+**Files:** new `vault/sheets.blood`, `vault/links.blood`, `app/sheet_app.blood`
+
+- [x] After `[[`, `.bsheet` files are suggested too. Ctrl+click opens one in the sheet app.
+- [x] `{[[gears.bsheet]].thk}` is the value of the cell with that name. It is read from the file, so
+  the sheet has to be saved.
+
+## 27. Results while writing
+
+**Files:** `app/actions.blood`, `app/settings.blood`, `vault/calc.blood`
+
+- [x] 0.4 seconds after the last key, results follow, as a part of the same undo step. Nothing is
+  said about a formula that is not finished. Off with Settings, *Calc while typing*, which shows how long the last
+  time took. A slow note waits 20 times as long as it takes.
+- [x] `{set 8+9+1}` becomes `{set 8+9+1==>18}`. Words, such as `{set up the table}`, stay text.
+
+## 28. Ctrl+click makes a missing note
+
+**Files:** `app/actions.blood`
+
+- [x] Ctrl+click on `[[plan]]` makes `plan.md` beside the note and opens it. Not for images, sheets
+  or a link with a folder, and an unsaved note has to be saved first.
+
+## 29. Quotes and metadata
+
+**Files:** `vault/headings.blood`, `app/look.blood`, `editor/para.blood`, `editor/layout.blood`, `editor/view.blood`
+
+- [x] In `.md` files, lines that start with `>` have a box, one for lines next to each other.
+- [x] Metadata at the top is a card with the values lined up, and plain text while the cursor is in it.
+
+## 30. Menu of the right button
+
+**Files:** `editor/input.blood`, `app/windows.blood`, `app/view/sheets.blood`
+
+- [x] Cut, copy, paste, select all, and what fits a link, a value, a selection or a tab.
+
+## 31. More windows
+
+**Files:** new `app/windows.blood`, `app/main.blood`, `win/shell.blood`
+
+- [x] Ctrl+Shift+N and a button. A tab moves to a window of its own with its unsaved text.
+
+## 32. Printing and PDF
+
+**Files:** new `vault/page.blood`, `app/paper.blood`
+
+- [x] Edge or Chrome prints a page made from the note, or makes a PDF of it. Nothing in the note can run there.
+
+## 33. Commands without a window
+
+**Files:** new `app/cli.blood`
+
+- [x] `names`, `get`, `set`, `calc` and `check`. With any error, nothing is saved.
+- `VERSION` there has to be changed together with `app/package.blood`.
+
+## 34. Previews of notes and sheets
+
+**Files:** new `app/peek.blood`, `vault/sheets.blood` (`as_table`), `app/images.blood`, `app/look.blood`
+
+- [x] Resting on a link shows the note, or the values of the sheet. The wheel scrolls it, a click opens it.
+- [x] Settings, *Preview links* turns it off.
+- [x] The letters and row numbers of a sheet stay in place (1.5.1).
+
+## 35. Ten improvements from the feature list
+
+**Files:** `app/actions.blood`, `app/reload.blood`, `app/hunt.blood`, `core/merge.blood`, `vault/versions.blood`, `app/files.blood`
+
+- [x] Other open notes follow a changed value, and results follow a change by another program.
+- [x] Search: folders beside places, "More in this note…", and no files that are not UTF-8.
+- [x] Merging word by word, also for changes by other programs.
+- [x] Versions are found again after a rename or move in another program.
+- [x] A second click on a tab renames it, also a slower one.
+- [x] Cursor glide measured: 60 frames a second on a 60 and a 75 Hz screen and on both graphics
+      chips, with under 4 ms of our own work each. The toolkit sets that pace; not changed.
+- [x] Opening measured: a 55 KB note is ready in about 10 ms and drawn by about 20 ms. The late
+      frames come from drawing on the chip without a screen: 4 of 10 switches were seen 0.2 to 0.5 s
+      late there, and all within 40 ms on the other one. Drawing again does not help. See PRD, known limits.

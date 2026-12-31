@@ -8,6 +8,8 @@ pub enum Input {
     Text { text: str, time_ns: u64 }
     Compose { text: str }
     Down { x: f32, y: f32, mods: ui.Mods, clicks: u32, time_ns: u64 }
+    /// The right button.
+    Context { x: f32, y: f32 }
     Move { x: f32, y: f32 }
     Up
     Wheel { dx: f32, dy: f32, precise: bool, mods: ui.Mods, time_ns: u64 }
@@ -24,6 +26,8 @@ pub enum Event {
     PasteWanted
     CtrlClick { at: u64 }
     Hover { at: Option<u64> }
+    /// The right button was pressed, on this character if there is one.
+    Context { at: Option<u64> }
     ZoomBy { steps: f32 }
     Focused
 }
@@ -429,6 +433,16 @@ pub fn Editor.handle(mut ed: editor.Editor, move input: editor.Input) -> Vec<edi
         .Down { x, y, mods, clicks, time_ns } => {
             ed.last_tick = time_ns
             pointer_down(mut ed, x, y, mods, clicks, mut out)
+        }
+        .Context { x, y } => {
+            out.push(Event.Focused)
+            ed.focused = true
+            ed.glide.stop()
+            // In what is selected, the selection stays.
+            let (off, up) = ed.place_at(x, y)
+            let sel = ed.selection()
+            if collapsed(ed) || off < sel.start || off > sel.end { move_caret(mut ed, off, up, false) }
+            out.push(Event.Context { at: char_under(ed, x, y) })
         }
         .Move { x, y } => pointer_move(mut ed, x, y, mut out)
         .Up => ed.drag = .None

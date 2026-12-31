@@ -1,0 +1,107 @@
+namespace app
+
+priv fn write_at(mut s: app.App, at: u64, text: str) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    let i = s.active
+    s.tabs[i].ed.set_selection(at, at)
+    s.handle(.Edit { id: s.tabs[i].doc.id, input: .Text { text: text.clone(), time_ns: s.now_ns } })
+    s.suggestions = .None
+}
+
+priv fn pause_for(mut s: app.App, ms: u64) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    s.now_ns += ms * 1000000
+    let _ = s.tick()
+}
+
+priv fn written(s: app.App) -> str { s.tabs[s.active].ed.text() }
+
+test "results_follow_while_writing_and_are_undone_with_it" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/v/a.md", "{set a = 2} {set b = a*3}")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("C:/v/a.md")
+        s.settle()
+        assert written(s) == "{set a = 2} {set b = a*3 ==> 6}"
+        s.calculate_soon(s.active)
+        pause_for(mut s, 1000)
+        assert s.calc_took > 0
+        write_at(mut s, 10, "0")
+        assert written(s) == "{set a = 20} {set b = a*3 ==> 6}"
+        pause_for(mut s, 100)
+        assert written(s).ends_with("==> 6}")
+        pause_for(mut s, 5000)
+        assert written(s) == "{set a = 20} {set b = a*3 ==> 60}" && s.tabs[s.active].ed.caret() == 11
+        // One step back takes both, and nothing comes back by itself.
+        s.handle(.Edit { id: s.active_id(), input: .Key { key: ui.KeyIn.Char { ch: 'z' }, mods: ui.Mods { cmd: true }, time_ns: s.now_ns } })
+        assert written(s) == "{set a = 2} {set b = a*3 ==> 6}"
+        pause_for(mut s, 5000)
+        assert written(s) == "{set a = 2} {set b = a*3 ==> 6}"
+    }
+}
+
+test "results_do_not_follow_when_that_is_off_or_a_formula_is_unfinished" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/v/a.md", "{set a = 2} {set b = a*3}")
+        let s = start()
+        s.now_ns = 1000000000
+        s.open_path("C:/v/a.md")
+        s.settle()
+        write_at(mut s, 10, "+")
+        pause_for(mut s, 5000)
+        assert written(s) == "{set a = 2+} {set b = a*3 ==> 6}" && s.dialog.is_none()
+        send(mut s, .LiveCalc)
+        assert !s.settings.live_calc && s.live_calc_hint() == "Off"
+        write_at(mut s, 11, "5")
+        pause_for(mut s, 5000)
+        assert written(s) == "{set a = 2+5} {set b = a*3 ==> 6}"
+        send(mut s, .LiveCalc)
+        pause_for(mut s, 5000)
+        assert written(s) == "{set a = 2+5 ==> 7} {set b = a*3 ==> 21}"
+        assert parse_settings("{}").live_calc && !parse_settings("{\"live_calc\":false}").live_calc
+    }
+}
+
+test "other_open_notes_follow_a_change" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/v/a.md", "{set a = 2}")
+        put("C:/v/b.md", "{set b = [[a]].a*3}")
+        put("C:/v/c.md", "{set c = [[b]].b+1} {set d = 2+}")
+        put("C:/v/d.md", "{set c = [[b]].b+1}")
+        let s = start()
+        s.now_ns = 1000000000
+        for name in ["b", "c", "d", "a"] { s.open_path("C:/v/$name.md") }
+        s.settle()
+        assert s.tabs[0].ed.text() == "{set b = [[a]].a*3 ==> 6}" && s.tabs[2].ed.text() == "{set c = [[b]].b+1 ==> 7}"
+        let unfinished = s.tabs[1].ed.text()
+        write_at(mut s, 10, "0")
+        pause_for(mut s, 100)
+        assert s.tabs[0].ed.text().ends_with("==> 6}")
+        pause_for(mut s, 5000)
+        // Also a note that takes it by way of another one. One with an error stays as it is.
+        assert s.tabs[0].ed.text().ends_with("==> 60}") && s.tabs[2].ed.text().ends_with("==> 61}")
+        assert s.tabs[1].ed.text() == unfinished && s.others_at == 0 && s.active == 3
+        // Taking the change back takes the results back there too.
+        s.text_key('z')
+        pause_for(mut s, 5000)
+        assert written(s) == "{set a = 2}" && s.tabs[0].ed.text().ends_with("==> 6}")
+        // There, all of them are one step.
+        write_at(mut s, 10, "1")
+        pause_for(mut s, 5000)
+        assert s.tabs[0].ed.text().ends_with("==> 63}")
+        s.select(0)
+        write_at(mut s, 0, "x")
+        s.text_key('z')
+        assert written(s).ends_with("==> 63}")
+        s.text_key('z')
+        assert written(s) == "{set b = [[a]].a*3 ==> 6}"
+        // F9 does it too, also with Calc while typing off.
+        send(mut s, .LiveCalc)
+        s.select(3)
+        write_at(mut s, 10, "5")
+        pause_for(mut s, 5000)
+        assert s.tabs[0].ed.text().ends_with("==> 6}")
+        s.calculate_active()
+        assert s.tabs[0].ed.text().ends_with("==> ${vault.calc.format_number(753.0)}}")
+        assert s.notice == "Calc: up to date, also in 2 other open notes"
+    }
+}

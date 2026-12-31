@@ -336,11 +336,12 @@ pub fn App.notes_for_calc(mut s: app.App, i: u64) -> Vec<str> needs { std.sys.Fs
     out
 }
 
-// Calculates a document without changing it.
-priv fn outcome_of(mut s: app.App, i: u64, mut used: Vec<str>) -> Result<vault.calc.Outcome, Vec<str>> needs { std.sys.Fs } {
+// Calculates a document without changing it. The values of `wanted` names come in the answers.
+pub fn outcome_of(mut s: app.App, i: u64, mut used: Vec<str>, wanted: Vec<str> = []) -> Result<vault.calc.Outcome, Vec<str>> needs { std.sys.Fs } {
     let texts = vault.texts.place(s.tabs[i].doc.text, s.tabs[i].placed)
     for value in texts.values { if !s.tabs[i].placed.contains(value) { s.tabs[i].placed.push(value.clone()) } }
-    if !vault.calc.is_needed(texts.rest) {
+    let needed: bool = vault.calc.is_needed(texts.rest)
+    if !needed && texts.asked.is_empty() && wanted.is_empty() {
         return .Ok(vault.calc.Outcome { values: texts.edits.len(), edits: texts.edits.clone(), said: texts.said.clone() })
     }
     let key = if s.tabs[i].doc.path is .Some(p) { key_of(p) } else { s.tabs[i].doc.name() }
@@ -349,14 +350,16 @@ priv fn outcome_of(mut s: app.App, i: u64, mut used: Vec<str>) -> Result<vault.c
     // Nothing within a text is calculated.
     let text = texts.rest.clone()
     let places = s.settings.decimals
-    let done = vault.calc.calculate(key, text, places, { from_key, link =>
+    let asked: Vec<str> = texts.asked.clone()
+    for name in wanted { asked.push(name.clone()) }
+    let done = vault.calc.calculate_with(key, text, places, asked, { from_key, link =>
         let from: Option<str> = .None
         if paths.lookup(from_key) is .Some(p) { from = .Some(p) }
         match move s.finder.find(from, link) {
             .Err(e) => .Err(e.message()),
             .Ok(path) => {
                 let text: Option<str> = .None
-                if tab_of(s, path) is .Some(t) { text = .Some(s.tabs[t].doc.text.clone()) }
+                if s.tab_of(path) is .Some(t) { text = .Some(s.tabs[t].doc.text.clone()) }
                 if text.is_none() {
                     try {
                         text = .Some(core.document.read_text(path)?)
@@ -368,14 +371,31 @@ priv fn outcome_of(mut s: app.App, i: u64, mut used: Vec<str>) -> Result<vault.c
                 }
                 let found = key_of(path)
                 used.push(path.clone())
+                let sheet = vault.sheets.is_sheet(path)
                 paths.insert(found.clone(), path)
-                .Ok(vault.calc.Fetched { key: found, text: text ?? "" })
+                let content: str = text ?? ""
+                .Ok(vault.calc.Fetched { key: found, text: if sheet { vault.sheets.as_note(content) } else { content } })
             }
         }
     })
     match move done {
         .Err(errors) => .Err(errors),
         .Ok(outcome) => {
+            // Without anything to calculate, other names in brackets are ordinary text.
+            if !needed { outcome.warnings = 0 }
+            if !texts.asked.is_empty() {
+                let answers: Map<str, str> = []
+                let missing: Vec<str> = []
+                for n in 0..texts.asked.len() {
+                    answers.insert(texts.asked[n].clone(), outcome.answers[n].clone())
+                    if outcome.answers[n].is_empty() && texts.asked[n].starts_with("[[") { missing.push(texts.asked[n].clone()) }
+                }
+                texts = vault.texts.place_with(s.tabs[i].doc.text, s.tabs[i].placed, answers)
+                for name in missing { texts.said.push("{$name} in a text has no value") }
+            }
+            let own: Vec<str> = []
+            for n in texts.asked.len()..outcome.answers.len() { own.push(outcome.answers[n].clone()) }
+            outcome.answers = own
             outcome.values += texts.edits.len()
             outcome.edits = vault.texts.merged(outcome.edits, texts.edits)
             outcome.said = texts.said.clone()
@@ -384,7 +404,7 @@ priv fn outcome_of(mut s: app.App, i: u64, mut used: Vec<str>) -> Result<vault.c
     }
 }
 
-priv fn tab_of(s: app.App, path: str) -> Option<u64> needs { std.sys.Fs } {
+pub fn App.tab_of(s: app.App, path: str) -> Option<u64> needs { std.sys.Fs } {
     for i in 0..s.tabs.len() {
         if s.tabs[i].doc.path is .Some(p) {
             if vault.util.same_file(p, path) { return .Some(i) }
@@ -393,7 +413,7 @@ priv fn tab_of(s: app.App, path: str) -> Option<u64> needs { std.sys.Fs } {
     .None
 }
 
-pub fn App.calculate_active(mut s: app.App) needs { std.sys.Fs } {
+pub fn App.calculate_active(mut s: app.App) needs { std.sys.Fs, std.sys.Clock } {
     s.focus = .Some(.Editor)
     s.sync_all()
     s.finder.begin()
@@ -409,6 +429,8 @@ pub fn App.calculate_active(mut s: app.App) needs { std.sys.Fs } {
                 "Calc: ${counted(outcome.values, "value")} updated"
             }
             if outcome.warnings > 0 { notice.push(", ${counted(outcome.warnings, "warning")}") }
+            let others = s.calculate_others(s.active_id())
+            if others > 0 { notice.push(", also in ${counted(others, "other open note")}") }
             if outcome.undefined.len() > 0 { notice.push(". ${not_defined(outcome.undefined.view_of())}") }
             if outcome.said.len() > 0 { notice.push(". ${outcome.said[0]}") }
             s.notify(notice)
@@ -451,11 +473,90 @@ pub fn App.calculate_opened(mut s: app.App) needs { std.sys.Fs } {
     }
 }
 
+// How long after the last key the results follow.
+priv const LIVE_PAUSE_NS: u64 = 400000000
+
+/// Lets the results follow what was written, after a short pause.
+pub fn App.calculate_soon(mut s: app.App, i: u64) {
+    s.tabs[i].calc_at = 0
+    if !s.settings.live_calc || s.is_snippets(i) { return }
+    // A note that takes long to calculate waits longer, so it never takes more than a small part of
+    // the time.
+    s.tabs[i].calc_at = s.now_ns + std.num.max(LIVE_PAUSE_NS, s.calc_took * 20)
+}
+
+/// Lets the other open notes follow a change in this one, after the same pause.
+pub fn App.others_soon(mut s: app.App, i: u64) {
+    if !s.settings.live_calc || s.tabs.len() < 2 { return }
+    s.others_from = s.tabs[i].doc.id
+    s.others_at = s.now_ns + std.num.max(LIVE_PAUSE_NS, s.others_took * 20)
+}
+
+/// Calculates the open notes that take values from other files, but for the one with the id
+/// `from`. Notes with an error stay as they are. Returns how many changed.
+pub fn App.calculate_others(mut s: app.App, from: u64) -> u64 needs { std.sys.Fs, std.sys.Clock } {
+    let start = std.perf.now_ns()
+    s.others_at = 0
+    s.finder.begin()
+    let changed: u64 = 0
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].doc.id == from || s.is_snippets(i) || !s.tabs[i].doc.text.contains("]].") { continue }
+        let used: Vec<str> = []
+        if (move outcome_of(mut s, i, mut used)) is .Ok(outcome) && outcome.edits.len() > 0 {
+            // Many small changes there are one step of undo here, apart from what was written here.
+            let joined = s.tabs[i].led
+            s.apply_edits(i, outcome.edits.view_of(), joined)
+            s.tabs[i].led = true
+            changed += 1
+        }
+    }
+    s.others_took = std.num.max(std.perf.now_ns() - start, 1)
+    changed
+}
+
+/// Such as `0.4 ms`, how long the last one took.
+pub fn App.live_calc_hint(s: app.App) -> str {
+    if !s.settings.live_calc { return "Off" }
+    if s.calc_took == 0 { return "On" }
+    "${vault.calc.format_number(std.num.max(s.calc_took / 100000, 1).to_f64() / 10.0)} ms"
+}
+
+/// Calculates what is due while writing. Unlike F9 it says nothing: a formula that is not finished
+/// is no mistake. True if a text changed.
+pub fn App.calculate_live(mut s: app.App) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let changed = false
+    for i in 0..s.tabs.len() {
+        let at = s.tabs[i].calc_at
+        if at == 0 || s.now_ns < at || s.tabs[i].behind { continue }
+        // Not under an open list of names or while a dialog asks something.
+        if s.suggestions.is_some() || s.dialog.is_some() { continue }
+        s.tabs[i].calc_at = 0
+        if !s.settings.live_calc || !vault.calc.may_have(s.tabs[i].doc.text) { continue }
+        let start = std.perf.now_ns()
+        s.finder.begin()
+        let used: Vec<str> = []
+        if (move outcome_of(mut s, i, mut used)) is .Ok(outcome) && outcome.edits.len() > 0 {
+            s.apply_edits(i, outcome.edits.view_of(), true)
+            changed = true
+        }
+        s.calc_took = std.num.max(std.perf.now_ns() - start, 1)
+    }
+    if !s.settings.live_calc { s.others_at = 0 }
+    if s.others_at > 0 && s.now_ns >= s.others_at && s.suggestions.is_none() && s.dialog.is_none() {
+        let behind = false
+        for tab in s.tabs { if tab.behind { behind = true } }
+        if !behind && s.calculate_others(s.others_from) > 0 { changed = true }
+    }
+    changed
+}
+
 pub fn App.clear_results(mut s: app.App) {
     s.sync(s.active)
     let texts = vault.texts.clear(s.tabs[s.active].doc.text, s.tabs[s.active].placed)
     let edits = vault.texts.merged(vault.calc.clear(texts.rest), texts.edits)
     s.apply_edits(s.active, edits.view_of())
+    // Or they would be back at once.
+    s.tabs[s.active].calc_at = 0
     let n = edits.len()
     if n > 0 {
         s.notify("Calc: ${counted(n, "result")} cleared")
@@ -488,7 +589,44 @@ pub fn link_at(text: str, at: u64) -> Option<str> {
     .None
 }
 
-/// Opens the note a link leads to, or goes to its tab. An address on the web opens in the
+/// Makes the empty note that a `[[link]]` leads to, beside the note with the link, and opens it.
+/// False if the link is for something else.
+priv fn App.make_linked(mut s: app.App, i: u64, link: str) -> bool needs { std.sys.Fs } {
+    if !link.starts_with("[[") { return false }
+    let name = vault.links.target(link)
+    let lower = std.text.lower(name)
+    if vault.sheets.is_sheet(lower) || vault.util.is_picture(lower) || !is_file_name(name) { return false }
+    let .Some(from) = s.tabs[i].doc.path else { return false }
+    let .Some(folder) = vault.util.parent(from) else { return false }
+    let file = if lower.ends_with(".md") { name.clone() } else { "$name.md" }
+    let path = vault.util.join(folder, file)
+    try {
+        // Never over something that is there.
+        if std.sys.Fs.exists(path)? { return false }
+        std.sys.write_text(path, "")?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            s.dialog = .Some(.Error { message: "Could not make the note $path:\n$kind" })
+            return true
+        }
+    }
+    s.finder.added(path)
+    s.open_path(path)
+    s.notify("Made $file")
+    true
+}
+
+// Whether Windows takes this as the name of a file.
+priv fn is_file_name(name: str) -> bool {
+    if name.is_empty() || name.ends_with(".") { return false }
+    for at in 0..name.len() {
+        let b = name.byte(at)
+        if b < 32 || b == '<' || b == '>' || b == ':' || b == '"' || b == '/' || b == '\\' || b == '|' || b == '?' || b == '*' { return false }
+    }
+    true
+}
+
+/// Opens the note a link leads to, or goes to its tab. A note that is not there yet is made. An address on the web opens in the
 /// browser.
 pub fn App.follow(mut s: app.App, i: u64, link: str) needs { std.sys.Fs, win.Desktop } {
     if vault.links.web_address(link) is .Some(address) {
@@ -514,10 +652,15 @@ pub fn App.follow(mut s: app.App, i: u64, link: str) needs { std.sys.Fs, win.Des
     if s.tabs[i].doc.path is .Some(p) { from = .Some(p.clone()) }
     let found = if vault.links.linked_file(link).is_some() { s.finder.find_linked(from, link) } else { s.finder.find(from, link) }
     match move found {
-        .Ok(path) => s.open_path(vault.util.tidy(path))
+        .Ok(path) => {
+            let there = vault.util.tidy(path)
+            if vault.sheets.is_sheet(there) { s.open_in_sheet_app(there) } else { s.open_path(there) }
+        }
         .Err(e) => {
             let message = capitalized(e.message())
-            if e is .Several {
+            if e is .NotFound && s.make_linked(i, link) {
+                return
+            } else if e is .Several {
                 s.dialog = .Some(.Error { message })
             } else {
                 s.notify(message)

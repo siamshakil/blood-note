@@ -1,4 +1,5 @@
-/// Merging two texts that began as the same one, line by line.
+/// Merging two texts that began as the same one, line by line, and word by word where both
+/// changed the same lines.
 namespace core.merge
 
 /// More cells than this are not compared; what is between is then taken as one change.
@@ -6,7 +7,7 @@ const MOST_CELLS: u64 = 9000000
 
 pub struct Merged {
     pub text: str
-    /// Places where both changed the same lines. Both are kept, between marks.
+    /// Places where both changed the same words, or most of a passage. Both are kept, between marks.
     pub conflicts: u64
 }
 
@@ -66,6 +67,88 @@ priv fn part(lines: [str], from: u64, to: u64) -> Vec<str> {
     out
 }
 
+// A text as words, each with the spaces after it, so that two words next to each other touch.
+// Line breaks are on their own.
+priv fn words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let spaced: bool = false
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let space: bool = std.text.is_whitespace(d.c)
+        if at > start && (d.c == '\n' || (spaced && !space)) {
+            out.push(text[start..at].clone())
+            start = at
+        }
+        spaced = space
+        at += d.len
+        if d.c == '\n' {
+            out.push("\n")
+            start = at
+            spaced = false
+        }
+    }
+    if start < text.len() { out.push(text[start..text.len()].clone()) }
+    out
+}
+
+// Whether at least half of the words of a passage are still there. What was written anew would
+// only be mixed up by going through it word by word.
+priv fn mostly_kept(old: [str], same: [Option<u64>]) -> bool {
+    let all: u64 = 0
+    let kept: u64 = 0
+    for i in 0..old.len() {
+        if old[i] == "\n" { continue }
+        all += 1
+        if same[i].is_some() { kept += 1 }
+    }
+    kept * 2 >= all
+}
+
+// Merges lines that both changed, word by word. None if both changed the same words, or words
+// next to each other.
+priv fn by_words(was: Vec<str>, mine: Vec<str>, theirs: Vec<str>) -> Option<str> {
+    // Lines that one took out and the other changed.
+    if was.is_empty() || mine.is_empty() || theirs.is_empty() { return .None }
+    let old: Vec<str> = words(std.text.join(was, "\n"))
+    let left: Vec<str> = words(std.text.join(mine, "\n"))
+    let right: Vec<str> = words(std.text.join(theirs, "\n"))
+    let in_left: Vec<Option<u64>> = same_lines(old, left)
+    let in_right: Vec<Option<u64>> = same_lines(old, right)
+    if !mostly_kept(old, in_left) || !mostly_kept(old, in_right) { return .None }
+    let out: str = ""
+    let i: u64 = 0
+    let i_left: u64 = 0
+    let i_right: u64 = 0
+    loop {
+        let k: u64 = i
+        while k < old.len() && (in_left[k].is_none() || in_right[k].is_none()) { k += 1 }
+        let done: bool = k >= old.len()
+        let to_left: u64 = left.len()
+        let to_right: u64 = right.len()
+        if !done {
+            to_left = in_left[k] ?? to_left
+            to_right = in_right[k] ?? to_right
+        }
+        let before: Vec<str> = part(old, i, k)
+        let one: Vec<str> = part(left, i_left, to_left)
+        let other: Vec<str> = part(right, i_right, to_right)
+        if one == other || other == before {
+            for word in one { out.push(word) }
+        } else if one == before {
+            for word in other { out.push(word) }
+        } else {
+            return .None
+        }
+        if done { return .Some(out) }
+        out.push(old[k])
+        i = k + 1
+        i_left = to_left + 1
+        i_right = to_right + 1
+    }
+}
+
 /// Puts the changes from `base` to `a` and from `base` to `b` into one text.
 pub fn three_way(base: str, a: str, b: str, name_a: str, name_b: str) -> Merged {
     let old: Vec<str> = base.split("\n")
@@ -97,6 +180,8 @@ pub fn three_way(base: str, a: str, b: str, name_a: str, name_b: str) -> Merged 
             for line in mine { out.push(line.clone()) }
         } else if mine == was {
             for line in theirs { out.push(line.clone()) }
+        } else if by_words(was, mine, theirs) is .Some(both) {
+            out.push(both)
         } else {
             conflicts += 1
             out.push("<<<<<<< $name_a")

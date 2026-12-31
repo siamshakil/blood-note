@@ -1,0 +1,238 @@
+namespace app
+
+// The preview of a linked note or sheet. It shows the text as the editor does, and scrolls.
+
+pub const PEEK_W: f32 = 540.0
+pub const PEEK_H: f32 = 380.0
+/// The line with the name below the text.
+pub const PEEK_FOOT: f32 = 26.0
+/// More of a note is not read into the preview.
+priv const PEEK_BYTES: u64 = 200000
+// Enough for the numbers of 200 rows.
+priv const SIDE_W: f32 = 110.0
+// The scroll bar, where a click does not open the note.
+priv const PEEK_BAR: f32 = 16.0
+
+pub struct Peek {
+    pub path: str
+    pub reader: editor.Editor
+    /// The letters above the rows of a sheet and the numbers beside them, which stay in place.
+    pub edges: Option<app.SheetEdges> = .None
+    pub caption: str
+    pub sheet: bool = false
+    /// The sheet program is still at it.
+    pub waiting: bool = false
+    pub w: f32 = 0.0
+    /// Of the text and what is above it.
+    pub h: f32 = 0.0
+    dragging: bool = false
+}
+
+pub struct SheetEdges {
+    pub head: editor.Editor
+    pub side: editor.Editor
+    /// The room they take.
+    pub w: f32 = 0.0
+    pub h: f32 = 0.0
+}
+
+/// A sheet to show, for the worker.
+pub struct SheetJob {
+    pub program: str
+    pub path: str
+}
+
+pub struct SheetRead {
+    pub path: str
+    pub result: Result<str, str>
+    pub took: u64
+}
+
+/// What the menu shows beside the setting.
+pub fn App.peek_hint(s: app.App) -> str {
+    if !s.settings.link_preview { return "Off" }
+    if s.peek_took == 0 { return "On" }
+    "${vault.calc.format_number(std.num.max(s.peek_took / 100000, 1).to_f64() / 10.0)} ms"
+}
+
+// The part of a long text that is shown, up to the end of a line.
+priv fn start_of(text: str) -> (str, bool) {
+    if text.len() <= PEEK_BYTES { return (text.clone(), false) }
+    let end = PEEK_BYTES
+    while end > 0 && text.byte(end) != '\n' { end -= 1 }
+    // One line without an end is cut where a character starts.
+    if end == 0 {
+        end = PEEK_BYTES
+        while end > 0 && text.byte(end) >= 128 && text.byte(end) < 192 { end -= 1 }
+    }
+    (text[0..end].clone(), true)
+}
+
+pub fn peek_look(s: app.App) -> editor.Look {
+    let look = s.editor_look()
+    look.size = std.f32.min(look.size, 15.0)
+    look.line_h = std.f32.round(look.size * 1.45)
+    look
+}
+
+// The program that can print a sheet without a window. Any other sheet app would open one.
+priv fn sheet_printer(s: app.App) -> Option<str> needs { std.sys.Fs } {
+    let chosen: str = s.settings.sheet_app.clone()
+    if std.text.lower(s.sheet_app_name()).starts_with("bloodsheet") && vault.util.is_file(chosen) { return .Some(chosen) }
+    let .Some(folder) = vault.util.parent(s.own_path) else { return .None }
+    let beside = vault.util.join(folder, "BloodSheet.exe")
+    if vault.util.is_file(beside) { .Some(beside) } else { .None }
+}
+
+/// Reads what a link leads to, for its preview.
+pub fn App.peek_at(mut s: app.App, path: str) -> Result<app.Peek, str> needs { std.sys.Fs } {
+    let name: str = vault.util.file_name(path) ?? path.clone()
+    let reader = editor.Editor.new("")
+    reader.set_motion(s.settings.motion)
+    if vault.sheets.is_sheet(path) {
+        let .Some(program) = sheet_printer(s) else { return .Err("$name: a preview of sheets needs Blood Sheet as the sheet app, in the menu under Settings") }
+        s.sheet_jobs.push(app.SheetJob { program, path: path.clone() })
+        return .Ok(app.Peek { path: path.clone(), reader: move reader, caption: name, sheet: true, waiting: true })
+    }
+    let start = std.perf.now_ns()
+    let text = ""
+    if s.tab_of(path) is .Some(t) {
+        s.sync(t)
+        text = s.tabs[t].doc.text.clone()
+    } else {
+        try {
+            text = core.document.read_text(path)?
+        } catch {
+            core.document.Error { message } => { return .Err("Could not read $name: $message") }
+        }
+    }
+    let (shown, cut) = start_of(text)
+    reader.set_text(shown)
+    s.dress_peek(mut reader, shown, is_markdown(name))
+    s.peek_took = std.num.max(std.perf.now_ns() - start, 1)
+    let caption = if shown.is_empty() { "$name  (empty)" } else if cut { "$name  (only the start)" } else { name }
+    .Ok(app.Peek { path: path.clone(), reader: move reader, caption })
+}
+
+/// The table of a sheet has arrived.
+pub fn App.sheet_read(mut s: app.App, done: app.SheetRead) {
+    if s.sheets_waiting > 0 { s.sheets_waiting -= 1 }
+    let .Some(preview) = std.mem.take(mut s.preview) else { return }
+    if std.mem.take(mut preview.peek) is .Some(peek) {
+        if peek.path == done.path && peek.waiting {
+            let name: str = vault.util.file_name(peek.path) ?? peek.path.clone()
+            peek.waiting = false
+            match done.result {
+                .Ok(printed) => {
+                    let table = vault.sheets.as_table(printed)
+                    if table.rows > 0 {
+                        let edges = app.SheetEdges { head: editor.Editor.new(""), side: editor.Editor.new("") }
+                        s.dress_table(mut edges.head, table.head, true)
+                        s.dress_table(mut edges.side, table.side, true)
+                        s.dress_table(mut peek.reader, table.text, false)
+                        peek.edges = .Some(move edges)
+                    }
+                    peek.caption = if table.rows == 0 { "$name  (empty)" } else if table.cut { "$name  (only the start)" } else { name }
+                    s.peek_took = std.num.max(done.took, 1)
+                }
+                .Err(why) => {
+                    preview.found = .Some(.Err("Could not show $name: $why"))
+                    s.preview = .Some(move preview)
+                    return
+                }
+            }
+        }
+        preview.peek = .Some(move peek)
+    }
+    s.preview = .Some(move preview)
+}
+
+/// Has Blood Sheet print the values of a sheet. Not on the window's thread.
+pub fn read_sheet(job: app.SheetJob) -> app.SheetRead needs { std.sys.Process } {
+    let start = std.perf.now_ns()
+    let result: Result<str, str> = .Err("")
+    try {
+        let cmd = std.sys.command(job.program)
+        cmd.args = ["show", job.path.clone()]
+        cmd.timeout_ns = 10000000000
+        let out = std.sys.Process.run_status(cmd)?
+        result = if out.status == .Code(0u8) { .Ok(out.stdout.clone()) } else { .Err(vault.util.trim(out.stderr)) }
+    } catch {
+        std.sys.IoError { kind, .. } => { result = .Err(if kind == .TimedOut { "it took too long" } else { "$kind" }) }
+    }
+    app.SheetRead { path: job.path.clone(), result, took: std.perf.now_ns() - start }
+}
+
+/// Gives the text its look and its size: as high as it needs, up to a limit.
+pub fn App.arrange_peek(mut s: app.App, mut peek: app.Peek) needs { editor.Measure } {
+    let look = peek_look(s)
+    let most = std.f32.max(std.f32.min(PEEK_H, s.height * 0.5), 60.0)
+    peek.w = std.f32.max(std.f32.min(PEEK_W, s.width - 24.0), 120.0)
+    peek.reader.set_look(look)
+    peek.reader.resize(peek.w, most)
+    peek.reader.refresh()
+    // A sheet needs room for the bar below it.
+    let rows = std.num.min(peek.reader.total_rows(), 200) + if peek.sheet && !peek.waiting { 1 } else { 0 }
+    let above = if peek.edges.is_some() { look.line_h + 4.0 } else { 0.0f32 }
+    peek.h = std.f32.min(rows.to_f64().to_f32() * look.line_h + above + 16.0, most)
+    let edges = std.mem.take(mut peek.edges)
+    if edges is .None { peek.reader.resize(peek.w, peek.h) }
+    peek.reader.refresh()
+    if move edges is .Some(both) {
+        let h = peek.h - above
+        both.side.set_look(look)
+        both.side.resize(SIDE_W, h)
+        both.side.refresh()
+        both.w = both.side.text_width() + editor.PAD
+        both.h = above
+        peek.reader.resize(peek.w - both.w, h)
+        peek.reader.refresh()
+        both.side.follow_down(mut peek.reader)
+        both.side.refresh()
+        both.head.set_look(look)
+        both.head.resize(peek.w - both.w, above)
+        both.head.follow_sideways(peek.reader)
+        both.head.refresh()
+        peek.edges = .Some(move both)
+    }
+}
+
+/// The mouse in the text of the preview: the wheel scrolls, and a click opens the note.
+pub fn App.peek_input(mut s: app.App, move input: editor.Input) needs { std.sys.Fs, win.Desktop, editor.Measure } {
+    let .Some(preview) = std.mem.take(mut s.preview) else { return }
+    let .Some(peek) = std.mem.take(mut preview.peek) else {
+        s.preview = .Some(move preview)
+        return
+    }
+    let opens = false
+    match input {
+        .Down { x, y: _, mods: _, clicks: _, time_ns: _ } => {
+            let wide = if peek.edges is .Some(edges) { peek.w - edges.w } else { peek.w }
+            if x >= wide - PEEK_BAR { peek.dragging = true } else { opens = true }
+        }
+        _ => {}
+    }
+    let passes = input is .Wheel || peek.dragging
+    if input is .Up { peek.dragging = false }
+    if passes { let _ = peek.reader.handle(move input) }
+    preview.peek = .Some(move peek)
+    s.preview = .Some(move preview)
+    if opens { s.open_preview() }
+}
+
+/// Goes on with a scroll that glides. True while it does.
+pub fn App.peek_tick(mut s: app.App) -> bool needs { editor.Measure } {
+    let .Some(preview) = std.mem.take(mut s.preview) else { return false }
+    let moving = false
+    if std.mem.take(mut preview.peek) is .Some(peek) {
+        moving = peek.reader.is_animating()
+        if moving { peek.reader.tick(s.now_ns) }
+        preview.peek = .Some(move peek)
+    }
+    s.preview = .Some(move preview)
+    moving
+}
+
+pub fn App.peek_moves(s: app.App) -> bool {
+    s.preview is .Some(preview) && preview.peek is .Some(peek) && peek.reader.is_animating()
+}

@@ -14,7 +14,7 @@ priv fn to_input(dragging: bool, move e: ui.InputEvent) -> Option<editor.Input> 
     let mods = e.mods
     let time_ns = e.time_ns
     match move e.kind {
-        .Down { button, clicks } => if button == .Left { .Some(Input.Down { x, y, mods, clicks, time_ns }) } else { .None }
+        .Down { button, clicks } => if button == .Left { .Some(Input.Down { x, y, mods, clicks, time_ns }) } else if button == .Right { .Some(Input.Context { x, y }) } else { .None }
         .Move => .Some(Input.Move { x, y })
         .Up { button: _ } | .Cancel => .Some(Input.Up)
         .Leave => .Some(Input.Leave)
@@ -139,7 +139,13 @@ priv fn rule_of_row<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.Frame
                 fill(mut v, ed.left, f.y + look.line_h - 1.0, ed.col_w, 1.0, look.rule)
             }
         }
-        .Plain | .Code { first: _, last: _ } => {}
+        .Meta { first, last: _, skip: _, indent: _ } => {
+            if first && f.row.start == 0 {
+                let font = ui.Font { size_pt: look.size, face: look.bold, explicit_face: true }
+                let _ = v.paint_text(META_TITLE, ui.PaintText { at: ui.Rect.new(ed.left, f.y, ed.col_w, look.line_h), color: look.text, font })
+            }
+        }
+        .Plain | .Code { first: _, last: _ } | .Quote { first: _, last: _ } => {}
     }
 }
 
@@ -172,17 +178,25 @@ priv fn marks_of_row<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.Fram
     }
 }
 
-/// The top and bottom of the box behind each code block on screen. Where a block goes on
+/// What stands above the metadata.
+pub const META_TITLE: str = "Metadata"
+
+/// The top and bottom of the box behind each code block, quote and the metadata on screen. Where a block goes on
 /// above or below, the box does too, so that its round corners are out of sight.
 pub fn code_boxes(ed: editor.Editor) -> Vec<(f32, f32)> {
     let out: Vec<(f32, f32)> = []
     let top: Option<f32> = .None
     let bottom: f32 = 0.0
     for f in ed.frame.rows {
-        let .Code { first, last } = ed.paras[f.row.p].kind else {
+        let .Some((first, last)) = ed.paras[f.row.p].kind.box() else {
             if top is .Some(t) { out.push((t, bottom)) }
             top = .None
             continue
+        }
+        // Two boxes can follow each other without a line between.
+        if first && f.row.start == 0 && top is .Some(t) {
+            out.push((t, f.y))
+            top = .None
         }
         if top.is_none() { top = .Some(if first && f.row.start == 0 { f.y } else { f.y - CODE_BEYOND }) }
         let ends = last && f.row.end == ed.paras[f.row.p].text.len()
@@ -210,8 +224,8 @@ pub fn view<Msg>(ed: editor.Editor, key: str, look: editor.Look, mut v: ui.View<
     for f in ed.frame.rows { marks_of_row(mut v, ed, f, look) }
     let bar_x = ed.width - BAR
     let (top, size) = thumb(ed)
-    if size < ed.height { fill(mut v, bar_x + 3.0, top, BAR - 6.0, size, look.scrollbar) }
-    if !ed.wrap && ed.frame.max_x > ed.col_w {
+    if size < ed.height && !ed.follows { fill(mut v, bar_x + 3.0, top, BAR - 6.0, size, look.scrollbar) }
+    if !ed.wrap && !ed.follows && ed.frame.max_x > ed.col_w {
         let (left, wide) = side_thumb(ed)
         fill(mut v, left, ed.height - BAR + 3.0, wide, BAR - 6.0, look.scrollbar)
     }

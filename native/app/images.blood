@@ -49,6 +49,8 @@ pub struct Preview {
     pub since: u64
     /// The file once the preview is shown, or why there is none.
     pub found: Option<Result<str, str>> = .None
+    /// The text, if it is no image.
+    pub peek: Option<app.Peek> = .None
 }
 
 /// A pasted image that is being named.
@@ -165,10 +167,16 @@ pub fn App.open_image(mut s: app.App, i: u64, link: str) needs { std.sys.Fs } {
 }
 
 /// The file of the preview was clicked.
-pub fn App.open_preview(mut s: app.App) needs { std.sys.Fs } {
+pub fn App.open_preview(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
     let .Some(preview) = s.preview else { return }
     if preview.found is .Some(found) && found is .Ok(path) {
         let path: str = path.clone()
+        if preview.peek.is_some() {
+            s.dismiss_preview()
+            s.focus = .Some(.Editor)
+            if vault.sheets.is_sheet(path) { s.open_in_sheet_app(path) } else { s.open_path(path) }
+            return
+        }
         s.show_picture(path)
     }
 }
@@ -198,6 +206,8 @@ pub struct PreviewLayout {
     pub caption: str
     pub path: Option<str>
     pub lines: u64
+    /// Where the text goes instead of an image.
+    pub text: Option<ui.Rect> = .None
 }
 
 priv fn caption_width(text: str) -> f32 { text.len().to_f64().to_f32() * 6.6 }
@@ -206,6 +216,18 @@ priv fn caption_width(text: str) -> f32 { text.len().to_f64().to_f32() * 6.6 }
 pub fn App.preview_layout(s: app.App) -> Option<app.PreviewLayout> {
     let .Some(preview) = s.preview else { return .None }
     let .Some(found) = preview.found else { return .None }
+    if preview.peek is .Some(peek) && found is .Ok {
+        // Before its first layout there is no size.
+        if peek.w == 0.0 { return .None }
+        let h = peek.h + PEEK_FOOT
+        let row = preview.row
+        let left = std.f32.max(std.f32.min(row.x, s.width - peek.w - 8.0), 8.0)
+        let under = s.height - row.y - row.h - 8.0
+        // Below the link, unless only the room above is enough or larger.
+        let top = if under >= h || under >= row.y { std.f32.min(row.y + row.h + 4.0, std.f32.max(s.height - h - 4.0, 4.0)) } else { std.f32.max(row.y - 4.0 - h, 4.0) }
+        let caption = if peek.waiting { "${peek.caption}  Loading…" } else { peek.caption.clone() }
+        return .Some(app.PreviewLayout { at: rect(left, top, peek.w, h), image: rect(left, top, 0.0, 0.0), caption, path: .None, lines: 1, text: .Some(rect(left, top, peek.w, peek.h)) })
+    }
     let size: Option<(f32, f32)> = .None
     let caption = ""
     let path: Option<str> = .None
@@ -249,7 +271,14 @@ priv fn near(at: ui.Rect, x: f32, y: f32, gap: f32) -> bool {
     x >= at.x - gap && x < at.x + at.w + gap && y >= at.y - gap && y < at.y + at.h + gap
 }
 
-// The image link with the mouse on it.
+// Whether it leads to a note or a sheet.
+priv fn is_note_link(link: str) -> bool {
+    if vault.links.web_address(link).is_some() { return false }
+    if vault.links.linked_file(link) is .Some(name) { return !vault.util.is_picture(name) }
+    !vault.links.target(link).is_empty()
+}
+
+// The link with the mouse on it, to an image, a note or a sheet.
 priv fn hovered_link(mut s: app.App) -> Option<(u64, str, ui.Rect)> needs { editor.Measure } {
     let .Some(hover) = s.hover else { return .None }
     if s.dialog.is_some() || s.menu != .None { return .None }
@@ -258,10 +287,10 @@ priv fn hovered_link(mut s: app.App) -> Option<(u64, str, ui.Rect)> needs { edit
         let i = pane.tab
         if s.tabs[i].doc.id != hover.0 { continue }
         let text: str = s.tabs[i].ed.text()
-        for span in vault.links.find_all(text) {
+        for span in vault.links.find_every(text) {
             if hover.1 < span.start || hover.1 >= span.end { continue }
             let link: str = text[span.start..span.end].clone()
-            if vault.links.image_name(link).is_none() { return .None }
+            if vault.links.image_name(link).is_none() && !(s.settings.link_preview && is_note_link(link)) { return .None }
             let area = s.text_area(pane)
             let start = s.tabs[i].ed.rect_of(span.start)
             return .Some((hover.0, link, rect(area.x + start.x, area.y + start.y, start.w, start.h)))
@@ -270,7 +299,7 @@ priv fn hovered_link(mut s: app.App) -> Option<(u64, str, ui.Rect)> needs { edit
     .None
 }
 
-/// Shows a preview when the mouse rests on a link to an image. It stays while the mouse is on
+/// Shows a preview when the mouse rests on a link to an image, note or sheet. It stays while the mouse is on
 /// it, and goes away when something else happens.
 pub fn App.update_preview(mut s: app.App) needs { std.sys.Fs, editor.Measure } {
     let moved = s.mouse_x != s.last_mouse_x || s.mouse_y != s.last_mouse_y
@@ -302,13 +331,34 @@ pub fn App.update_preview(mut s: app.App) needs { std.sys.Fs, editor.Measure } {
         s.finder.begin()
         let from: Option<str> = .None
         if s.index_of(preview.doc) is .Some(i) && s.tabs[i].doc.path is .Some(p) { from = .Some(p.clone()) }
-        match move s.finder.find_image(from, preview.link) {
-            .Ok(path) => {
-                s.request_picture(path)
-                preview.found = .Some(.Ok(path.clone()))
+        if vault.links.image_name(preview.link).is_some() {
+            match move s.finder.find_image(from, preview.link) {
+                .Ok(path) => {
+                    s.request_picture(path)
+                    preview.found = .Some(.Ok(path.clone()))
+                }
+                .Err(e) => preview.found = .Some(.Err(capitalized(e.message())))
             }
-            .Err(e) => preview.found = .Some(.Err(capitalized(e.message())))
+        } else {
+            let there = if vault.links.linked_file(preview.link).is_some() { s.finder.find_linked(from, preview.link) } else { s.finder.find(from, preview.link) }
+            match move there {
+                .Ok(path) => {
+                    let full = vault.util.tidy(path)
+                    match move s.peek_at(full) {
+                        .Ok(peek) => {
+                            preview.peek = .Some(move peek)
+                            preview.found = .Some(.Ok(full))
+                        }
+                        .Err(why) => preview.found = .Some(.Err(why))
+                    }
+                }
+                .Err(e) => preview.found = .Some(.Err(capitalized(e.message())))
+            }
         }
+    }
+    if std.mem.take(mut preview.peek) is .Some(peek) {
+        s.arrange_peek(mut peek)
+        preview.peek = .Some(move peek)
     }
     s.preview = .Some(move preview)
 }

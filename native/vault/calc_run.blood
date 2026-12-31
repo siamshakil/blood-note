@@ -15,6 +15,23 @@ pub fn is_needed(text: str) -> bool {
     false
 }
 
+/// The same, only quicker and less exact.
+pub fn may_have(text: str) -> bool { has_syntax(text) }
+
+/// Whether there is a formula or a value at this place.
+pub fn is_value_at(text: str, at: u64) -> bool {
+    if !has_syntax(text) { return false }
+    let letters = vault.util.Letters.new()
+    for part in regions(text) {
+        if at < part.body.start || at >= part.body.end { continue }
+        if part.table { return true }
+        for one in references(mut letters, text, part.body) { if at >= one.range.start && at < one.range.end { return true } }
+        for one in settings(text, part.body) { if at >= one.whole.start && at < one.whole.end { return true } }
+        return false
+    }
+    false
+}
+
 // A quick check that rules out most texts.
 priv fn has_syntax(text: str) -> bool { text.contains("{") || text.contains("```") }
 
@@ -280,9 +297,52 @@ priv fn is_white(text: str, start: u64, end: u64) -> bool {
     vault.util.skip_space(text, start, end) >= end
 }
 
+/// Each `{name}` without a value, outside of code.
+pub fn names_in(text: str) -> Vec<Named> {
+    let out: Vec<Named> = []
+    if !text.contains("{") { return out }
+    let letters = vault.util.Letters.new()
+    for part in regions(text) {
+        if part.table { continue }
+        for reference in references(mut letters, text, part.body) {
+            if reference.value.is_some() { continue }
+            let name: str = reference.source.name.clone()
+            if reference.source.link is .Some(link) { name = "[[$link]].${reference.source.name}" }
+            out.push(Named { range: reference.range, name })
+        }
+    }
+    out
+}
+
+// The value of a name that a text uses. Without one the text keeps its brackets, so what is wrong
+// with it does not stop the rest of the note.
+priv fn answer(mut calc: Calc, mut letters: vault.util.Letters, name: str, places: Option<u64>, fetch: |str, str| -> Result<Fetched, str>) -> str {
+    let asked: str = "{$name}"
+    let whole = vault.util.Span { start: 0, end: asked.len() }
+    let problems: u64 = calc.problems.len()
+    let value: Option<f64> = .None
+    for reference in references(mut letters, asked, whole) {
+        let own: bool = reference.source.link.is_none()
+        if own && reference.source.name == "pi" {
+            value = .Some(std.f64.PI)
+        } else if !own || calc.notes[0].names.contains(reference.source.name) {
+            if look_up(mut calc, mut letters, 0, reference.source, 1, fetch) is .Variable(id) {
+                value = evaluate(mut calc, mut letters, id, fetch)
+            }
+        }
+    }
+    while calc.problems.len() > problems { let _ = calc.problems.pop() catch { NotFound { .. } => break } }
+    if value is .Some(number) { format_places(number, places) } else { "" }
+}
+
 /// Calculates a note. `fetch` gets the key of the note that has a link, and the text between
 /// `[[` and `]]`. With any error, returns all of them instead of changes.
 pub fn calculate(key: str, text: str, places: Option<u64>, fetch: |str, str| -> Result<Fetched, str>) -> Result<Outcome, Vec<str>> {
+    calculate_with(key, text, places, [], fetch)
+}
+
+/// The same, and gives the values of the names in `asked`.
+pub fn calculate_with(key: str, text: str, places: Option<u64>, asked: Vec<str>, fetch: |str, str| -> Result<Fetched, str>) -> Result<Outcome, Vec<str>> {
     let letters = vault.util.Letters.new()
     let calc = Calc { notes: [read_note(mut letters, key, text)] }
     let outcome = Outcome {}
@@ -310,7 +370,8 @@ pub fn calculate(key: str, text: str, places: Option<u64>, fetch: |str, str| -> 
         match slot {
             .New(at) => {
                 let space: str = calc.notes[0].variables[i].space.clone()
-                add_edit(mut outcome.edits, text, at, at, "$space $ARROW $shown")
+                let tight: bool = calc.notes[0].variables[i].tight
+                add_edit(mut outcome.edits, text, at, at, if tight { "$ARROW$shown" } else { "$space $ARROW $shown" })
             },
             .Old(range) => {
                 let space: str = if is_white(text, range.start, range.end) { " " } else { "" }
@@ -374,6 +435,8 @@ pub fn calculate(key: str, text: str, places: Option<u64>, fetch: |str, str| -> 
             }
         }
     }
+    // Last, so that what is wrong elsewhere has been reported.
+    for name in asked { outcome.answers.push(answer(mut calc, mut letters, name, places, fetch)) }
     outcome.warnings = warnings
     outcome.values = outcome.edits.len()
     for range in removals {
@@ -423,7 +486,7 @@ pub fn clear(text: str) -> Vec<Edit> {
             }
         } else {
             for setting in settings(text, part.body) {
-                clear_line(mut letters, mut ranges, text[setting.body.start..setting.body.end].clone(), setting.body.start)
+                clear_line(mut letters, mut ranges, body_of(text, setting), offset_of(setting))
             }
             for reference in references(mut letters, text, part.body) {
                 if reference.value.is_some() {
@@ -502,6 +565,42 @@ pub fn for_counting(text: str, within: vault.util.Span) -> str {
     out
 }
 
+/// Where the formula of each variable is.
+@derive(Eq)
+pub struct Written {
+    pub name: str
+    pub formula: vault.util.Span
+}
+
+/// All `name = formula` of a note, in tables and in `{set …}`.
+pub fn written(text: str) -> Vec<Written> {
+    let out: Vec<Written> = []
+    if !has_syntax(text) { return out }
+    let letters = vault.util.Letters.new()
+    for part in regions(text) {
+        let lines: Vec<vault.util.Span> = []
+        if part.table {
+            lines = vault.util.lines_inclusive(text, part.body.start, part.body.end)
+        } else {
+            for setting in settings(text, part.body) { if !setting.nameless { lines.push(setting.body) } }
+        }
+        for span in lines {
+            let line: str = text[span.start..span.end].clone()
+            if read_result(line).is_some() { continue }
+            if (move read_line(mut letters, line, 0)) is .Ok(found) && found is .Some(variable) {
+                let body: str = vault.util.trim_end(line)
+                let split = split_line(body)
+                let end: u64 = split.slashes ?? split.comment
+                if find_arrow(body) is .Some(arrow) { end = std.num.min(end, arrow.whole.start) }
+                let start: u64 = vault.util.skip_space(body, (next_byte(body, 0, body.len(), '=') ?? 0) + 1, end)
+                end = std.num.max(vault.util.skip_space_back(body, start, end), start)
+                out.push(Written { name: variable.name.clone(), formula: vault.util.Span { start: span.start + start, end: span.start + end } })
+            }
+        }
+    }
+    out
+}
+
 /// The variables of a note, also in a table that is still being written.
 pub fn variable_names(text: str) -> Vec<str> {
     let names: Vec<str> = []
@@ -514,7 +613,7 @@ pub fn variable_names(text: str) -> Vec<str> {
             lines = vault.util.lines_inclusive(text, part.body.start, part.body.end)
         } else {
             for setting in settings(text, part.body) {
-                lines.push(setting.body)
+                if !setting.nameless { lines.push(setting.body) }
             }
         }
         for span in lines {
@@ -629,7 +728,7 @@ pub fn typing_at(text: str, at: u64) -> Option<Typing> {
     }
     let after_bracket: bool = bracket > 0 && lead.byte(bracket - 1) == '{'
     let setting: Option<vault.util.Span> = open_setting(before)
-    if link.is_none() && !after_bracket && !lead.contains("=") { return .None }
+    if link.is_none() && !after_bracket && setting.is_none() && !lead.contains("=") { return .None }
 
     let in_region: Option<bool> = .None
     for r in regions(text) {

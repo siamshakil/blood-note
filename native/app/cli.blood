@@ -1,0 +1,136 @@
+namespace app
+
+// Commands for use without a window, such as by Claude.
+
+const HELP: str = """
+Blood Note
+  names FILE                    List the variables of a note: name, value, formula.
+  get FILE NAME...              Show values. A name can be [[other note]].name.
+  set FILE NAME FORMULA [NAME FORMULA]...  Change variables, calculate and save.
+  calc FILE                     Calculate and save.
+  check FILE                    Calculate without saving, and list what is wrong.
+  help, --help                  Show this help.
+  --version                     Show the version.
+
+Columns are separated by tabs. Nothing is saved if anything is wrong.
+A note open in the window is read again there if it has no unsaved changes.
+A file with the name of a command opens as .\\get.
+
+"""
+
+const VERSION: str = "1.6.0"
+const WORDS: [str; 8] = ["names", "get", "set", "calc", "check", "help", "--help", "--version"]
+
+pub fn is_command(args: [str]) -> bool {
+    if args.len() == 0 { return false }
+    for word in WORDS { if word == args[0] { return true } }
+    false
+}
+
+/// What the command prints, or why it failed.
+pub fn run_command(args: [str], settings: app.Settings) -> Result<str, str> needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
+    let word: str = args[0].clone()
+    if word == "help" || word == "--help" { return .Ok(HELP.clone()) }
+    if word == "--version" { return .Ok("Blood Note $VERSION\n") }
+    if args.len() < 2 { return .Err("$word needs a file name") }
+    let file: str = args[1].clone()
+    let rest: Vec<str> = []
+    for k in 2..args.len() { rest.push(args[k].clone()) }
+    if word == "get" && rest.is_empty() { return .Err("get needs a name") }
+    if word == "set" && (rest.is_empty() || rest.len() % 2 != 0) { return .Err("set needs a name and a formula for each variable") }
+    if (word == "names" || word == "calc" || word == "check") && !rest.is_empty() { return .Err("$word takes just one file") }
+    if vault.sheets.is_sheet(file) { return .Err("$file is a sheet. BloodSheet.exe has commands for those.") }
+
+    let path = vault.util.tidy(absolute_path(file))
+    let s = App.new("", settings.clone())
+    try {
+        s.tabs[0].doc = core.document.Document.open(1, path)?
+    } catch {
+        core.document.Error { message } => { return .Err("Cannot open $file: $message") }
+    }
+    s.finder.begin()
+    let before: str = s.tabs[0].doc.text.clone()
+    if word == "set" {
+        for k in 0..rest.len() / 2 {
+            match move with_formula(s.tabs[0].doc.text, rest[k * 2], rest[k * 2 + 1]) {
+                .Ok(text) => s.tabs[0].doc.text = text,
+                .Err(why) => return .Err(why),
+            }
+        }
+    }
+    let names: Vec<str> = []
+    if word == "get" {
+        names = rest.clone()
+    } else if word != "calc" {
+        names = vault.calc.variable_names(s.tabs[0].doc.text)
+    }
+    let used: Vec<str> = []
+    let outcome = vault.calc.Outcome {}
+    match move outcome_of(mut s, 0, mut used, names) {
+        .Ok(found) => outcome = found,
+        .Err(errors) => return .Err(std.text.join(errors, "\n")),
+    }
+    let texts = vault.texts.written(s.tabs[0].doc.text)
+    let out = ""
+    if word == "names" {
+        for k in 0..names.len() {
+            let formula = ""
+            for one in vault.calc.written(s.tabs[0].doc.text) { if one.name == names[k] { formula = s.tabs[0].doc.text[one.formula.start..one.formula.end].clone() } }
+            out.push("${names[k]}\t${outcome.answers[k]}\t$formula\n")
+        }
+        for one in texts { out.push("${one.name}\t${one_line(one.value)}\t\"text\"\n") }
+        return .Ok(out)
+    }
+    if word == "get" {
+        for k in 0..names.len() {
+            let value: str = outcome.answers[k].clone()
+            for one in texts { if one.name == names[k] { value = one_line(one.value) } }
+            if value.is_empty() { return .Err("${names[k]} has no value in $file") }
+            out.push("$value\n")
+        }
+        return .Ok(out)
+    }
+    for name in outcome.undefined { out.push("Not defined, so 0: $name\n") }
+    for said in outcome.said { out.push("$said\n") }
+    if word == "check" { return .Ok(if out.is_empty() { "Nothing is wrong\n" } else { out }) }
+
+    let text = vault.calc.apply(s.tabs[0].doc.text, outcome.edits.view_of())
+    if text == before { return .Ok("${out}Up to date, nothing to save\n") }
+    s.tabs[0].doc.text = text
+    s.tabs[0].doc.text_changed()
+    if s.tabs[0].doc.changed_on_disk() { return .Err("$file was just changed by another program") }
+    try {
+        s.write_doc(0, path)?
+    } catch {
+        core.document.Error { message } => { return .Err("Cannot save $file: $message") }
+    }
+    for k in 0..names.len() {
+        for n in 0..rest.len() / 2 { if rest[n * 2] == names[k] { out.push("${names[k]}\t${outcome.answers[k]}\n") } }
+    }
+    .Ok("${out}Saved $file\n")
+}
+
+priv fn one_line(text: str) -> str { text.replace("\n", "\\n").replace("\t", "\\t") }
+
+// The text of a note in which a variable has another formula.
+priv fn with_formula(text: str, name: str, formula: str) -> Result<str, str> {
+    let edits: Vec<vault.calc.Edit> = []
+    for one in vault.texts.written(text) {
+        if one.name != name { continue }
+        if formula.contains("\"") { return .Err("The text for $name has a \" in it, which would end it") }
+        edits.push(vault.calc.Edit { range: one.whole, text: "{set $name = \"$formula\"}" })
+    }
+    if edits.is_empty() {
+        let plain = vault.util.trim(formula)
+        if plain.is_empty() { return .Err("The formula for $name is empty") }
+        for sign in ["\n", "{", "}", "==>", "//", "#"] { if plain.contains(sign) { return .Err("The formula for $name can't have ${if sign == "\n" { "a line break" } else { sign.clone() }} in it") } }
+        for one in vault.calc.written(text) {
+            if one.name != name { continue }
+            // Not run together with the sign before, or the result after it.
+            edits.push(vault.calc.Edit { range: one.formula, text: if one.formula.start == one.formula.end { " $plain" } else { plain.clone() } })
+        }
+    }
+    if edits.is_empty() { return .Err("There is no variable $name") }
+    if edits.len() > 1 { return .Err("$name is set in more than one place") }
+    .Ok(vault.calc.apply(text, edits.view_of()))
+}

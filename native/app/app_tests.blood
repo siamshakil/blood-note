@@ -60,7 +60,7 @@ priv fn command_at(items: [app.Item], label: str) -> Option<app.Command> {
                 if button.label == label { return button.command.clone() }
             }
             .TabFace { at: _, id, label: shown, tip: _, active: _, dirty: _ } => {
-                if shown == label { return .Some(.Select { id }) }
+                if shown == label { return .Some(.PressTab { id }) }
             }
             _ => {}
         }

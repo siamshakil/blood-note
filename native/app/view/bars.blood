@@ -31,6 +31,7 @@ priv fn tool_buttons(s: app.App) -> Vec<app.Btn> {
         out.push(app.Btn { at: none, label: "Pinned notes", icon: ICON_PINNED, tip: s.tip("Pinned notes", "pinned"), command: .Some(.TogglePinned), on: s.pinned_shown() })
     }
     out.push(app.Btn { at: none, label: "Versions of this note", icon: ICON_HISTORY, tip: s.tip("Versions", "versions"), command: .Some(.ToggleVersions), on: s.versions.is_some() })
+    if wide { out.push(app.Btn { at: none, label: "New window", icon: ICON_WINDOW, tip: s.tip("New window", "new-window"), command: .Some(.NewWindow) }) }
     if wide { out.push(app.Btn { at: none, label: "Change theme", icon: ICON_THEME, tip: "Theme: ${s.theme.name()}", command: .Some(.CycleTheme) }) }
     let tip = if s.split.is_some() { "Close split view" } else { s.tip("Split view", "side") }
     let icon = if s.split is .Some(split) && split.stacked { ICON_STACKED } else { ICON_SIDE }

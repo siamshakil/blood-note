@@ -140,6 +140,7 @@ fn show(dialog: u64, owner: u64) -> bool needs { win.Api, win.Com } fails { win.
     true
 }
 
+const PDFS: [str; 4] = ["PDF files", "*.pdf", "All files", "*.*"]
 const NOTES: [str; 4] = ["Text files", "*.md;*.txt", "All files", "*.*"]
 
 /// Several files at once. Empty if the user cancelled.
@@ -187,7 +188,7 @@ pub fn ask_save(owner: Option<win.Hwnd>, suggested: str, folder: Option<str>) ->
     let dialog = create(clsid.view_of(), iid.view_of())?
     defer release(dialog)
     // OVERWRITEPROMPT, NOCHANGEDIR, FORCEFILESYSTEM, PATHMUSTEXIST
-    prepare(dialog, 0x84au32, folder, "md", NOTES)?
+    if suggested.ends_with(".pdf") { prepare(dialog, 0x84au32, folder, "pdf", PDFS)? } else { prepare(dialog, 0x84au32, folder, "md", NOTES)? }
     if !suggested.is_empty() && !win.has_nul(suggested) {
         let name = win.wide(suggested)
         // IFileDialog::SetFileName

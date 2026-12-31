@@ -29,6 +29,15 @@ pub struct Outcome {
     pub undefined: Vec<str> = []
     /// About texts that could not be placed.
     pub said: Vec<str> = []
+    /// The value of each name that was asked for, or an empty text if it has none.
+    pub answers: Vec<str> = []
+}
+
+/// A `{name}` or `{[[note]].name}` in a text.
+pub struct Named {
+    pub range: vault.util.Span
+    /// What is between the brackets, without blanks.
+    pub name: str
 }
 
 /// Another note: a key that is always the same for the same note, and its text.
@@ -187,6 +196,21 @@ priv fn references(mut letters: vault.util.Letters, text: str, range: vault.util
 priv struct Setting {
     whole: vault.util.Span
     body: vault.util.Span
+    // As in `{set 8+9}`, which only shows a result.
+    nameless: bool
+}
+
+// Without a name, it is read as if it had this one. No name of a user starts with a sign.
+priv const NAMELESS: str = "_="
+
+priv fn body_of(text: str, setting: Setting) -> str {
+    let body: str = text[setting.body.start..setting.body.end].clone()
+    if setting.nameless { "$NAMELESS$body" } else { body }
+}
+
+// Where the body would start in the text. At least "{set " is before it, so there is room.
+priv fn offset_of(setting: Setting) -> u64 {
+    if setting.nameless { setting.body.start - NAMELESS.len() } else { setting.body.start }
 }
 
 priv fn is_name_byte(s: str, i: u64) -> bool {
@@ -208,6 +232,8 @@ priv fn set_head(s: str, open: u64, to: u64) -> Option<(u64, u64, u64)> {
     if end == start { return .None }
     let equals: u64 = skip_blank(s, end, to)
     if equals >= to || s.byte(equals) != '=' { return .None }
+    // The arrow of a result, as in `{set 8+9==>17}`.
+    if s[equals..to].starts_with(ARROW) { return .None }
     .Some((start, end, equals + 1))
 }
 
@@ -226,14 +252,57 @@ priv fn settings(text: str, range: vault.util.Span) -> Vec<Setting> {
     while at < to {
         let .Some(open) = next_byte(s, at, to, '{') else { break }
         at = open + 1
-        let .Some((start, _, after)) = set_head(s, open, to) else { continue }
+        let .Some((start, _, after)) = set_head(s, open, to) else {
+            if nameless_body(s, open, to) is .Some(body) {
+                at = body.end + 1
+                out.push(Setting { whole: vault.util.Span { start: open, end: at }, body, nameless: true })
+            }
+            continue
+        }
         if is_quoted(s, after, to) { continue }
         let stop: u64 = brace_or_line_end(s, after, to)
         if stop >= to || s.byte(stop) != '}' { continue }
         at = stop + 1
-        out.push(Setting { whole: vault.util.Span { start: open, end: stop + 1 }, body: vault.util.Span { start, end: stop } })
+        out.push(Setting { whole: vault.util.Span { start: open, end: stop + 1 }, body: vault.util.Span { start, end: stop }, nameless: false })
     }
     out
+}
+
+// Where a `{set` that has no name after it goes on.
+priv fn after_set(s: str, open: u64, to: u64) -> Option<u64> {
+    let i: u64 = skip_blank(s, open + 1, to)
+    if i + 3 > to || s.byte(i) != 's' || s.byte(i + 1) != 'e' || s.byte(i + 2) != 't' { return .None }
+    let start: u64 = skip_blank(s, i + 3, to)
+    if start == i + 3 { .None } else { .Some(start) }
+}
+
+// The formula of `{set 8+9}` or `{set 8+9 ==> 17}`. Only what can be calculated and is more than a
+// number or a word, so that `{set up the table}` stays ordinary text.
+priv fn nameless_body(s: str, open: u64, to: u64) -> Option<vault.util.Span> {
+    let .Some(start) = after_set(s, open, to) else { return .None }
+    let stop: u64 = brace_or_line_end(s, start, to)
+    if stop >= to || s.byte(stop) != '}' { return .None }
+    let whole: str = s[start..stop].clone()
+    let formula: str = whole.clone()
+    if find_arrow(whole) is .Some(arrow) {
+        // Something else than a result after it.
+        if arrow.number.is_none() { return .None }
+        formula = whole[0..arrow.whole.start].clone()
+    }
+    if !has_sign(formula) { return .None }
+    let letters = vault.util.Letters.new()
+    match parse(mut letters, vault.util.trim(formula)) {
+        .Ok(_) => .Some(vault.util.Span { start, end: stop }),
+        .Err(_) => .None,
+    }
+}
+
+priv fn has_sign(text: str) -> bool {
+    for i in 1..text.len() {
+        let b: u8 = text.byte(i)
+        if b == '+' || b == '-' || b == '*' || b == '/' || b == '^' || b == '%' || b == '(' { return true }
+    }
+    false
 }
 
 // The name in a `{set name = ...` that is being typed up to the end of the line.
@@ -243,7 +312,13 @@ priv fn open_setting(before: str) -> Option<vault.util.Span> {
     while at < to {
         let .Some(open) = next_byte(before, at, to, '{') else { break }
         at = open + 1
-        let .Some((start, end, after)) = set_head(before, open, to) else { continue }
+        let .Some((start, end, after)) = set_head(before, open, to) else {
+            // A formula without a name, once it has a sign.
+            if after_set(before, open, to) is .Some(start) && has_sign(before[start..to].clone()) && brace_or_line_end(before, start, to) == to {
+                return .Some(vault.util.Span { start, end: start })
+            }
+            continue
+        }
         if is_quoted(before, after, to) { continue }
         if brace_or_line_end(before, after, to) == to { return .Some(vault.util.Span { start, end }) }
     }
@@ -521,6 +596,8 @@ priv struct Variable {
     slot: Slot
     // What comes before the space and the arrow of a new result.
     space: str
+    // Without spaces around the arrow of a new result.
+    tight: bool = false
     // Results in other places, such as `//50` from version 0.9.1.
     old_results: Vec<vault.util.Span>
 }
@@ -575,20 +652,27 @@ priv fn read_settings(mut letters: vault.util.Letters, mut note: Note, text: str
             if text.byte(i) == '\n' { at += 1 }
         }
         counted = setting.whole.start
-        match read_line(mut letters, text[setting.body.start..setting.body.end].clone(), setting.body.start) {
+        match read_line(mut letters, body_of(text, setting), offset_of(setting)) {
             .Err(message) => note.bad_lines.push(LineProblem { line: at, message: message.clone() }),
             .Ok(found) => {
                 if found is .Some(variable) {
-                    add_variable(mut note, variable.clone(), at, "")
+                    let one: Variable = variable.clone()
+                    if setting.nameless { one.name = "" }
+                    add_variable(mut note, one, at, "", setting.nameless)
                 }
             },
         }
     }
 }
 
-priv fn add_variable(mut note: Note, move variable: Variable, line: u64, space: str) {
+priv fn add_variable(mut note: Note, move variable: Variable, line: u64, space: str, tight: bool = false) {
     variable.line = line
     variable.space = space.clone()
+    variable.tight = tight
+    if variable.name.is_empty() {
+        note.variables.push(variable)
+        return
+    }
     if note.names.lookup(variable.name) is .Some(first) {
         note.variables[first].again.push(line)
     } else {

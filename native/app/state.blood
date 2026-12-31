@@ -24,8 +24,15 @@ pub struct Tab {
     pub version: str = ""
     pub version_of: str = ""
     pub version_seen: u64 = 0
+    /// Where the metadata at the top ends, or 0, and whether it is shown as text.
+    pub meta_end: u64 = 0
+    pub meta_text: bool = false
+    /// When the results are brought up to date while writing, or 0.
+    pub calc_at: u64 = 0
     /// The texts that `{place name}` wrote, to find them again when they have changed.
     pub placed: Vec<str> = []
+    /// The last step of undo is only new results, because another note changed.
+    pub led: bool = false
 }
 
 @derive(Copy)
@@ -81,6 +88,20 @@ pub enum Menu {
     Words
     Appearance
     Motion
+    /// At the mouse, for what was clicked with the right button.
+    Context
+}
+
+/// What the right button was pressed on.
+pub struct Context {
+    pub x: f32
+    pub y: f32
+    /// The document, and whether it was its tab.
+    pub id: u64
+    pub on_tab: bool = false
+    pub link: Option<str> = .None
+    /// A formula or a value.
+    pub value: bool = false
 }
 
 @derive(Copy, Eq)
@@ -141,6 +162,8 @@ pub enum Command {
     CloseTab { id: u64 }
     CloseActive
     Select { id: u64 }
+    /// A click on a tab.
+    PressTab { id: u64 }
     NextTab
     PreviousTab
     ToggleTimer
@@ -215,6 +238,25 @@ pub enum Command {
     /// Starts the program for sheets.
     OpenSheet
     PickSheetApp
+    /// Whether results follow while writing.
+    LiveCalc
+    LinkPreview
+    /// The menu for a tab.
+    TabMenu { id: u64 }
+    CutText
+    CopyText
+    PasteText
+    SelectAll
+    /// Searches all notes for what is selected.
+    HuntSelected
+    FollowLink { link: str }
+    FollowBeside { link: str }
+    CopyLink { link: str }
+    Print
+    ExportPdf
+    /// Another window of this program.
+    NewWindow
+    TabToWindow { id: u64 }
     /// Search across notes.
     Hunt
     CloseHunt
@@ -298,6 +340,8 @@ pub enum Msg {
     ScrollVersions { rows: i64 }
     /// What the mouse and keyboard do in a version's text.
     Version { input: editor.Input }
+    /// What the mouse does in the text of a preview.
+    Peek { input: editor.Input }
     TreeEdge { x: f32, press: app.Press }
     PictureDrag { x: f32, y: f32, press: app.Press }
     PictureWheel { x: f32, y: f32, dy: f32 }
@@ -353,11 +397,19 @@ pub struct App {
     /// What to say about them once the user is back in the window.
     pub told: Vec<str> = []
     pub menu: app.Menu = .None
+    pub context: Option<app.Context> = .None
+    /// For the main loop to hand to the worker, and how many are on their way.
+    pub pdfs: Vec<app.PdfJob> = []
+    pub pdfs_waiting: u64 = 0
+    /// The file of this program, to start it again.
+    pub own_path: str = ""
     /// The part of the menu the mouse rests on, and since when.
     pub menu_rest: Option<(app.Menu, u64)> = .None
     /// Whether that opened it, so that a click on it does not close it.
     pub menu_rested: bool = false
     pub renaming: Option<u64> = .None
+    /// The tab that was clicked last, when and where.
+    pub pressed_tab: Option<(u64, u64, f32, f32)> = .None
     pub rename_text: str = ""
     pub zen: bool = false
     pub zen_top: bool = false
@@ -401,6 +453,11 @@ pub struct App {
     /// Textures no longer shown.
     pub unused: Vec<ui.ImageId> = []
     pub preview: Option<app.Preview> = .None
+    /// How long the last preview of a note or sheet took.
+    pub peek_took: u64 = 0
+    /// For the main loop to hand to the worker, and how many are on their way.
+    pub sheet_jobs: Vec<app.SheetJob> = []
+    pub sheets_waiting: u64 = 0
     /// The preview stays away until the mouse moves.
     pub preview_waits: bool = false
     pub last_mouse_x: f32 = 0.0
@@ -440,6 +497,12 @@ pub struct App {
     /// The date, as snippets write it.
     pub today: str = ""
     pub uncalculated: Vec<u64> = []
+    /// How long the last calculation while writing took.
+    pub calc_took: u64 = 0
+    /// When the other open notes follow a change in the note with this id, or 0.
+    pub others_at: u64 = 0
+    pub others_from: u64 = 0
+    pub others_took: u64 = 0
     pub finder: vault.links.Finder
     pub families: Vec<str> = []
     pub font_query: str = ""

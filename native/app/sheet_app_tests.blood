@@ -45,3 +45,36 @@ test "a_sheet_program_that_is_gone_gives_a_message" {
         assert s.dialog.is_some() && started().is_empty()
     }
 }
+
+test "a_link_to_a_sheet_opens_it_in_the_sheet_program_and_its_values_count" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/apps/Sheet.exe", "")
+        put("C:/v/gears.bsheet", "bsheet 1\nname thk = B3 -> 12.5\n---\nx\t5\n")
+        put("C:/v/a.md", "{set half = [[gears.bsheet]].thk / 2} and {[[gears]].thk}")
+        let s = start()
+        s.settings.sheet_app = "C:/apps/Sheet.exe"
+        s.open_path("C:/v/a.md")
+        s.calculate_active()
+        assert s.tabs[s.active].doc.text == "{set half = [[gears.bsheet]].thk / 2 ==> 6.25} and {[[gears]].thk = 12.5}"
+        s.follow(s.active, "[[gears.bsheet]]")
+        let opened = win.Control.log().filter { line => line.starts_with("open_sheet") }
+        assert opened.len() == 1 && opened[0].ends_with("gears.bsheet") && opened[0].starts_with("open_sheet C:/apps/Sheet.exe ")
+    }
+}
+
+test "a_link_to_a_missing_note_makes_it" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("C:/v/a.md", "[[New plan]] [[no.png]] [[sub/x]] [[gone.bsheet]]")
+        let s = start()
+        s.open_path("C:/v/a.md")
+        let i = s.active
+        let tabs = s.tabs.len()
+        s.follow(i, "[[no.png]]")
+        s.follow(i, "[[sub/x]]")
+        s.follow(i, "[[gone.bsheet]]")
+        assert s.tabs.len() == tabs
+        s.dialog = .None
+        s.follow(i, "[[New plan|the plan]]")
+        assert s.tabs.len() == tabs + 1 && s.tabs[s.active].doc.name() == "New plan.md"
+    }
+}
