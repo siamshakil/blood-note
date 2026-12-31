@@ -457,7 +457,7 @@ pub fn App.start_version(mut s: app.App) needs { std.sys.Fs, std.sys.Clock, win.
 priv fn settled_on_disk(mut s: app.App) -> bool needs { std.sys.Fs, std.sys.Clock, win.Desktop } {
     let i = s.active
     s.sync(i)
-    if s.tabs[i].doc.path.is_some() && !s.tabs[i].dirty() && !s.tabs[i].doc.changed_on_disk() { return true }
+    if s.tabs[i].doc.is_in_file() && !s.tabs[i].doc.changed_on_disk() { return true }
     s.save(i, .Normal, .Stay)
 }
 

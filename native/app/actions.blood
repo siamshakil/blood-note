@@ -452,7 +452,9 @@ pub fn App.calculate_opened(mut s: app.App) needs { std.sys.Fs } {
         let used: Vec<str> = []
         match move outcome_of(mut s, i, mut used) {
             .Ok(outcome) => {
+                let clean = !s.tabs[i].dirty()
                 s.apply_edits(i, outcome.edits.view_of())
+                if clean { s.tabs[i].doc.filled_in() }
                 if outcome.undefined.len() > 0 {
                     s.notify("Calc in ${s.tabs[i].doc.name()}: ${not_defined(outcome.undefined.view_of())}")
                 } else if outcome.said.len() > 0 {

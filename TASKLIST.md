@@ -427,3 +427,11 @@ the text into the note.
 - [x] Opening measured: a 55 KB note is ready in about 10 ms and drawn by about 20 ms. The late
       frames come from drawing on the chip without a screen: 4 of 10 switches were seen 0.2 to 0.5 s
       late there, and all within 40 ms on the other one. Drawing again does not help. See PRD, known limits.
+
+## 36. Fixes from the audit
+
+**Files:** `core/document.blood`, `app/actions.blood`, `app/handle.blood`, `app/view/sheets.blood`
+
+- [x] Results that are filled in on opening don't mark a note as unsaved. Ctrl+S, a new version
+      and a zip still write them.
+- [x] Enter presses the main button of a dialog, but not the one that deletes a version for good.

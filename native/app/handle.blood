@@ -3,16 +3,21 @@ namespace app
 // Every message goes through `handle`; `settle` brings the rest up to date afterwards.
 
 /// What a key does in the text, for a command of a menu.
-pub fn App.text_key(mut s: app.App, c: u32) needs { std.sys.Fs, win.Desktop, editor.Measure } {
+pub fn App.text_key(mut s: app.App, c: u32) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
     s.menu = .None
     s.focus = .Some(.Editor)
     editor_input(mut s, s.active_id(), .Key { key: ui.KeyIn.Char { ch: c }, mods: ui.Mods { cmd: true }, time_ns: s.now_ns })
 }
 
-priv fn editor_input(mut s: app.App, id: u64, move input: editor.Input) needs { std.sys.Fs, win.Desktop, editor.Measure } {
+priv fn editor_input(mut s: app.App, id: u64, move input: editor.Input) needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
     // Under a dialog nothing is typed, but the end of a drag and the focus still arrive.
     let edits = input is .Key || input is .Text || input is .Compose || input is .Down || input is .Context || input is .Wheel
-    if s.dialog.is_some() && edits { return }
+    if s.dialog.is_some() && edits {
+        if input is .Key { key, mods, time_ns: _ } && key == .Enter && !(mods.cmd || mods.ctrl || mods.shift || mods.opt) {
+            if s.main_answer() is .Some(answer) { s.run(.Answer { answer }) }
+        }
+        return
+    }
     let .Some(i) = s.index_of(id) else { return }
     if input is .Focus {
         s.editing = .Some(id)
@@ -256,6 +261,10 @@ priv fn preview_state(s: app.App) -> str {
 /// Brings looks, sizes, highlights and results up to date.
 pub fn App.settle(mut s: app.App) needs { std.sys.Fs, editor.Measure, std.sys.Clock } {
     s.calculate_opened()
+    // The text gets the keys, such as Enter for the main button, also if a list had them.
+    let asks = s.main_answer().is_some()
+    if asks && !s.asking { s.focus = .Some(.Editor) }
+    s.asking = asks
     s.update_versions()
     s.update_version_name()
     s.update_tree()

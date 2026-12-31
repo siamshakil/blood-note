@@ -17,6 +17,9 @@ pub struct Document {
     // Whether the user chose `untitled_name`.
     priv named: bool
     priv saved_text: str
+    // The text once its results were filled in on opening. Nobody wrote those, so they are no
+    // reason to ask about saving.
+    priv opened_text: Option<str>
     priv crlf: bool
     priv bom: bool
     priv words: u64
@@ -59,6 +62,7 @@ pub fn Document.untitled(id: u64, number: u64) -> Document {
         untitled_name: "doc ${two_digits(number)}.md",
         named: false,
         saved_text: "",
+        opened_text: .None,
         crlf: windows(),
         bom: false,
         words: 0,
@@ -139,6 +143,7 @@ pub fn Document.save_with(mut d: Document, path: str, replace: |str, str| -> boo
     d.disk = .Some(fingerprint(bytes.view_of()))
     d.path = .Some(path.clone())
     d.saved_text = d.text.clone()
+    d.opened_text = .None
     d.based = true
     d.dirty = false
 }
@@ -199,11 +204,12 @@ pub fn Document.joined_without(d: Document, outside: Outside, clean: |str| -> st
 /// Takes what the other program wrote as the saved text. `text` stays as it is.
 pub fn Document.accept(mut d: Document, outside: Outside) {
     d.saved_text = outside.text.clone()
+    d.opened_text = .None
     d.crlf = outside.crlf
     d.bom = outside.bom
     d.disk = .Some(outside.disk)
     d.based = true
-    d.dirty = d.text != d.saved_text
+    d.dirty = differs(d)
     // The recovery copy has the fingerprint too.
     d.revision += 1
 }
@@ -260,11 +266,27 @@ pub fn Document.changed_on_disk(d: Document) -> bool needs { std.sys.Fs } {
 /// Goes up with every change.
 pub fn Document.revision(d: Document) -> u64 { d.revision }
 
+priv fn differs(d: Document) -> bool {
+    if d.text == d.saved_text { return false }
+    if d.opened_text is .Some(opened) { return d.text != opened }
+    true
+}
+
+/// Takes the text with the results of opening it as nothing to save. Call it only if there was
+/// nothing to save before.
+pub fn Document.filled_in(mut d: Document) {
+    d.opened_text = .Some(d.text.clone())
+    d.dirty = differs(d)
+}
+
+/// Whether the file has this text, also without results that were filled in on opening.
+pub fn Document.is_in_file(d: Document) -> bool { d.path.is_some() && d.text == d.saved_text }
+
 /// Call after `text` changes.
 pub fn Document.text_changed(mut d: Document) {
     d.revision += 1
     recount(mut d)
-    d.dirty = d.text != d.saved_text
+    d.dirty = differs(d)
 }
 
 /// Adds a line at the end, leaving the end of the text on a new line.

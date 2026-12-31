@@ -67,7 +67,7 @@ pub fn App.zip_now(mut s: app.App) needs { std.sys.Fs, win.Desktop, std.sys.Cloc
     let .Some(i) = s.index_of(z.doc) else { return }
     s.sync(i)
     // Saving may ask or fail, with a dialog of its own.
-    if s.tabs[i].dirty() && !s.save(i, .Normal, .Stay) { return }
+    if !s.tabs[i].doc.is_in_file() && !s.save(i, .Normal, .Stay) { return }
     let now = win.Desktop.now() catch { e => { s.dialog = .Some(.Error { message: "Could not make the zip file: $e" }); return } }
     let failed = ""
     let made = ""

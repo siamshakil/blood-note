@@ -402,6 +402,16 @@ priv fn question(s: app.App, dialog: app.Dialog) -> Ask {
     }
 }
 
+/// What Enter answers: the main button. Not for what can't be taken back, nor for dialogs with
+/// a field of their own.
+pub fn App.main_answer(s: app.App) -> Option<app.Answer> {
+    let .Some(dialog) = s.dialog else { return .None }
+    if dialog is .DeleteVersion { id: _ } { return .None }
+    let ask = question(s, dialog)
+    if ask.answers.is_empty() { return .None }
+    .Some(ask.answers[0])
+}
+
 priv fn line_count(text: str, per_line: u64) -> u64 {
     let lines: u64 = 0
     for part in text.split("\n") {
@@ -456,8 +466,9 @@ priv fn zip_dialog(s: app.App, mut out: Vec<app.Item>) {
     let notes: f32 = if missing > 0 { (shown + extra + 1).to_f64().to_f32() * 18.0 + 6.0 } else { 0.0 }
     let warn: f32 = if z.notes && !z.unsaved.is_empty() { 38.0 } else { 0.0 }
     let failed: f32 = if z.error.is_empty() { 0.0 } else { 38.0 }
-    let ok = if s.tabs[i].dirty() { "Save and zip" } else { "Zip it" }
-    let box = own_dialog(s, mut out, "Zip ${s.tabs[i].doc.name()}", 96.0 + notes + warn + failed, ok, .ZipNow, if s.tabs[i].dirty() { 120.0 } else { 92.0 })
+    let unsaved = s.tabs[i].dirty() || !s.tabs[i].doc.is_in_file()
+    let ok = if unsaved { "Save and zip" } else { "Zip it" }
+    let box = own_dialog(s, mut out, "Zip ${s.tabs[i].doc.name()}", 96.0 + notes + warn + failed, ok, .ZipNow, if unsaved { 120.0 } else { 92.0 })
     let y = box.y
     let names: Vec<str> = ["Images", "Linked notes", "Versions"]
     let chosen: Vec<bool> = [z.images, z.notes, z.versions]

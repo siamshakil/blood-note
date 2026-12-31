@@ -127,7 +127,7 @@ test "old_results_are_converted_on_opening" {
         s.open_path("/v/old.md")
         s.settle()
         assert text_of(s) == "```table\na = 2 * 3  # six  ==> 6\n```\n{a = 6}\n"
-        assert s.tabs[0].dirty()
+        assert !s.tabs[0].dirty()
         hit_ctrl(mut s, 'z')
         assert text_of(s) == old
     }
@@ -505,5 +505,62 @@ test "a second click on a tab may take longer than a double-click" {
         send(mut s, .PressTab { id: s.tabs[1].doc.id })
         send(mut s, .PressTab { id: a })
         assert s.renaming.is_none() && s.active == 0
+    }
+}
+
+test "results filled in on opening are nothing to save" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let old: str = "{set a = 2} {set b = a*3}"
+        put("/v/a.md", old)
+        let s = start()
+        s.open_path("/v/a.md")
+        s.settle()
+        assert text_of(s) == "{set a = 2} {set b = a*3 ==> 6}"
+        assert !s.tabs[0].dirty() && s.unsaved().is_empty()
+        assert s.may_quit() && s.dialog.is_none() && file("/v/a.md") == old
+        typed(mut s, "x")
+        assert s.tabs[0].dirty() && !s.may_quit()
+        press_key(mut s, .Escape)
+        hit_ctrl(mut s, 'z')
+        assert !s.tabs[0].dirty()
+        // Saving still writes them.
+        hit_ctrl(mut s, 's')
+        assert file("/v/a.md") == "{set a = 2} {set b = a*3 ==> 6}" && !s.tabs[0].dirty()
+        // The text of the file before is not saved now.
+        hit_ctrl(mut s, 'z')
+        assert text_of(s) == old && s.tabs[0].dirty()
+    }
+}
+
+test "text that came back after a crash stays unsaved when it is calculated" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        assert s.take_back([core.recovery.Unsaved { path: .None, name: .None, text: "{set a = 2*3}", disk: .None }]) == 1
+        s.settle()
+        assert text_of(s).contains("==> 6") && s.tabs[s.active].dirty()
+    }
+}
+
+test "enter presses the main button of a dialog" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.md", "old")
+        let s = start()
+        s.open_path("/n/a.md")
+        s.settle()
+        s.dialog = .Some(.Recovered { count: 1 })
+        s.focus = .Some(.Tree)
+        s.settle()
+        assert s.focus == .Some(.Editor)
+        press_key(mut s, .Enter)
+        assert s.dialog.is_none() && text_of(s) == "old"
+        typed(mut s, "x")
+        send(mut s, .CloseActive)
+        assert s.dialog.is_some()
+        press_key(mut s, .Enter)
+        assert s.dialog.is_none() && file("/n/a.md") == "xold"
+        // Deleting for good takes a click.
+        s.dialog = .Some(.DeleteVersion { id: 1 })
+        press_key(mut s, .Enter)
+        assert s.dialog.is_some()
     }
 }

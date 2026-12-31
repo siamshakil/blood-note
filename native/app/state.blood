@@ -373,6 +373,8 @@ pub struct App {
     pub next_untitled: u64 = 1
     pub split: Option<app.Split> = .None
     pub dialog: Option<app.Dialog> = .None
+    /// Whether that was there at the last look, with buttons to answer it.
+    pub asking: bool = false
     /// Set when the recovery copy could not be written.
     pub unprotected: bool = false
     pub settings: app.Settings

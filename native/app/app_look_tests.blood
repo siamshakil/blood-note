@@ -566,7 +566,7 @@ test "t8_t14_notes_are_calculated_when_the_app_starts" {
         s.open_path("/v/a/plate.md")
         s.settle()
         assert text_of(s) == done_plate()
-        assert labelled(s, "plate.md*").is_some()
+        assert labelled(s, "plate.md").is_some()
         assert file("/v/a/plate.md") == PLATE
         assert file("/v/b/part.md") == PART
         typed(mut s, "x")
