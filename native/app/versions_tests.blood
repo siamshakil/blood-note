@@ -238,9 +238,9 @@ test "swapping_moves_the_notes_and_not_the_cursor" {
         }
         // A narrow window keeps the four that matter.
         s.handle(.Size { w: 1000.0, h: 700.0 })
-        assert labelled(s, "Clear results").is_some() && labelled(s, "File tree").is_some()
+        assert labelled(s, "Change theme").is_some() && labelled(s, "File tree").is_some()
         s.handle(.Size { w: 500.0, h: 700.0 })
-        assert labelled(s, "Swap panes").is_none() && labelled(s, "Clear results").is_none()
+        assert labelled(s, "Swap panes").is_none() && labelled(s, "Change theme").is_none()
         assert labelled(s, "Versions of this note").is_some() && labelled(s, "Pin on top").is_some()
     }
 }

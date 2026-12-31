@@ -156,6 +156,20 @@ test "undefined_names_are_shown_and_results_can_be_cleared" {
 
 // ---- beyond TempoWriter's tests ----
 
+test "the menu takes back and makes again" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        assert !s.tabs[0].ed.can_undo().0
+        typed(mut s, "word")
+        click(mut s, "Menu")
+        click(mut s, "Undo")
+        assert text_of(s) == "" && s.menu == .None
+        click(mut s, "Menu")
+        click(mut s, "Redo")
+        assert text_of(s) == "word"
+    }
+}
+
 test "a button does not keep the keyboard" {
     provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
         let s = start()
@@ -196,6 +210,29 @@ test "unsaved_text_gets_a_tab_of_its_own" {
         assert s.active == 1
         assert text_of(s) == "newer"
         assert s.tabs[0].doc.text == "old"
+    }
+}
+
+test "the opened note stays in front of recovered text" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/n/a.txt", "old")
+        put("/n/b.txt", "wanted")
+        let s = start()
+        s.open_path("/n/b.txt")
+        let other = core.recovery.Unsaved { path: .None, name: .None, text: "newer", disk: .None }
+        assert s.take_back_behind([other.clone()]) == 1
+        assert s.tabs.len() == 2 && text_of(s) == "wanted"
+        // Also if its own copy is what is in the file.
+        let saved = core.recovery.Unsaved { path: s.tabs[s.active].doc.path.clone(), name: .None, text: "wanted", disk: .None }
+        assert s.take_back_behind([saved, other.clone()]) == 1
+        assert text_of(s) == "wanted"
+        // Its own newer text matters more.
+        let own = core.recovery.Unsaved { path: s.tabs[s.active].doc.path.clone(), name: .None, text: "wanted, and more", disk: .None }
+        assert s.take_back_behind([own, other.clone()]) == 2
+        assert text_of(s) == "wanted, and more"
+        // Without an opened note, the text that came back is in front.
+        let t = start()
+        assert t.take_back_behind([other]) == 1 && text_of(t) == "newer"
     }
 }
 
@@ -468,7 +505,7 @@ test "ctrl_click_opens_web_links_and_markdown_links" {
         assert link_at(text_of(s), text_of(s).len() - 3).is_none()
         assert s.tabs.len() == 4
         // They have the colour of links.
-        let blue = s.theme.palette().accent.color()
+        let blue = s.theme.link().color()
         let count: u64 = 0
         for c in s.tabs[s.active].ed.text_colors() { if c.color == blue { count += 1 } }
         assert count == 6

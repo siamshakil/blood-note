@@ -243,6 +243,8 @@ pub enum Command {
     LinkPreview
     /// The menu for a tab.
     TabMenu { id: u64 }
+    UndoText
+    RedoText
     CutText
     CopyText
     PasteText

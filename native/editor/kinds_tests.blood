@@ -61,6 +61,19 @@ test "layout with headings after edits equals a fresh layout" (seed: u64) {
     assert got == all_rows(mut fresh)
 }
 
+test "the box of the metadata ends early in its last line" {
+    let ed = Editor.new("---\na: 1\n---\n# b")
+    provide { editor.Measure.Fixed } {
+        ed.resize(800.0, 400.0)
+        ed.set_kinds(kinds([(0u64, .Meta { first: true, last: false, skip: 0u32, indent: 0u32 }), (1u64, .Meta { first: false, last: false, skip: 0u32, indent: 0u32 }), (2u64, .Meta { first: false, last: true, skip: 0u32, indent: 0u32 }), (3u64, .Heading { level: 1u8 })]))
+        ed.refresh()
+        let y = ed.rect_of(0).y
+        let boxes = code_boxes(ed)
+        assert boxes.len() == 1 && boxes[0].0 == y
+        assert boxes[0].1 > y + 48.0 && boxes[0].1 < y + 62.0
+    }
+}
+
 test "a code block has one box" {
     let ed = Editor.new("a\n```\nb\n```\n```\nc\n```\nd")
     provide { editor.Measure.Fixed } {

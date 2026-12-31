@@ -219,14 +219,15 @@ pub fn App.preview_layout(s: app.App) -> Option<app.PreviewLayout> {
     if preview.peek is .Some(peek) && found is .Ok {
         // Before its first layout there is no size.
         if peek.w == 0.0 { return .None }
-        let h = peek.h + PEEK_FOOT
+        let above = if peek.sheet { 0.0 } else { PEEK_TOP }
+        let h = above + peek.h + PEEK_FOOT
         let row = preview.row
         let left = std.f32.max(std.f32.min(row.x, s.width - peek.w - 8.0), 8.0)
         let under = s.height - row.y - row.h - 8.0
         // Below the link, unless only the room above is enough or larger.
         let top = if under >= h || under >= row.y { std.f32.min(row.y + row.h + 4.0, std.f32.max(s.height - h - 4.0, 4.0)) } else { std.f32.max(row.y - 4.0 - h, 4.0) }
         let caption = if peek.waiting { "${peek.caption}  Loading…" } else { peek.caption.clone() }
-        return .Some(app.PreviewLayout { at: rect(left, top, peek.w, h), image: rect(left, top, 0.0, 0.0), caption, path: .None, lines: 1, text: .Some(rect(left, top, peek.w, peek.h)) })
+        return .Some(app.PreviewLayout { at: rect(left, top, peek.w, h), image: rect(left, top, 0.0, 0.0), caption, path: .None, lines: 1, text: .Some(rect(left, top + above, peek.w, peek.h)) })
     }
     let size: Option<(f32, f32)> = .None
     let caption = ""

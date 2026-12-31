@@ -6,6 +6,8 @@ pub const PEEK_W: f32 = 540.0
 pub const PEEK_H: f32 = 380.0
 /// The line with the name below the text.
 pub const PEEK_FOOT: f32 = 26.0
+/// Above the first line of a note.
+pub const PEEK_TOP: f32 = 8.0
 /// More of a note is not read into the preview.
 priv const PEEK_BYTES: u64 = 200000
 // Enough for the numbers of 200 rows.
@@ -52,7 +54,7 @@ pub struct SheetRead {
 pub fn App.peek_hint(s: app.App) -> str {
     if !s.settings.link_preview { return "Off" }
     if s.peek_took == 0 { return "On" }
-    "${vault.calc.format_number(std.num.max(s.peek_took / 100000, 1).to_f64() / 10.0)} ms"
+    "On · ${vault.calc.format_number(std.num.max(s.peek_took / 100000, 1).to_f64() / 10.0)} ms"
 }
 
 // The part of a long text that is shown, up to the end of a line.

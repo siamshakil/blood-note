@@ -32,6 +32,8 @@ pub struct Btn {
     pub after: bool = false
     /// Words in the accent colour, as for the open note.
     pub accent: bool = false
+    /// The part of the words of a tree row that was searched for.
+    pub mark: Option<(u64, u64)> = .None
     /// Right hand words in a menu row.
     pub hint: str = ""
     /// The room for the hint of a tree row. The text ends before it.
@@ -143,4 +145,6 @@ pub const ICON_OUTLINE: str = "\u{e8fd}"
 pub const ICON_PINNED: str = "\u{e728}"
 pub const ICON_KEYS: str = "\u{e765}"
 pub const ICON_THEME: str = "\u{e771}"
+pub const ICON_UNDO: str = "\u{e7a7}"
+pub const ICON_REDO: str = "\u{e7a6}"
 

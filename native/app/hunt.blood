@@ -46,6 +46,8 @@ pub struct Hit {
     pub named: bool = false
     /// The first line that is not listed, as the note has too many.
     pub more: bool = false
+    /// Where the words are in `shown`.
+    pub mark: Option<(u64, u64)> = .None
 }
 
 /// What the worker answers.
@@ -67,7 +69,7 @@ pub struct HuntRow {
 pub struct Hunting {
     pub open: bool = false
     pub query: str = ""
-    pub wanted: f32 = 300.0
+    pub wanted: f32 = 360.0
     pub first: u64 = 0
     pub selected: Option<u64> = .None
     pub rows: Vec<app.HuntRow> = []
@@ -472,7 +474,15 @@ priv fn list_hits(mut s: app.App, found: Vec<app.Hit>) {
     if s.hunt.cut { hits.truncate(HUNT_MOST) }
     s.hunt.more = 0
     for hit in hits { if hit.more { s.hunt.more += 1 } }
-    for hit in hits { all.push(hit.clone()) }
+    let find = finder_of(s.hunt.query)
+    for hit in hits {
+        let one = hit.clone()
+        if !one.more {
+            find.refresh(one.shown)
+            if find.matches().len() > 0 { one.mark = .Some((find.matches()[0].start, find.matches()[0].end)) }
+        }
+        all.push(move one)
+    }
     hits = move all
     s.hunt.rows.clear()
     s.hunt.notes = 0
@@ -622,7 +632,7 @@ pub fn hunt_items(s: app.App, mut out: Vec<app.Item>) {
             at: rect(at.x + 4.0 + indent, y, at.w - 8.0 - indent, HUNT_ROW), label: text.clone(), text,
             icon: if hit.named { ICON_NEW } else { "" }, hint: if row.head || hit.named { folder_name(hit.path) } else { "" }, hint_w: 90.0,
             tip: if row.head || hit.named { hit.path.clone() } else { "" }, command: .Some(.OpenHit { row: i }), style: .TreeRow,
-            on: s.hunt.selected == .Some(i), accent: row.head,
+            on: s.hunt.selected == .Some(i), accent: row.head, mark: if row.head { .None } else { hit.mark },
         } })
     }
     out.push(Item.Edge { at: rect(at.x + at.w, at.y, GAP, at.h) })

@@ -426,17 +426,17 @@ test "links_are_coloured_with_and_without_a_search" {
     provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
         let s = start()
         typed(mut s, "বাংলা [[note]] note")
-        let p = s.theme.palette()
         let start = text_of(s).find("[[")?
         let links = s.tabs[0].ed.text_colors()
         assert links.len() == 1 && links[0].range.start == start && links[0].range.end == start + 8
-        assert links[0].color == p.accent.color()
+        assert links[0].color == s.theme.link().color()
         assert s.tabs[0].ed.backgrounds().len() == 0
         // A search marks its matches, also inside a link, which keeps its colour.
         hit_ctrl(mut s, 'f')
         entry(mut s, .Find, "note")
         let marks = s.tabs[0].ed.backgrounds()
         assert marks.len() == 2 && marks[0].range.start == start + 2 && marks[1].range.start == start + 9
+        let p = s.theme.palette()
         assert marks[0].color == p.found_current.color() && marks[1].color == p.found.color()
         assert s.tabs[0].ed.text_colors().len() == 1
         assert link_at(text_of(s), start + 2).is_some() && link_at(text_of(s), 1).is_none()
@@ -491,7 +491,7 @@ test "results_are_gold_on_blood" {
         s.theme = .Sanguine
         assert s.editor_look().result == solid(0xf2c14e).color()
         s.theme = .Sky
-        assert s.editor_look().result == s.theme.palette().accent.color()
+        assert s.editor_look().result == s.theme.link().color()
     }
 }
 

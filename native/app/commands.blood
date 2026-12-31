@@ -308,6 +308,8 @@ pub fn App.run(mut s: app.App, move command: app.Command) needs { std.sys.Fs, wi
                 s.menu = .Context
             }
         }
+        .UndoText => s.text_key('z')
+        .RedoText => s.text_key('y')
         .CutText => s.text_key('x')
         .CopyText => s.text_key('c')
         .PasteText => s.text_key('v')

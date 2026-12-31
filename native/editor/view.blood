@@ -200,7 +200,10 @@ pub fn code_boxes(ed: editor.Editor) -> Vec<(f32, f32)> {
         }
         if top.is_none() { top = .Some(if first && f.row.start == 0 { f.y } else { f.y - CODE_BEYOND }) }
         let ends = last && f.row.end == ed.paras[f.row.p].text.len()
-        bottom = f.y + ed.look.line_h + (if ends { 0.0f32 } else { CODE_BEYOND })
+        // The last line of the metadata is only an edge, and shows nothing.
+        let edge = ed.paras[f.row.p].kind is .Meta && !(first && last)
+        let high = if ends && edge { std.f32.round(ed.look.line_h * 0.4) } else { ed.look.line_h }
+        bottom = f.y + high + (if ends { 0.0f32 } else { CODE_BEYOND })
         if ends && top is .Some(t) {
             out.push((t, bottom))
             top = .None

@@ -168,6 +168,33 @@ priv fn pair(mut v: ui.View<app.Msg>, b: app.Btn, ink: ui.Color) {
     })
 }
 
+// Words of which a part is marked as found. What does not fit is cut off.
+priv fn marked(s: app.App, mut v: ui.View<app.Msg>, text: str, mark: (u64, u64), w: f32, ink: ui.Color) {
+    let p = s.theme.palette()
+    let cut = v.style(ui.Style { clip_children: true })
+    let plain = v.style(ui.Style { font: font(13.5, ui.FACE_REGULAR, .Left), color: .Some(ink) })
+    let back = v.style(ui.Style { bg: .Some(p.found.color()), radius: 3.0, clip_children: true })
+    let line = ui.Box.row(0.0).with_size(ui.Sizing.Fixed { pt: w }, ui.Sizing.Fixed { pt: 18.0 })
+    line.style = cut
+    let h: ui.Sizing = .Fixed { pt: 18.0 }
+    v.row("marked", line, { mut v =>
+        if mark.0 > 0 {
+            v.text_box("before", text[0..mark.0], ui.Sizing.hug(), h, plain)
+            v.decorative()
+        }
+        let box = ui.Box.row(0.0).with_size(ui.Sizing.hug(), h)
+        box.style = back
+        v.row("found", box, { mut v =>
+            v.text_box("words", text[mark.0..mark.1], ui.Sizing.hug(), h, plain)
+            v.decorative()
+        })
+        if mark.1 < text.len() {
+            v.text_box("after", text[mark.1..text.len()], ui.Sizing.hug(), h, plain)
+            v.decorative()
+        }
+    })
+}
+
 // The pieces on top of a button: icon, words, hint and check mark.
 priv fn face(s: app.App, mut v: ui.View<app.Msg>, b: app.Btn) {
     let p = s.theme.palette()
@@ -180,7 +207,7 @@ priv fn face(s: app.App, mut v: ui.View<app.Msg>, b: app.Btn) {
     } else if b.style == .Accent {
         p.on_accent.color()
     } else if b.accent {
-        p.accent.color()
+        s.theme.link().color()
     } else {
         p.text.color()
     }
@@ -193,6 +220,10 @@ priv fn face(s: app.App, mut v: ui.View<app.Msg>, b: app.Btn) {
         }
         if !b.icon.is_empty() {
             v.col_at("icon", 0, layer(rect(4.0, top + 4.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.icon, 14.0, 12.0, font(9.0, ICON_FACE, .Center), p.muted.color()) })
+        }
+        if b.mark is .Some(mark) && mark.1 <= b.text.len() {
+            v.col_at("text", 0, layer(rect(22.0, top, 0.0, 0.0)), { mut v => marked(s, mut v, b.text, mark, std.f32.max(w - 26.0, 4.0), ink) })
+            return
         }
         v.col_at("text", 0, layer(rect(22.0, top, 0.0, 0.0)), { mut v => put_text(mut v, "t", b.text, std.f32.max(w - 26.0 - if b.hint.is_empty() { 0.0 } else { b.hint_w + 10.0 }, 4.0), 18.0, font(13.5, ui.FACE_REGULAR, .Left), ink) })
         return
@@ -804,7 +835,8 @@ pub fn draw(s: app.App, mut v: ui.View<app.Msg>) {
         let w = std.f32.min(chars.to_f64().to_f32() * 8.0 + 36.0, s.width - 16.0)
         let st = v.style(ui.Style { bg: .Some(p.popup.color()), radius: 17.0, border_w: 1.0, border: .Some(p.border.color()), shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.3, fade_enter: true, fade_exit: true, enter_dy: -10.0 })
         let top = v.style(ui.Style { overlay: true, blocks_input: false })
-        let at_y: f32 = if s.zen { 24.0 } else { 40.0 + s.search_height() }
+        // In zen mode the first line of the text is at the top.
+        let at_y: f32 = if s.zen { std.f32.max(s.height - 58.0, 0.0) } else { 40.0 + s.search_height() }
         v.col("notice", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, pad: pad_to((s.width - w) / 2.0, at_y), style: top }, { mut v =>
             v.stack("chip", fixed(w, 34.0, st), { mut v =>
                 v.col_at("t", 0, layer(rect(0.0, 7.0, 0.0, 0.0)), { mut v => put_text(mut v, "t", s.notice, w, 21.0, font(15.0, ui.FACE_MEDIUM, .Center), p.text.color()) })

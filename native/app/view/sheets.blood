@@ -99,6 +99,13 @@ priv fn main_menu(s: app.App, mut out: Vec<app.Item>) {
     rows.push(menu_row("Save as PDF…", ICON_PDF, s.key_for("pdf"), .ExportPdf))
     rows.push(menu_row("Zip it…", ICON_ZIP, "", .Zip))
     rows.push(line())
+    // In a very low window the rows would be too close. Ctrl+Z and Ctrl+Y are always there.
+    if s.height >= 490.0 {
+        let (undo, redo) = s.tabs[s.active].ed.can_undo()
+        rows.push(Row { label: "Undo", icon: ICON_UNDO, hint: "Ctrl+Z", command: if undo { .Some(.UndoText) } else { .None } })
+        rows.push(Row { label: "Redo", icon: ICON_REDO, hint: "Ctrl+Y", command: if redo { .Some(.RedoText) } else { .None } })
+        rows.push(line())
+    }
     rows.push(menu_row("Find and replace", ICON_SEARCH, s.key_for("find"), .Find))
     rows.push(menu_row("Search notes", ICON_SEARCH, s.key_for("hunt"), .Hunt))
     rows.push(menu_row("Versions", ICON_HISTORY, s.key_for("versions"), .ToggleVersions))
@@ -391,7 +398,8 @@ priv fn question(s: app.App, dialog: app.Dialog) -> Ask {
         .Error { message } => Ask { title: "Something went wrong", message: message.clone(), buttons: ["OK"], answers: [.Ok] },
         .Recovered { count } => {
             let what = if count == 1 { "One document was" } else { "$count documents were" }
-            Ask { title: "Your text is back", message: "Blood Note did not close properly last time. $what restored, but not saved yet.", buttons: ["OK"], answers: [.Ok] }
+            let risk = if s.unprotected { "\nThe text can't be protected against another crash this time, so save it soon." } else { "" }
+            Ask { title: "Your text is back", message: "Blood Note did not close properly last time. $what restored, but not saved yet.$risk", buttons: ["OK"], answers: [.Ok] }
         }
         .CloseTab { id } => Ask { title: "Save your changes?", message: "${tab_name(s, id)} has changes that are not saved.", buttons: ["Save", "Don't save", "Cancel"], answers: [.Save, .Discard, .Cancel] },
         .Quit => Ask { title: "Save before closing?", message: "Not saved yet:\n${s.quit_names()}", buttons: ["Save", "Don't save", "Cancel"], answers: [.Save, .Discard, .Cancel] },
@@ -461,11 +469,13 @@ priv fn zip_dialog(s: app.App, mut out: Vec<app.Item>) {
     let parts = z.parts()
     let images = z.bundle.images(parts)
     let missing = z.bundle.missing.len()
-    let shown = std.num.min(missing, 5)
-    let extra: u64 = if missing > shown { 1 } else { 0 }
-    let notes: f32 = if missing > 0 { (shown + extra + 1).to_f64().to_f32() * 18.0 + 6.0 } else { 0.0 }
     let warn: f32 = if z.notes && !z.unsaved.is_empty() { 38.0 } else { 0.0 }
     let failed: f32 = if z.error.is_empty() { 0.0 } else { 38.0 }
+    // In a low window fewer lines, so that the buttons stay in sight.
+    let lines = std.f32.max((s.height - 230.0 - warn - failed) / 18.0, 0.0).to_u64()
+    let shown = std.num.min(missing, std.num.min(5, if lines > 2 { lines - 2 } else { 0 }))
+    let extra: u64 = if missing > shown { 1 } else { 0 }
+    let notes: f32 = if missing > 0 { (shown + extra + 1).to_f64().to_f32() * 18.0 + 6.0 } else { 0.0 }
     let unsaved = s.tabs[i].dirty() || !s.tabs[i].doc.is_in_file()
     let ok = if unsaved { "Save and zip" } else { "Zip it" }
     let box = own_dialog(s, mut out, "Zip ${s.tabs[i].doc.name()}", 96.0 + notes + warn + failed, ok, .ZipNow, if unsaved { 120.0 } else { 92.0 })

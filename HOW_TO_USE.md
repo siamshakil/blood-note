@@ -37,7 +37,7 @@ Everything Blood Note can do, and how to do it. For a short overview, see the [R
 2. Press Ctrl+S to save it, preferably in the folder where you keep your notes. Links, images, versions and Zip it only work in saved notes.
 3. Everything else is in the menu, at the left end of the status bar at the bottom. Rest the mouse on a button to see what it does.
 
-The buttons at the bottom right, above the status bar, are from left to right: calculate, clear results, open a sheet, file tree, outline, pinned notes, versions, new window, theme, split view, swap the two notes (only in split view) and pin on top. A narrow window shows fewer of them; everything is in the menu too.
+The buttons at the bottom right, above the status bar, are from left to right: calculate, open a sheet, file tree, outline, pinned notes, versions, split view, swap the two notes (only in split view), theme and pin on top. A narrow window shows fewer of them. The menu has them all, and also undo, redo, clear results and new window. For themes, choose **Appearance** under Settings.
 
 ## Files and tabs
 
@@ -275,7 +275,7 @@ The plate is {width = 120} x {length = 240} mm, so {area = 28800} mm2.
 - **Units** aren't calculated. Put them in the name, such as `thk_mm`.
 - **Names that aren't defined** count as 0, and a message tells you which ones they are.
 - **Errors** are listed with their line numbers, and nothing is changed until they are fixed.
-- **Clear results**, in the menu or with the eraser button, removes all results and keeps the formulas.
+- **Clear results**, in the menu, removes all results and keeps the formulas.
 - **Decimal places**, in the menu under Settings: *Auto* shows up to 3 and leaves out zeros at the end. With a number from 0 to 10, every result has exactly that many. Only what is shown is rounded, and Calc goes on with the full value. Press F9 to see the change.
 
 Notes are also calculated when you open them, and about half a second after you stop typing. **Calc while typing**, in the menu under Settings, turns the second one off. It also shows how long the last time took. While you type, nothing is said about errors; press F9 to see them. Other open notes that use a value from this one follow too.

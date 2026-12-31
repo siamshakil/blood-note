@@ -52,8 +52,9 @@ test "text left behind stays if the new copy can't be written" {
         let s = App.new("/data", app.Settings.new())
         let rec = adopt(mut s, move rec, move left)
         assert s.unprotected
-        // As in TempoWriter, the message about the recovered text takes the other's place.
+        // One message says both.
         assert s.dialog is .Some(.Recovered { count: 1 })
+        assert shows(s, "Blood Note did not close properly last time. One document was restored, but not saved yet.\nThe text can't be protected against another crash this time, so save it soon.")
         assert there("/data/recovery/1-1.json")
         rec.abandon()
     }

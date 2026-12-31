@@ -435,3 +435,19 @@ the text into the note.
 - [x] Results that are filled in on opening don't mark a note as unsaved. Ctrl+S, a new version
       and a zip still write them.
 - [x] Enter presses the main button of a dialog, but not the one that deletes a version for good.
+
+## 37. The rest of the audit, and an independent one
+
+**Files:** `app/theme.blood`, `app/view/bars.blood`, `app/view/sheets.blood`, `app/view/draw.blood`, `app/hunt.blood`, `app/run.blood`, `editor/view.blood`
+
+- [x] Text and links are readable at the bottom of Sunset and Jade too. The screen mixes colours
+      in linear light, which the test did not, so the paper there was lighter than it said.
+- [x] Fewer buttons beside the tabs, in groups, with theme and pin last as in Blood Sheet. Undo and
+      Redo are in the menu.
+- [x] The found words are marked in the search across notes, and the panel is wider.
+- [x] The opened note stays in front of text that comes back after a crash. If there is no
+      protection against the next crash, the same message says so.
+- [x] The hint of zen mode does not cover the first line. The metadata's card ends below its last
+      value. Previews have room above the first line.
+- [x] *Calc while typing* and *Preview links* say On, also with their time.
+- [x] In a low window the questions when zipping and closing keep their buttons in sight.

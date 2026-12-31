@@ -9,18 +9,23 @@ test "text_is_readable_everywhere_in_every_theme" {
     for theme in themes() {
         let p = theme.palette()
         for i in 0..p.count {
+            // As the screen shows it. Mixed the other way, light under dark paper looks darker.
             let back = p.stops[i]
-            check(theme, "text", p.text.rgb, over(p.paper, back))
-            check(theme, "line numbers", p.muted.rgb, over(p.paper, back))
-            let bar = over(p.surface, back)
+            let page = blended(p.paper, back)
+            check(theme, "text", p.text.rgb, page)
+            check(theme, "line numbers", p.muted.rgb, page)
+            check(theme, "links", theme.link().rgb, page)
+            check(theme, "results", theme.result().rgb, page)
+            let bar = blended(p.surface, back)
             check(theme, "text on bar", p.text.rgb, bar)
             check(theme, "muted text on bar", p.muted.rgb, bar)
             check(theme, "alert on bar", p.alert.rgb, bar)
-            check(theme, "text in field", p.text.rgb, over(p.field, bar))
+            check(theme, "text in field", p.text.rgb, blended(p.field, bar))
         }
         check(theme, "title", p.text.rgb, p.stops[0])
         check(theme, "text in popup", p.text.rgb, p.popup.rgb)
         check(theme, "muted text in popup", p.muted.rgb, p.popup.rgb)
+        check(theme, "links in a preview", theme.link().rgb, p.popup.rgb)
         check(theme, "accent button", p.on_accent.rgb, p.accent.rgb)
         check(theme, "found text", p.text.rgb, p.found.rgb)
         check(theme, "current found text", p.text.rgb, p.found_current.rgb)

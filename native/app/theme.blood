@@ -53,9 +53,19 @@ pub struct Palette {
     pub removed_line: app.Rgba
 }
 
-/// Calc's results: gold on blood, the accent elsewhere.
+/// Calc's results: gold on blood, the colour of links elsewhere.
 pub fn Theme.result(t: app.Theme) -> app.Rgba {
-    if t == .Sanguine { solid(0xf2c14e) } else { t.palette().accent }
+    if t == .Sanguine { solid(0xf2c14e) } else { t.link() }
+}
+
+/// The accent as a colour for words on the page, where some accents are too close to the paper.
+pub fn Theme.link(t: app.Theme) -> app.Rgba {
+    match t {
+        .Sky => solid(0x165c98),
+        .Sunset => solid(0xffc898),
+        .Jade => solid(0xecca7c),
+        .Sanguine | .Dark | .White => t.palette().accent,
+    }
 }
 
 /// Sanguine's page is almost as dark as the top of its background, so it gets an outline.
@@ -110,8 +120,8 @@ pub fn Theme.palette(t: app.Theme) -> app.Palette {
         .Sunset => Palette {
             dark: true, count: 5,
             stops: [0x2a1a4a, 0x622a6c, 0xba4268, 0xf07c54, 0xfcba70],
-            paper: faint(0x221030, 160), text: solid(0xfff4e8), muted: solid(0xe8cecc),
-            surface: faint(0x281434, 180), popup: solid(0x3a2046), field: faint(0x14081e, 120),
+            paper: faint(0x221030, 215), text: solid(0xfff4e8), muted: solid(0xe8cecc),
+            surface: faint(0x281434, 228), popup: solid(0x3a2046), field: faint(0x14081e, 120),
             border: faint(0xffd6be, 40), hover: faint(0xffe0c8, 30), accent: solid(0xff9e5e),
             on_accent: solid(0x361628), alert: solid(0xffaaa0), found: solid(0x7a3e14),
             found_current: solid(0xb04210),
@@ -120,8 +130,8 @@ pub fn Theme.palette(t: app.Theme) -> app.Palette {
         .Jade => Palette {
             dark: true, count: 5,
             stops: [0x182825, 0x064236, 0x0a624e, 0x309276, 0x7eccb0],
-            paper: faint(0x061e1b, 170), text: solid(0xf0faf4), muted: solid(0xbedace),
-            surface: faint(0x06201c, 196), popup: solid(0x10362f), field: faint(0x02120f, 120),
+            paper: faint(0x061e1b, 214), text: solid(0xf0faf4), muted: solid(0xbedace),
+            surface: faint(0x06201c, 220), popup: solid(0x10362f), field: faint(0x02120f, 120),
             border: faint(0xecce82, 52), hover: faint(0xd6ffec, 28), accent: solid(0xe2b85c),
             on_accent: solid(0x1e200e), alert: solid(0xffb8a4), found: solid(0x68520e),
             found_current: solid(0xa4540a),

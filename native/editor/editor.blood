@@ -476,6 +476,9 @@ priv fn inverse(batch: Vec<editor.Change>) -> Vec<editor.Change> {
     out
 }
 
+/// Whether there is something to take back, and to make again.
+pub fn Editor.can_undo(ed: editor.Editor) -> (bool, bool) { (ed.history.undo.len() > 0, ed.history.redo.len() > 0) }
+
 /// Takes back the last step. False if there was none.
 pub fn Editor.undo(mut ed: editor.Editor) -> bool {
     if ed.history.undo.len() == 0 { return false }

@@ -520,7 +520,7 @@ pub fn App.calculate_others(mut s: app.App, from: u64) -> u64 needs { std.sys.Fs
 pub fn App.live_calc_hint(s: app.App) -> str {
     if !s.settings.live_calc { return "Off" }
     if s.calc_took == 0 { return "On" }
-    "${vault.calc.format_number(std.num.max(s.calc_took / 100000, 1).to_f64() / 10.0)} ms"
+    "On · ${vault.calc.format_number(std.num.max(s.calc_took / 100000, 1).to_f64() / 10.0)} ms"
 }
 
 /// Calculates what is due while writing. Unlike F9 it says nothing: a formula that is not finished

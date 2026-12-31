@@ -158,7 +158,7 @@ priv fn dressed(s: app.App, text: str, markdown: bool) -> (Vec<editor.Colored>, 
     let p = s.theme.palette()
     let links: Vec<editor.Colored> = []
     for span in vault.links.find_every(text) {
-        links.push(colored(span.start, span.end, p.accent.color()))
+        links.push(colored(span.start, span.end, s.theme.link().color()))
     }
     let lines: Vec<vault.headings.Line> = []
     let blocks: Vec<vault.headings.Block> = []

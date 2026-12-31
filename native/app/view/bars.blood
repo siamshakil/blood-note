@@ -17,27 +17,30 @@ priv fn surface(mut out: Vec<app.Item>, p: app.Palette, at: ui.Rect, radius: f32
 }
 
 // The buttons at the right of the tabs. A narrow window only has those without another place
-// than the menu that are used most.
+// than the menu that are used most. One without a label is a line between two groups.
 priv fn tool_buttons(s: app.App) -> Vec<app.Btn> {
     let wide = s.width >= 760.0
     let none = rect(0.0, 0.0, 0.0, 0.0)
     let out: Vec<app.Btn> = []
     out.push(app.Btn { at: none, label: "Calculate note", icon: ICON_CALC, tip: s.tip("Calculate", "calc"), command: .Some(.Calc) })
     if wide {
-        out.push(app.Btn { at: none, label: "Clear results", icon: ICON_CLEAR, tip: s.tip("Clear results", "clear"), command: .Some(.ClearResults) })
         out.push(app.Btn { at: none, label: "Open a sheet", icon: ICON_SHEET, tip: s.tip("Open a sheet", "sheet"), command: .Some(.OpenSheet) })
+        out.push(app.Btn { at: none, label: "", command: .None })
         out.push(app.Btn { at: none, label: "File tree", icon: ICON_FOLDER, tip: s.tip("File tree", "tree"), command: .Some(.ToggleTree), on: s.tree_shown() })
         out.push(app.Btn { at: none, label: "Outline", icon: ICON_OUTLINE, tip: s.tip("Outline", "outline"), command: .Some(.ToggleOutline), on: s.outline_shown() })
         out.push(app.Btn { at: none, label: "Pinned notes", icon: ICON_PINNED, tip: s.tip("Pinned notes", "pinned"), command: .Some(.TogglePinned), on: s.pinned_shown() })
     }
     out.push(app.Btn { at: none, label: "Versions of this note", icon: ICON_HISTORY, tip: s.tip("Versions", "versions"), command: .Some(.ToggleVersions), on: s.versions.is_some() })
-    if wide { out.push(app.Btn { at: none, label: "New window", icon: ICON_WINDOW, tip: s.tip("New window", "new-window"), command: .Some(.NewWindow) }) }
-    if wide { out.push(app.Btn { at: none, label: "Change theme", icon: ICON_THEME, tip: "Theme: ${s.theme.name()}", command: .Some(.CycleTheme) }) }
     let tip = if s.split.is_some() { "Close split view" } else { s.tip("Split view", "side") }
     let icon = if s.split is .Some(split) && split.stacked { ICON_STACKED } else { ICON_SIDE }
     out.push(app.Btn { at: none, label: "Split view", icon, tip, command: .Some(.SplitButton), on: s.split.is_some() })
     if wide && s.split.is_some() && !s.has_side_pane() {
         out.push(app.Btn { at: none, label: "Swap panes", icon: ICON_SWAP, tip: s.tip("Swap the two notes", "swap"), command: .Some(.SwapPanes) })
+    }
+    // The last two stand as in Blood Sheet.
+    if wide {
+        out.push(app.Btn { at: none, label: "", command: .None })
+        out.push(app.Btn { at: none, label: "Change theme", icon: ICON_THEME, tip: "Theme: ${s.theme.name()}, next: ${s.theme.next().name()}", command: .Some(.CycleTheme) })
     }
     let pinned = s.unpinned.is_some()
     let pin_tip = if pinned { s.tip("Unpin", "pin") } else { s.tip("Pin on top", "pin") }
@@ -46,7 +49,13 @@ priv fn tool_buttons(s: app.App) -> Vec<app.Btn> {
 }
 
 /// The room the tool buttons take.
-priv fn tools_width(s: app.App) -> f32 { tool_buttons(s).len().to_f64().to_f32() * 36.0 + 8.0 }
+priv fn tools_width(s: app.App) -> f32 {
+    let w: f32 = 8.0
+    for b in tool_buttons(s) { w += tool_width(b) }
+    w
+}
+
+priv fn tool_width(b: app.Btn) -> f32 { if b.label.is_empty() { 11.0 } else { 36.0 } }
 
 priv fn tools(s: app.App, mut out: Vec<app.Item>, y: f32) {
     let p = s.theme.palette()
@@ -55,10 +64,14 @@ priv fn tools(s: app.App, mut out: Vec<app.Item>, y: f32) {
     surface(mut out, p, rect(x, y + 1.0, w, 32.0), 16.0, 8.0)
     let at = x + 4.0
     for b in tool_buttons(s) {
-        let placed = b.clone()
-        placed.at = rect(at, y + 3.0, 36.0, 28.0)
-        press(mut out, placed)
-        at += 36.0
+        if b.label.is_empty() {
+            out.push(Item.Panel { at: rect(at + 5.0, y + 9.0, 1.0, 16.0), fill: p.border, radius: 0.0, shadow: 0.0, edge: 0.0 })
+        } else {
+            let placed = b.clone()
+            placed.at = rect(at, y + 3.0, 36.0, 28.0)
+            press(mut out, placed)
+        }
+        at += tool_width(b)
     }
 }
 

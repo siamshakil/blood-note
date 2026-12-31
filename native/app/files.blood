@@ -153,6 +153,13 @@ pub fn App.quit_names(s: app.App) -> str {
     for i in 0..s.tabs.len() {
         if s.tabs[i].dirty() { names.push(s.tabs[i].doc.name()) }
     }
+    // As many as the window has room for, below the line above them.
+    let room = std.f32.max((s.height - 150.0) / 21.0 - 1.0, 2.0).to_u64()
+    if names.len() > room {
+        let rest = names.len() - (room - 1)
+        names.truncate(room - 1)
+        names.push("and $rest more")
+    }
     std.text.join(names, "\n")
 }
 

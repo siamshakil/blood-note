@@ -18,6 +18,22 @@ pub fn App.take_back(mut s: app.App, unsaved: [core.recovery.Unsaved]) -> u64 ne
     count
 }
 
+/// The same, but the note that was opened stays in front, unless its own text came back.
+pub fn App.take_back_behind(mut s: app.App, unsaved: [core.recovery.Unsaved]) -> u64 needs { std.sys.Fs } {
+    let id = s.active_id()
+    let path = s.tabs[s.active].doc.path.clone()
+    let count = s.take_back(unsaved)
+    let .Some(asked) = path else { return count }
+    let front = s.index_of(id)
+    for i in 0..s.tabs.len() {
+        // The recovered text of a note has a tab of its own.
+        let same = if s.tabs[i].doc.path is .Some(p) { vault.util.same_path(p, asked) } else { false }
+        if same && s.tabs[i].doc.id != id && s.tabs[i].dirty() { front = .Some(i) }
+    }
+    if front is .Some(i) { s.select(i) }
+    count
+}
+
 /// The text to keep for after a crash.
 pub fn App.unsaved(s: app.App) -> Vec<core.recovery.Unsaved> {
     let out: Vec<core.recovery.Unsaved> = []
@@ -61,7 +77,7 @@ pub fn adopt(mut s: app.App, move rec: core.recovery.Recovery, move left: Vec<co
     for i in 0..left.len() {
         for one in left[i].unsaved { all.push(one.clone()) }
     }
-    let count = s.take_back(all.view_of())
+    let count = s.take_back_behind(all.view_of())
     // A failure's message gives way to the one about recovered text, as in TempoWriter.
     s.keep_unsaved(rec)
     let written = !s.unprotected
