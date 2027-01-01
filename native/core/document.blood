@@ -263,6 +263,30 @@ pub fn Document.changed_on_disk(d: Document) -> bool needs { std.sys.Fs } {
     false
 }
 
+/// What became of the file since we last read or wrote it.
+@derive(Copy, Eq)
+pub enum Now {
+    Same
+    Changed
+    /// Moved or deleted.
+    Gone
+}
+
+/// Looks at the file right before saving. Fails if it is there but can't be read.
+pub fn Document.now(d: Document) -> Now needs { std.sys.Fs } fails { Error } {
+    let .Some(path) = d.path else { return .Same }
+    try {
+        let bytes = std.sys.Fs.read(path)?
+        if d.disk is .Some(disk) && fingerprint(bytes.view_of()) != disk { return .Changed }
+    } catch {
+        std.sys.IoError { kind, path: at } => {
+            if kind is .NotFound { return .Gone }
+            fail io_error(std.sys.IoError { kind, path: at })
+        }
+    }
+    .Same
+}
+
 /// Goes up with every change.
 pub fn Document.revision(d: Document) -> u64 { d.revision }
 
@@ -488,12 +512,14 @@ priv fn followed(path: str) -> str needs { std.sys.Fs } {
     path.clone()
 }
 
-// Overwrites the file itself, without making another one.
-priv fn write_in_place(target: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+// Writes over the file without cutting anything off before all of it is there. `room` takes the
+// space first, so that a full disk is noticed before anything is changed.
+priv fn write_over(target: str, bytes: [u8], room: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(target, .WriteOnly)?
     try {
-        std.sys.Fs.truncate(fd, 0)?
+        if room { std.sys.Fs.truncate(fd, bytes.len())? }
         std.sys.Fs.write_all(fd, bytes)?
+        std.sys.Fs.truncate(fd, bytes.len())?
         std.sys.Fs.sync(fd, .Stable)?
     } catch {
         std.sys.IoError { kind, path } => {
@@ -502,6 +528,40 @@ priv fn write_in_place(target: str, bytes: [u8]) needs { std.sys.Fs } fails { st
         }
     }
     std.sys.Fs.close(move fd)?
+}
+
+// Overwrites the file itself, without making another one. If that fails, the old text is put
+// back. `temp` has the whole new text, if there is one, and only stays if that fails too.
+priv fn write_in_place(target: str, bytes: [u8], temp: Option<str>) needs { std.sys.Fs } fails { Error } {
+    let old: Vec<u8> = []
+    try {
+        old = std.sys.Fs.read(target)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if temp is .Some(t) { remove_quiet(t) }
+            fail io_error(std.sys.IoError { kind, path })
+        }
+    }
+    try {
+        write_over(target, bytes, bytes.len() > old.len())?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            let why = io_error(std.sys.IoError { kind, path })
+            let back = try write_over(target, old.view_of(), false)
+            let whole = back.is_ok()
+            if !whole {
+                // It may not even have been opened.
+                let now: Option<Vec<u8>> = try std.sys.Fs.read(target)
+                whole = now is .Some(n) && n == old
+            }
+            if temp is .Some(t) {
+                if !whole { fail error("${why.message}\nAll of it is in $t") }
+                remove_quiet(t)
+            }
+            fail Error { message: why.message.clone() }
+        }
+    }
+    if temp is .Some(t) { remove_quiet(t) }
 }
 
 // Writes `bytes` to the new file `temp` and flushes it.
@@ -537,6 +597,58 @@ priv fn swap(temp: str, target: str) -> bool needs { std.sys.Fs } {
     (try std.sys.Fs.rename(temp, target)).is_ok()
 }
 
+/// Writes down that `temp` is being put in the place of `target`. Windows does that in several
+/// steps, and a crash in between leaves no file under the name. `swap` is false when the file is
+/// written over instead.
+pub fn note_saving(note: str, temp: str, target: str, swap: bool) needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(note, .Truncate)?
+        let how = if swap { "swap" } else { "place" }
+        write_temp(move fd, std.bytes.of_str("$how\n$temp\n$target\nend").view_of())?
+    } catch {
+        // Without this, saving is only as safe as Windows makes it.
+        std.sys.IoError { .. } => {}
+    }
+}
+
+/// Finishes what a crash cut off while a file was being saved. Only while no other window saves.
+pub fn finish_saving(note: str) needs { std.sys.Fs } {
+    let found: Option<str> = try std.sys.Fs.read_text(note)
+    let .Some(text) = found else { return }
+    let lines: Vec<str> = text.split("\n")
+    // Without the last line, the crash came before anything was done.
+    if lines.len() == 4 && lines[3] == "end" {
+        let whole = false
+        try {
+            whole = finish_one(note, lines[0], lines[1], lines[2])?
+        } catch {
+            std.sys.IoError { .. } => {}
+            Error { .. } => {}
+        }
+        // Perhaps the drive is there again the next time.
+        if !whole { return }
+    }
+    remove_quiet(note)
+}
+
+priv fn finish_one(note: str, how: str, temp: str, target: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let there = std.sys.Fs.exists(target)?
+    if !std.sys.Fs.exists(temp)? { return there }
+    if !there {
+        std.sys.Fs.rename(temp, target)?
+        return true
+    }
+    if how == "place" {
+        // If somebody has written it since, both stay.
+        let late = std.sys.Fs.stat(note)?.modified.ns + 2000000000i64
+        if std.sys.Fs.stat(target)?.modified.ns > late { return true }
+        let bytes = std.sys.Fs.read(temp)?
+        write_in_place(target, bytes.view_of(), .None)?
+    }
+    remove_quiet(temp)
+    true
+}
+
 // A read-only file must stay as it is, which swapping in a new one would not do.
 priv fn refuse_special(target: str) needs { std.sys.Fs } fails { Error } {
     try {
@@ -561,7 +673,7 @@ priv fn write_safely(path: str, bytes: [u8], replace: |str, str| -> bool) needs 
             // Some folders allow changing files but not adding them.
             .Err(_) => {
                 if std.sys.Fs.exists(target)? {
-                    write_in_place(target, bytes)?
+                    write_in_place(target, bytes, .None)?
                 } else {
                     let made = std.sys.Fs.open(target, .CreateNew)?
                     write_temp(move made, bytes)?
@@ -581,17 +693,21 @@ priv fn write_safely(path: str, bytes: [u8], replace: |str, str| -> bool) needs 
                 let done = if there { replace(temp, target) } else { swap(temp, target) }
                 if !done {
                     if !std.sys.Fs.exists(target)? {
+                        if there {
+                            // It stopped halfway, with the old file under another name.
+                            std.sys.Fs.rename(temp, target)?
+                            return
+                        }
                         remove_quiet(temp)
                         fail std.sys.io_of(std.os.EACCES, target)
                     }
-                    // If this fails halfway, the temporary file stays, as it has the whole text.
-                    write_in_place(target, bytes)?
-                    remove_quiet(temp)
+                    write_in_place(target, bytes, .Some(temp.clone()))?
                 }
             },
         }
     } catch {
         std.sys.IoError { kind, path: at } => { fail io_error(std.sys.IoError { kind, path: at }) }
+        Error { message } => { fail Error { message } }
     }
 }
 

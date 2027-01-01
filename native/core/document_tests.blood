@@ -332,5 +332,84 @@ test "saves in place when the file cannot be swapped" {
         provide { NoSwap } { save_again(path)? }
         put(path, "old and longer")?
         provide { NoNewFiles } { save_again(path)? }
+        // Also if the new text is longer.
+        put(path, "o")?
+        provide { NoSwap } { save_again(path)? }
+        put(path, "o")?
+        provide { NoNewFiles } { save_again(path)? }
+    }
+}
+
+// A disk that gets full halfway through a text with "much" in it.
+layer NoRoom: std.sys.Fs needs { std.sys.Fs } {
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        let text: Option<str> = try std.text.from_utf8_slice(bytes)
+        if text is .Some(t) && t.contains("much") {
+            std.sys.Fs.write_all(fd, bytes[0..4])?
+            fail std.sys.io_of(std.os.ENOSPC, "disk")
+        }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    ..
+}
+
+test "a full disk leaves the old text in the file" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("blood-full")?
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let path = std.path.join(temp.path(), "a.txt")
+        for old in ["short", "an old text that is longer than the new one"] {
+            put(path, old)?
+            for place in [false, true] {
+                let doc = open_ok(1, path)?
+                doc.text = "much more text"
+                doc.text_changed()
+                let failed = false
+                if place {
+                    provide { NoNewFiles, NoRoom } { failed = (try doc.save_to(path)).is_err() }
+                } else {
+                    provide { NoRoom } { failed = (try doc.save_to(path)).is_err() }
+                }
+                assert failed && doc.is_dirty()
+                assert text_of(path)? == old
+                assert std.sys.Fs.list(temp.path())?.len() == 1
+            }
+        }
+    }
+}
+
+test "a save that was cut off is finished" {
+    provide { std.sys.MemFs } {
+        // What was being done, what the file has then, and what it should have.
+        for (how, there, wanted) in [("swap", "", "new and whole"), ("swap", "old", "old"), ("place", "new and", "new and whole")] {
+            std.sys.Fs.make_dir_all("/d")?
+            put("/d/.a.md.1.tmp", "new and whole")?
+            if there.is_empty() { remove_quiet("/d/a.md") } else { put("/d/a.md", there)? }
+            note_saving("/note", "/d/.a.md.1.tmp", "/d/a.md", how == "swap")
+            finish_saving("/note")
+            assert text_of("/d/a.md")? == wanted
+            assert std.sys.Fs.list("/d")?.len() == 1 && !std.sys.Fs.exists("/note")?
+        }
+        // A note that was cut off itself may name another file.
+        put("/d/t", "new")?
+        put("/note", "place\n/d/t\n/d/a.md")?
+        finish_saving("/note")
+        assert text_of("/d/a.md")? == "new and whole" && std.sys.Fs.exists("/d/t")?
+        // While the drive is away, the note stays.
+        note_saving("/note", "/away/t", "/away/a.md", true)
+        finish_saving("/note")
+        assert std.sys.Fs.exists("/note")?
+    }
+}
+
+test "a file that was changed or is gone is noticed before saving" {
+    provide { std.sys.MemFs } {
+        put("/a.txt", "old")?
+        let doc = open_ok(1, "/a.txt")?
+        assert doc.now()? == .Same
+        put("/a.txt", "other")?
+        assert doc.now()? == .Changed
+        std.sys.Fs.remove("/a.txt")?
+        assert doc.now()? == .Gone
     }
 }

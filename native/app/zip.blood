@@ -68,6 +68,23 @@ pub fn App.zip_now(mut s: app.App) needs { std.sys.Fs, win.Desktop, std.sys.Cloc
     s.sync(i)
     // Saving may ask or fail, with a dialog of its own.
     if !s.tabs[i].doc.is_in_file() && !s.save(i, .Normal, .Stay) { return }
+    // Other programs may have changed something while the question was open.
+    let found: Option<core.document.Now> = try s.tabs[i].doc.now()
+    if found != .Some(.Same) {
+        s.dialog = .Some(.Error { message: "Another program just changed this note, so there is no zip file. Zip it again once the change is in." })
+        return
+    }
+    s.finder.begin()
+    let calc = s.notes_for_calc(i)
+    let path: str = s.tabs[i].doc.path ?? ""
+    let now_found = vault.bundle.Bundle.find(path, s.tabs[i].doc.text, calc.view_of(), mut s.finder)
+    if !now_found.has_files_of(z.bundle) {
+        z.bundle = move now_found
+        z.error = "The links were changed meanwhile, so look again."
+        s.zipping = .Some(move z)
+        s.dialog = .Some(.Zip)
+        return
+    }
     let now = win.Desktop.now() catch { e => { s.dialog = .Some(.Error { message: "Could not make the zip file: $e" }); return } }
     let failed = ""
     let made = ""

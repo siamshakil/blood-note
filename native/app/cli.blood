@@ -28,7 +28,7 @@ pub fn is_command(args: [str]) -> bool {
 }
 
 /// What the command prints, or why it failed.
-pub fn run_command(args: [str], settings: app.Settings) -> Result<str, str> needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
+pub fn run_command(args: [str], settings: app.Settings, data: str) -> Result<str, str> needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
     let word: str = args[0].clone()
     if word == "help" || word == "--help" { return .Ok(HELP.clone()) }
     if word == "--version" { return .Ok("Blood Note $VERSION\n") }
@@ -42,7 +42,8 @@ pub fn run_command(args: [str], settings: app.Settings) -> Result<str, str> need
     if vault.sheets.is_sheet(file) { return .Err("$file is a sheet. BloodSheet.exe has commands for those.") }
 
     let path = vault.util.tidy(absolute_path(file))
-    let s = App.new("", settings.clone())
+    let s = App.new(data.clone(), settings.clone())
+    s.finish_saving()
     try {
         s.tabs[0].doc = core.document.Document.open(1, path)?
     } catch {
@@ -98,9 +99,8 @@ pub fn run_command(args: [str], settings: app.Settings) -> Result<str, str> need
     if text == before { return .Ok("${out}Up to date, nothing to save\n") }
     s.tabs[0].doc.text = text
     s.tabs[0].doc.text_changed()
-    if s.tabs[0].doc.changed_on_disk() { return .Err("$file was just changed by another program") }
     try {
-        s.write_doc(0, path)?
+        if s.write_doc(0, path, .Some(.Same))? != .Same { return .Err("$file was just changed by another program") }
     } catch {
         core.document.Error { message } => { return .Err("Cannot save $file: $message") }
     }

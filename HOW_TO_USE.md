@@ -55,6 +55,7 @@ The buttons at the bottom right, above the status bar, are from left to right: c
 - About a second after another program finishes writing, the note takes the changes. Your cursor stays with the text. Ctrl+Z undoes the change in one step. A notice tells you what happened, also when you come back to the window. Calc results follow by themselves.
 - Blood Note joins the changes with your unsaved text. Changes to different words of one paragraph are joined too. If you both changed the same words, your text stays as it is. A notice tells you to press Ctrl+S to choose Save as, Overwrite, Load file or Cancel.
 - **Autosave** is in the menu under Settings, and off at first. It saves notes that have a file when you pause, leave the window or close them. It saves joined changes too. If the changes can't be joined or the file is gone, it pauses for that note and tells you. Press Ctrl+S to decide. Calculated results are saved too, also those from opening a note.
+- Several windows can have the same note and its versions open. They save one after the other, and none goes over what another one just wrote.
 - After a crash or power cut, unsaved text is back at the next start. Save it then, as it isn't in the file yet.
 
 ## Scratchpad

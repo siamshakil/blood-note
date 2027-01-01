@@ -1,7 +1,7 @@
 namespace app
 
 priv fn ran(line: [str]) -> str needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
-    match move run_command(line, app.Settings.new()) {
+    match move run_command(line, app.Settings.new(), "/data") {
         .Ok(text) => text,
         .Err(why) => "FAILED $why",
     }

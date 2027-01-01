@@ -451,3 +451,19 @@ the text into the note.
       value. Previews have room above the first line.
 - [x] *Calc while typing* and *Preview links* say On, also with their time.
 - [x] In a low window the questions when zipping and closing keep their buttons in sight.
+
+## 38. Saving when something goes wrong
+
+**Files:** `core/document.blood`, `app/files.blood`, `app/versions.blood`, `vault/versions.blood`, `app/zip.blood`
+
+- [x] Where a file can't be swapped, a full disk leaves the old text in it: the space is taken
+      first, nothing is cut off before the end, and a failure puts the old text back.
+- [x] Windows swaps files in several steps, and a crash in between left no note under its name.
+      What is being saved is written down first, and the next save or start finishes it.
+- [x] Windows take turns at saving and at changing versions, with a lock in the data folder. Each
+      looks at the file and the list of versions again in its turn.
+- [x] A crash while another version is opened mixes nothing up: the list says where the note was
+      going, and the text of the note says whether it got there.
+- [x] A note that can't be read is not taken for unchanged when saving.
+- [x] Zip looks at the note and its links again before it writes.
+- [ ] A zip file is still made in memory, which is slow with very large attachments.

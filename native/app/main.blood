@@ -536,9 +536,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Proc
         let failed = false
         provide { std.Unsafe } {
             provide { win.Windows } {
-                let settings = load_settings(data_dir(std.sys.Env.var("BLOOD_NOTE_DATA"), std.sys.Env.var("APPDATA")))
+                let data = data_dir(std.sys.Env.var("BLOOD_NOTE_DATA"), std.sys.Env.var("APPDATA"))
+                let settings = load_settings(data)
                 let said = ""
-                match move run_command(args.view_of(), settings) {
+                match move run_command(args.view_of(), settings, data) {
                     .Ok(text) => said = text,
                     .Err(why) => {
                         failed = true
@@ -570,6 +571,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Proc
                 }
                 let h = app.Host { s: App.new(data.clone(), settings), title: "", start }
                 h.s.own_path = own
+                h.s.finish_saving()
                 h.s.open_first(args.view_of())
                 let r = ui.app.Runner.open<ui.app.Main, app.Msg>()
                 defer r.close()

@@ -42,6 +42,12 @@ pub struct Bundle {
     priv from_top: bool = false
 }
 
+/// Whether the same files were found.
+pub fn Bundle.has_files_of(b: Bundle, other: Bundle) -> bool {
+    b.all_images.paths == other.all_images.paths && b.own_images.paths == other.own_images.paths
+        && b.notes.paths == other.notes.paths && b.versions.paths == other.versions.paths && b.missing == other.missing
+}
+
 /// Why the zip file could not be made.
 pub struct Failed {
     pub message: str

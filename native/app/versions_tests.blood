@@ -666,3 +666,92 @@ test "versions come along when a note was renamed or moved in another program" {
         assert s.versions is .Some(pane) && pane.history is .Some(h) && !h.is_empty()
     }
 }
+
+priv fn with_versions() -> app.App needs { std.sys.Fs, win.Desktop, editor.Measure, std.sys.Clock } {
+    let s = start()
+    s.open_path("/vault/a.md")
+    s.settle()
+    press_key(mut s, .F { n: 6u8 })
+    s
+}
+
+test "two windows change the versions of one note" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "text")
+        let one = with_versions()
+        save_as(mut one, "A")
+        let two = with_versions()
+        // Both have read the same list by now.
+        click(mut one, "New version")
+        entry(mut one, .Version, "B")
+        save_as(mut two, "C")
+        send(mut one, .NameVersion)
+        assert one.notice == "Now writing in B"
+        let list = file("/vault/.versions/a.md/versions.json")
+        for name in ["Base", "A", "B", "C"] { assert list.contains("\"$name\"") }
+
+        // The first one goes on in A. The other one still thinks that B is open.
+        open_named(mut one, "A")
+        two.select_version(.Some(2u32))
+        two.delete_version(2u32)
+        assert two.dialog.is_some()
+        assert text_in(one, 2u32) == "text"
+    }
+}
+
+test "a note that changes while a version is named is not overwritten" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "text")
+        let s = with_versions()
+        save_as(mut s, "A")
+        click(mut s, "New version")
+        entry(mut s, .Version, "B")
+        put("/vault/a.md", "theirs")
+        send(mut s, .NameVersion)
+        assert s.name_error.contains("another program")
+        assert s.keep_version(s.active).is_err()
+        assert file("/vault/a.md") == "theirs"
+        assert text_in(s, 3u32) == "not found"
+    }
+}
+
+test "a window waits for another one that is saving" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "text")
+        put("/data/x", "")
+        let one = start()
+        let two = start()
+        two.open_path("/vault/a.md")
+        typed(mut two, "new ")
+        let lock = one.take_turn() catch { core.document.Error { .. } => { return } }
+        assert !two.save(two.active, .Normal, .Stay)
+        assert two.dialog.is_some() && file("/vault/a.md") == "text"
+        end_turn(move lock)
+        two.dialog = .None
+        assert two.save(two.active, .Normal, .Stay)
+        assert file("/vault/a.md") == "new text"
+    }
+}
+
+test "a zip file is not made from an old list of links" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/a.md", "[[b]]")
+        put("/vault/b.md", "b")
+        put("/vault/c.md", "c")
+        let s = start()
+        s.open_path("/vault/a.md")
+        s.settle()
+        click(mut s, "Menu")
+        click(mut s, "Zip it…")
+        std.sys.Fs.remove("/vault/b.md") catch { std.sys.IoError {..} => {} }
+        click(mut s, "Zip it")
+        assert s.zipping.is_some() && zips("/vault").len() == 0
+        click(mut s, "Zip it")
+        assert zips("/vault").len() == 1
+        click(mut s, "Menu")
+        click(mut s, "Zip it…")
+        put("/vault/a.md", "[[c]]")
+        click(mut s, "Zip it")
+        assert s.dialog.is_some() && s.zipping.is_none() && zips("/vault").len() == 1
+    }
+}

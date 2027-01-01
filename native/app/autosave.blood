@@ -85,26 +85,21 @@ pub fn App.autosave_now(mut s: app.App, i: u64) -> bool needs { std.sys.Fs, win.
     let .Some(found) = s.tabs[i].doc.path else { return false }
     let path = found.clone()
     let name = s.tabs[i].doc.name()
-    let there = true
     try {
-        there = std.sys.Fs.exists(path)?
-    } catch {
-        // Saving reports what is wrong.
-        std.sys.IoError { .. } => {}
-    }
-    if !there {
-        // Moved or deleted: writing it again would bring it back against the user's wish.
-        s.tabs[i].auto.held = true
-        s.notify("$name is gone from its folder. Ctrl+S saves it again")
-        return false
-    }
-    if s.tabs[i].doc.changed_on_disk() {
-        s.tabs[i].auto.held = true
-        s.notify("Another program changed $name. Ctrl+S to choose")
-        return false
-    }
-    try {
-        s.write_doc(i, path)?
+        match s.write_doc(i, path, .Some(.Same))? {
+            .Same => {},
+            .Gone => {
+                // Moved or deleted: writing it again would bring it back against the user's wish.
+                s.tabs[i].auto.held = true
+                s.notify("$name is gone from its folder. Ctrl+S saves it again")
+                return false
+            },
+            .Changed => {
+                s.tabs[i].auto.held = true
+                s.notify("Another program changed $name. Ctrl+S to choose")
+                return false
+            },
+        }
     } catch {
         core.document.Error { message } => {
             if !s.tabs[i].auto.failed { s.notify("Could not autosave $name: $message") }

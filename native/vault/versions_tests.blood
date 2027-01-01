@@ -238,3 +238,46 @@ test "versions: a note that was renamed or moved elsewhere finds its versions" {
         assert(left_behind(new, text, .None, []).is_none())
     }
 }
+
+test "versions: a switch that was cut off is finished or taken back" {
+    provide { std.sys.MemFs } {
+        // What the note has after the crash, the version that is open then (0 for none), and the one to keep.
+        for (text, open, saved) in [("one", 1u32, 1u32), ("two", 2u32, 2u32), ("neither", 0u32, 3u32)] {
+            let file = note("switch-$text")?
+            let history = History.open(file)?
+            let _ = history.create("Two", "one", 1, now())?
+            assert(history.write_current("two", 1, now())?)
+            history.set_current(1u32)?
+            history.start_switch(2u32)?
+            std.sys.write_text(file, text)?
+
+            let after = History.open(file)?
+            assert((after.current() ?? 0u32) == open)
+            // Saving goes to the right one, and the others stay.
+            assert(after.write_current("$text, and more", 3, now())?)
+            let last = History.open(file)?
+            std.test.assert_eq("saved", last.text(saved)?, "$text, and more")
+            if saved != 1u32 { std.test.assert_eq("one", last.text(1u32)?, "one") }
+            if saved != 2u32 { std.test.assert_eq("two", last.text(2u32)?, "two") }
+        }
+    }
+}
+
+test "versions: what another window did is not lost" {
+    provide { std.sys.MemFs } {
+        let file = note("both")?
+        let first = History.open(file)?
+        let _ = first.add("One", "one", 1, now())?
+        let second = History.open(file)?
+        let _ = second.add("Two", "two", 1, now())?
+        first.refresh()?
+        let id = first.add("Three", "three", 1, now())?
+        assert(id == 3u32)
+        // The number of a deleted version is not given to another one.
+        first.set_current(1u32)?
+        first.delete(3u32)?
+        let again = History.open(file)?
+        assert(again.add("Four", "four", 1, now())? == 4u32)
+        std.test.assert_eq("count", History.open(file)?.rows().len(), 3)
+    }
+}

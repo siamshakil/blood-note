@@ -45,12 +45,92 @@ pub fn App.open_path(mut s: app.App, path: str) needs { std.sys.Fs } {
     }
 }
 
-// Writes a document to `path` in the safest way there is, and to its current version.
-pub fn App.write_doc(mut s: app.App, i: u64, path: str) needs { std.sys.Fs, win.Desktop, std.sys.Clock } fails { core.document.Error } {
-    s.tabs[i].doc.save_with(path, { temp, target =>
-        (try win.Desktop.replace_file(temp, target)).is_ok()
-    })?
-    if s.keep_version(i) is .Err(e) { s.notify("The note is saved, but not in its version: $e") }
+/// Keeps other windows from saving, and from changing versions, until `end_turn`. Nothing if
+/// there is no place for the lock.
+pub fn App.take_turn(s: app.App) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs, std.sys.Clock } fails { core.document.Error } {
+    if s.data.is_empty() { return .None }
+    let path = std.path.join(s.data, "saving")
+    try {
+        let lock = std.sys.Fs.lock_path_within(path, std.time.seconds(3))?
+        for number in 0..SAVING_NOTES { core.document.finish_saving(saving_note(s, number)) }
+        return .Some(move lock)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind is .TimedOut { fail core.document.Error { message: "Another window is still saving. Try again in a moment." } }
+        }
+    }
+    .None
+}
+
+// More than one is only needed while an older one can't be finished, for example because its
+// drive is not there.
+priv const SAVING_NOTES: u64 = 10
+
+// Where it is written down what is being saved.
+priv fn saving_note(s: app.App, number: u64) -> str { std.path.join(s.data, "saving-$number.txt") }
+
+priv fn free_note(s: app.App) -> str needs { std.sys.Fs } {
+    for number in 0..SAVING_NOTES {
+        let note = saving_note(s, number)
+        let there: Option<bool> = try std.sys.Fs.exists(note)
+        if there == .Some(false) { return note }
+    }
+    ""
+}
+
+/// Finishes what a crash cut off while a file was being saved.
+pub fn App.finish_saving(s: app.App) needs { std.sys.Fs, std.sys.Clock } {
+    let lock = s.take_turn() catch {
+        // The window that is saving has done it.
+        core.document.Error { .. } => { return }
+    }
+    end_turn(move lock)
+}
+
+pub fn end_turn(move lock: Option<std.sys.Fs.Lock>) needs { std.sys.Fs } {
+    match move lock {
+        .Some(held) => held.release(),
+        .None => {},
+    }
+}
+
+/// Writes only the file of a document, in the safest way there is.
+pub fn App.write_file(mut s: app.App, i: u64, path: str) needs { std.sys.Fs, win.Desktop } fails { core.document.Error } {
+    if s.data.is_empty() {
+        s.tabs[i].doc.save_with(path, { temp, target => (try win.Desktop.replace_file(temp, target)).is_ok() })?
+        return
+    }
+    let note = free_note(s)
+    let result = try s.tabs[i].doc.save_with(path, { temp, target =>
+        core.document.note_saving(note, temp, target, true)
+        let done = (try win.Desktop.replace_file(temp, target)).is_ok()
+        if !done { core.document.note_saving(note, temp, target, false) }
+        done
+    })
+    let _ = try std.sys.Fs.remove(note)
+    result?
+}
+
+/// Writes a document to `path` and to its current version. With `.Same`, only if the file is
+/// still the one that was read, and with `.Gone`, only if there is none; otherwise this says what
+/// became of it.
+pub fn App.write_doc(mut s: app.App, i: u64, path: str, expect: Option<core.document.Now>) -> core.document.Now needs { std.sys.Fs, win.Desktop, std.sys.Clock } fails { core.document.Error } {
+    let lock = s.take_turn()?
+    let result = try write_in_turn(mut s, i, path, expect)
+    end_turn(move lock)
+    result?
+}
+
+priv fn write_in_turn(mut s: app.App, i: u64, path: str, expect: Option<core.document.Now>) -> core.document.Now needs { std.sys.Fs, win.Desktop, std.sys.Clock } fails { core.document.Error } {
+    if expect is .Some(wanted) {
+        let now = s.tabs[i].doc.now()?
+        if now != wanted { return if wanted == .Gone { .Changed } else { now } }
+    }
+    // Read while the note still has its old text, which may be needed to know the version.
+    let history = versions_of(path)
+    s.write_file(i, path)?
+    if s.keep_in(i, move history) is .Err(e) { s.notify("The note is saved, but not in its version: $e") }
+    .Same
 }
 
 priv fn save_to(mut s: app.App, i: u64, path: str) -> bool needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
@@ -59,20 +139,24 @@ priv fn save_to(mut s: app.App, i: u64, path: str) -> bool needs { std.sys.Fs, w
         return false
     }
     try {
-        s.write_doc(i, path)?
+        let _ = s.write_doc(i, path, .None)?
     } catch {
         core.document.Error { message } => {
             s.dialog = .Some(.Error { message: "Could not save $path:\n$message" })
             return false
         }
     }
+    saved(mut s, i)
+    true
+}
+
+priv fn saved(mut s: app.App, i: u64) {
     s.tabs[i].auto = app.Auto {}
     // The new name may make it Markdown, or no longer.
     s.marked = 0
     s.changes += 1
     // A new file belongs in the tree.
     s.tree.refresh()
-    true
 }
 
 /// How a save chooses its file.
@@ -90,9 +174,32 @@ pub fn App.save(mut s: app.App, i: u64, how: app.How, after: app.After) -> bool 
     let old: Option<str> = .None
     if s.tabs[i].doc.path is .Some(p) { old = .Some(p.clone()) }
     if old is .Some(path) && how != .ChoosePath {
-        if how == .Normal && s.tabs[i].doc.changed_on_disk() {
-            s.dialog = .Some(.Changed { id, after })
-            return false
+        if how == .Normal {
+            try {
+                let done = s.write_doc(i, path, .Some(.Same))?
+                // Saving puts it back, unless another window just did.
+                if done == .Gone { done = s.write_doc(i, path, .Some(.Gone))? }
+                match done {
+                    .Same => {
+                        saved(mut s, i)
+                        return true
+                    },
+                    .Changed => {
+                        s.dialog = .Some(.Changed { id, after })
+                        return false
+                    },
+                    // Gone and back and gone again.
+                    .Gone => {
+                        s.dialog = .Some(.Error { message: "Could not save $path:\nThe file comes and goes. Try again in a moment." })
+                        return false
+                    },
+                }
+            } catch {
+                core.document.Error { message } => {
+                    s.dialog = .Some(.Error { message: "Could not save $path:\n$message" })
+                    return false
+                }
+            }
         }
         return save_to(mut s, i, path)
     }

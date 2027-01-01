@@ -60,6 +60,14 @@ priv struct List {
     // changed, and the note could have a text that was in none of them.
     @std.Json(omit_empty)
     live: Option<bool> = .None
+    // The version the note is being switched to. Only there if the app stopped in between: then
+    // the text of the note says whether it got that far.
+    @std.Json(omit_empty)
+    to: Option<u32> = .None
+    // The next number, if the highest one was deleted. Numbers are never used twice, as another
+    // window may still mean the old one.
+    @std.Json(omit_empty)
+    next: Option<u32> = .None
 }
 
 /// A line of the tree.
@@ -75,6 +83,7 @@ pub struct Row {
 
 /// The versions of one note.
 pub struct History {
+    priv note: str
     priv folder: str
     priv list: List
 }
@@ -89,13 +98,52 @@ pub fn History.open(note: str) -> History needs { std.sys.Fs } fails { std.sys.I
     let folder: str = folder_of(note)
     let path: str = vault.util.join(folder, LIST)
     let list = List { versions: [] }
+    let history = History { note: note.clone(), folder, list: List { versions: [] } }
     match try std.sys.Fs.read(path) {
         .Ok(bytes) => list = std.json.decode<List>(std.text.from_utf8_slice(bytes)?)?,
         .Err(e) => {
             if !(e.kind is .NotFound) { fail e.clone() }
         },
     }
-    History { folder, list }
+    history.list = list
+    settle(mut history)
+    history
+}
+
+// Ends a switch to another version that was cut off.
+priv fn settle(mut h: History) needs { std.sys.Fs } {
+    let .Some(to) = h.list.to else { return }
+    // A note that can't be read now may be later.
+    let found: Option<str> = try std.sys.Fs.read_text(h.note)
+    let .Some(raw) = found else { return }
+    let bom: str = "\u{feff}"
+    let skip: u64 = if raw.starts_with(bom) { bom.len() } else { 0 }
+    let body: str = raw[skip..raw.len()].clone()
+    let text: str = body.replace("\r\n", "\n")
+    h.list.to = .None
+    let wanted: Option<str> = try h.text(to)
+    if wanted is .Some(w) && w == text {
+        h.list.current = .Some(to)
+        return
+    }
+    let .Some(id) = h.list.current else { return }
+    let left: Option<str> = try h.text(id)
+    // It is neither of them, so it becomes a version of its own when it is saved.
+    if !(left is .Some(l) && l == text) { h.list.current = .None }
+}
+
+/// Reads the list again, as another window may have changed it. Call it before changing
+/// anything, while no other window can.
+pub fn History.refresh(mut h: History) needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        let now = History.open(h.note)?
+        if now.is_empty() && !h.is_empty() { fail std.sys.io(.NotFound, h.folder) }
+        h.list = now.list.clone()
+    } catch {
+        std.sys.IoError { kind, path } => { fail std.sys.IoError { kind, path } }
+        std.Malformed {..} => { fail std.sys.io(.Invalid, h.folder) }
+        std.json.Bad {..} => { fail std.sys.io(.Invalid, h.folder) }
+    }
 }
 
 /// Whether there is no version.
@@ -134,7 +182,7 @@ priv fn next_id(h: History) -> u32 {
             highest = v.id
         }
     }
-    highest + 1
+    std.num.max(highest + 1, h.list.next ?? 0u32)
 }
 
 /// The name for the next version if it is given none.
@@ -373,10 +421,26 @@ priv fn insert(mut h: History, name: str, text: str, words: u64, now: std.time.D
     id
 }
 
+/// Call before the note gets the text of another version, and `set_current` after it. If the app
+/// stops in between, the next one sees which of them the note has.
+pub fn History.start_switch(mut h: History, id: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let list: List = h.list.clone()
+    list.to = .Some(id)
+    store(mut h, move list)?
+}
+
+/// Takes that back, if the note could not be written.
+pub fn History.stop_switch(mut h: History) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let list: List = h.list.clone()
+    list.to = .None
+    store(mut h, move list)?
+}
+
 /// The note's text now follows from this version.
 pub fn History.set_current(mut h: History, id: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
     let list: List = h.list.clone()
     list.current = .Some(id)
+    list.to = .None
     store(mut h, move list)?
 }
 
@@ -395,7 +459,7 @@ pub fn History.rename(mut h: History, id: u32, name: str) needs { std.sys.Fs } f
 /// Deletes a version. Those made from it then follow from its parent.
 pub fn History.delete(mut h: History, id: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
     let .Some(version) = h.get(id) else { return }
-    let list = List { current: h.list.current, versions: [], live: h.list.live }
+    let list = List { current: h.list.current, versions: [], live: h.list.live, next: .Some(next_id(h)) }
     let unused: Vec<u32> = []
     if version.fork is .Some(n) { unused.push(n) }
     for v in h.list.versions {
