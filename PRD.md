@@ -219,7 +219,8 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - After `{` or in a formula: the variables of the note, and those of other notes that are open, with their link. In a formula, they start with the first letter.
 - After `[[`: open notes first, then the rest of the vault, and up to three images. In formulas, only notes.
 - After `![[`: images.
-- After `[[note]].`: the variables of that note.
+- After `[[note]].` or `[[file.bsheet]].`: the variables of that note, or the named cells of that sheet. Cells without a number are marked.
+- The same in plain text, where choosing one adds the `{ }`. As the dot may end a sentence, nothing is chosen at first, and Enter is a new line until an arrow key or a letter of a name is pressed.
 - The up and down keys choose, Tab, Enter or a click accepts, and Esc closes the box. Missing brackets are added. If the name is already complete, Enter is a new line.
 - Up to 8 are shown. Typing more narrows them down.
 
