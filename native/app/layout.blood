@@ -96,6 +96,18 @@ pub fn App.text_area(s: app.App, pane: app.Pane) -> ui.Rect {
     rect(pane.at.x + pad, pane.at.y + top + v, pane.at.w - 2.0 * pad, pane.at.h - top - 2.0 * v)
 }
 
+/// Where the cursor in the text is in the window. `.None` if it is elsewhere or out of sight.
+pub fn App.caret_place(mut s: app.App) -> Option<ui.Rect> needs { editor.Measure } {
+    for pane in s.panes() {
+        if !pane.active { continue }
+        let at = s.text_area(pane)
+        let .Some(r) = s.tabs[pane.tab].ed.ime_rect() else { return .None }
+        if r.y + r.h <= 0.0 || r.y >= at.h { return .None }
+        return .Some(rect(at.x + r.x, at.y + r.y, r.w, r.h))
+    }
+    .None
+}
+
 /// The line between the panes, if there are two.
 pub fn App.divider_rect(s: app.App) -> Option<ui.Rect> {
     let side = s.side_split()

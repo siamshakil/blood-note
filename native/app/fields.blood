@@ -19,7 +19,17 @@ pub fn App.set_field(mut s: app.App, entry: app.Entry, text: str) {
 }
 
 priv fn changed(mut f: ui.TextField, change: ui.FieldChange) -> Option<str> {
-    if f.apply_change(change) is .Changed { return .Some(f.value.clone()) }
+    // The toolkit's Backspace deletes a Bangla letter with all its signs. Only the last one
+    // should go, as in the text, so the others are put back.
+    let kept = ""
+    let at = change.selection.caret
+    if change.operation is .Backspace && change.selection.anchor == at && at > 0 && at <= f.value.len() {
+        kept = f.value[std.text.prev_grapheme(f.value, at)..editor.back_from(f.value, at)].clone()
+    }
+    if f.apply_change(change) is .Changed {
+        if !kept.is_empty() { let _ = f.commit(kept, change.time_ns) }
+        return .Some(f.value.clone())
+    }
     .None
 }
 

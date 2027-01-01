@@ -61,6 +61,16 @@ pub struct Pointer {
     pub active: bool = true
 }
 
+/// CANDIDATEFORM, 32 bytes: where the toolkit has put the input method's list.
+@derive(Copy)
+@repr(C)
+pub struct CandidateForm {
+    pub index: u32
+    pub style: u32
+    pub at: win.Point
+    pub area: win.Rect
+}
+
 /// Physical pixels per point.
 pub fn Pointer.scale(p: Pointer) -> f32 { p.dpi.to_f32() / 96.0f32 }
 

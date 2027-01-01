@@ -36,6 +36,22 @@ pub fn word_start(s: str, i: u64) -> u64 {
     at
 }
 
+// The scripts of India and Bangladesh, where signs are written onto the letter before them.
+priv fn is_indic(c: u32) -> bool { c >= 0x900 && c <= 0xdff }
+
+/// Where Backspace at `at` in one line deletes from. In Bangla and its relatives that is one
+/// sign, as everywhere in Windows: phonetic keyboards replace what they wrote by counting on
+/// it. Anything else, such as an emoji of several parts, goes whole.
+pub fn back_from(s: str, at: u64) -> u64 {
+    if at == 0 { return 0 }
+    let whole = std.text.prev_grapheme(s, at)
+    let last = s.floor_char_boundary(at - 1)
+    let c = std.text.decode_char(s, last).c
+    // An invisible joiner counts as a sign if it follows one.
+    if (c == 0x200c || c == 0x200d) && last > whole { c = std.text.decode_char(s, s.floor_char_boundary(last - 1)).c }
+    if is_indic(c) { last } else { whole }
+}
+
 // One character left, over the line break too.
 priv fn left_of(mut ed: editor.Editor, off: u64) -> u64 {
     if off == 0 { return 0 }
@@ -43,6 +59,14 @@ priv fn left_of(mut ed: editor.Editor, off: u64) -> u64 {
     let at = ed.starts[p]
     if off == at { return off - 1 }
     at + std.text.prev_grapheme(ed.paras[p].text, off - at)
+}
+
+// What Backspace takes, over the line break too.
+priv fn back_of(mut ed: editor.Editor, off: u64) -> u64 {
+    let p = ed.para_at(off)
+    let at = ed.starts[p]
+    if off == at { return left_of(mut ed, off) }
+    at + back_from(ed.paras[p].text, off - at)
 }
 
 priv fn right_of(mut ed: editor.Editor, off: u64) -> u64 {

@@ -152,7 +152,7 @@ priv fn key_delete(mut ed: editor.Editor, forward: bool, ctrl: bool, now_ns: u64
             sel.end = if ctrl { word_right(mut ed, c) } else { right_of(mut ed, c) }
             if result_at(ed, c) is .Some(r) { sel.end = r.end }
         } else {
-            sel.start = if ctrl { word_left(mut ed, c) } else { left_of(mut ed, c) }
+            sel.start = if ctrl { word_left(mut ed, c) } else { back_of(mut ed, c) }
             if !ctrl { if empty_pair(mut ed) is .Some(both) { sel = both } }
             // Joining lines takes the result of the line above with it.
             let p = ed.para_at(c)

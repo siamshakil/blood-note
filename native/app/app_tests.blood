@@ -542,3 +542,37 @@ priv fn label_of(items: [app.Item], label: str) -> Option<app.Btn> {
     }
     .None
 }
+
+priv fn back(mut f: ui.TextField) -> str {
+    let end = f.value.len()
+    changed(mut f, ui.FieldChange { operation: .Backspace, selection: ui.FieldSelection { anchor: end, caret: end } }) ?? "unchanged"
+}
+
+test "Backspace in a box takes the signs of a Bangla letter one by one" {
+    let f = ui.TextField {}
+    f.set("নাম শি")
+    assert back(mut f) == "নাম শ"
+    assert back(mut f) == "নাম "
+    f.set("a👍🏽")
+    assert back(mut f) == "a"
+    // A selection goes as it is.
+    f.set("নাম শি")
+    let all = ui.FieldSelection { anchor: 0, caret: f.value.len() }
+    assert changed(mut f, ui.FieldChange { operation: .Backspace, selection: all }) == .Some("")
+}
+
+test "the place of the cursor follows the text" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        let s = start()
+        input(mut s, .Focus)
+        let first = s.caret_place() ?? ui.Rect.zero()
+        typed(mut s, "abc")
+        let after = s.caret_place() ?? ui.Rect.zero()
+        assert after.x > first.x && after.y == first.y && after.h > 0.0
+        press_key(mut s, .Enter)
+        let below = s.caret_place() ?? ui.Rect.zero()
+        assert below.x == first.x && below.y > first.y
+        input(mut s, .Blur)
+        assert s.caret_place().is_none()
+    }
+}

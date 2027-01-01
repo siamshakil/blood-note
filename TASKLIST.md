@@ -484,3 +484,11 @@ the text into the note.
 - [x] The dot may end a sentence: nothing is chosen at first, and Enter is a new line until an
       arrow key or a letter of a name is pressed.
 - [x] Named cells that are empty or hold a text are listed with "no number".
+
+## 40. Phonetic Bangla keyboards
+
+**Files:** `editor/nav.blood`, `editor/input.blood`, `app/fields.blood`, `app/layout.blood`, `app/main.blood`, `win/window.blood`
+
+- [x] Backspace takes one Bangla sign, as elsewhere in Windows, also in the boxes. It took the
+      letter with all its signs, so a keyboard that replaced "শি" also deleted the space before it.
+- [x] Windows is told where the cursor is, so the suggestions appear there and not in a corner.

@@ -134,6 +134,28 @@ pub fn set_window_colors(window: win.Hwnd, dark: bool, background: u32, text: u3
     ok
 }
 
+/// Where the cursor of a text box of the toolkit is, in physical pixels of the window. `.None`
+/// if no box has the focus.
+pub fn box_caret(window: win.Hwnd) -> Option<win.Rect> needs { win.Api } {
+    let context = win.Api.input_context(window.raw)
+    if context == 0u64 { return .None }
+    let form = win.CandidateForm { index: 0u32, style: 0u32, at: zero_point(), area: zero_rect() }
+    let found = win.Api.candidate_form(context, 0u32, mut form) != 0i32
+    let _ = win.Api.release_context(window.raw, context)
+    if found && form.area.bottom > form.area.top { .Some(form.area) } else { .None }
+}
+
+/// Tells other programs where the text cursor is, such as keyboards that show suggestions and
+/// the Magnifier. This cursor of Windows itself is never shown.
+pub fn report_caret(window: win.Hwnd, at: Option<win.Rect>) needs { win.Api } {
+    let _ = win.Api.destroy_caret()
+    if at is .Some(r) {
+        if win.Api.create_caret(window.raw, 0u64, std.num.max(r.right - r.left, 1i32), std.num.max(r.bottom - r.top, 1i32)) != 0i32 {
+            let _ = win.Api.move_caret(r.left, r.top)
+        }
+    }
+}
+
 pub fn window_pointer(window: win.Hwnd) -> Option<win.Pointer> needs { win.Api } {
     let point = zero_point()
     if win.Api.cursor_position(mut point) == 0i32 { return .None }

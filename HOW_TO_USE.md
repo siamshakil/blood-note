@@ -95,6 +95,7 @@ Cells with *no number* beside their name in the box are empty or hold a text, so
 ## Writing
 
 - **Undo and redo:** Ctrl+Z and Ctrl+Y.
+- **Bangla:** Backspace takes one sign at a time, so শি becomes শ first. Phonetic keyboards such as Avro can replace words as you type, and show their suggestions at the cursor.
 - **Text size:** Ctrl+scroll.
 - **Line wrapping:** Alt+Z turns it on or off.
 - **Line numbers:** Ctrl+L.

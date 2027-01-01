@@ -244,7 +244,7 @@ priv fn ctrl() -> ui.Mods { ui.Mods { cmd: true } }
 priv fn shift() -> ui.Mods { ui.Mods { shift: true } }
 priv fn ch(c: u32) -> ui.KeyIn { .Char { ch: c } }
 
-test "Bangla and emoji clusters are stepped over and deleted whole" {
+test "Bangla and emoji clusters are stepped over, and emoji deleted whole" {
     let ed = Editor.new("ক্ষা👨‍👩‍👧é")
     provide { editor.Measure.Fixed } {
         let stops: Vec<u64> = [0]
@@ -259,6 +259,48 @@ test "Bangla and emoji clusters are stepped over and deleted whole" {
         press(mut ed, .Backspace)
         press(mut ed, .Backspace)
         assert ed.text() == "ক্ষা"
+    }
+}
+
+test "Backspace takes the signs of a Bangla letter one by one" {
+    let ed = Editor.new("নাম ")
+    provide { editor.Measure.Fixed } {
+        press(mut ed, .End)
+        typed(mut ed, "শি", 0)
+        // A phonetic keyboard replaces it: one Backspace for each character.
+        press(mut ed, .Backspace)
+        assert ed.text() == "নাম শ"
+        press(mut ed, .Backspace)
+        typed(mut ed, "সিয়াম", 0)
+        assert ed.text() == "নাম সিয়াম"
+        // In the middle of a word, where what is left may join the next letter.
+        for text in ["ক্ষত", "কর্তা", "জায়", "র‍্যাব", "বাঁকা", "हिन्दी"] {
+            let at: u64 = 0
+            while at <= text.len() {
+                if text.is_char_boundary(at) {
+                    let ed2 = Editor.new("a $text")
+                    ed2.set_selection(2 + at, 2 + at)
+                    for _c in text[0..at].chars() { press(mut ed2, .Backspace) }
+                    assert ed2.text() == "a ${text[at..text.len()]}" && ed2.caret() == 2
+                    for c in text[0..at].chars() {
+                        let one = ""
+                        one.push_char(c)
+                        typed(mut ed2, one, 0)
+                    }
+                    assert ed2.text() == "a $text" && ed2.caret() == 2 + at
+                }
+                at += 1
+            }
+        }
+        // Delete, and marks elsewhere, still take all of it.
+        let other = Editor.new("শি e\u{301}👍🏽")
+        press(mut other, .Delete)
+        assert other.text() == " e\u{301}👍🏽"
+        press(mut other, .End)
+        press(mut other, .Backspace)
+        assert other.text() == " e\u{301}"
+        press(mut other, .Backspace)
+        assert other.text() == " "
     }
 }
 

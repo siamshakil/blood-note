@@ -129,6 +129,13 @@ pub extern service Api {
     fn peek_rect(mut destination: win.Rect, source: u64, bytes: u64) -> () = "RtlMoveMemory"
     fn poke_rect(destination: u64, source: win.Rect, bytes: u64) -> () = "RtlMoveMemory"
 
+    fn create_caret(hwnd: u64, bitmap: u64, width: i32, height: i32) -> i32 = "CreateCaret"
+    fn move_caret(x: i32, y: i32) -> i32 = "SetCaretPos"
+    fn destroy_caret() -> i32 = "DestroyCaret"
+    fn input_context(hwnd: u64) -> u64 = "ImmGetContext"
+    fn release_context(hwnd: u64, context: u64) -> i32 = "ImmReleaseContext"
+    fn candidate_form(context: u64, index: u32, mut form: win.CandidateForm) -> i32 = "ImmGetCandidateWindow"
+
     fn cursor_position(mut point: win.Point) -> i32 = "GetCursorPos"
     fn key_state(key: i32) -> i16 = "GetKeyState"
     fn window_at(move point: win.Point) -> u64 = "WindowFromPoint"

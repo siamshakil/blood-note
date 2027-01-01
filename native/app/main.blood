@@ -70,6 +70,7 @@ struct Window {
     minute: u8 = 255u8
     drawn_second: str = ""
     blink_at: u64 = 0
+    caret: Option<win.Rect> = .None
 }
 
 priv fn sync_window(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, mut w: app.Window) needs { ui.WindowHost, win.Desktop } {
@@ -135,6 +136,25 @@ priv fn sync_window(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host,
         }
         h.s.look_stale = true
     }
+}
+
+priv fn pixels(v: f32) -> i32 { std.f32.round(v).to_i32() }
+
+// Keyboards that show suggestions put them at the cursor, so they have to know where it is.
+priv fn tell_caret(mut h: app.Host, mut w: app.Window) needs { win.Desktop, editor.Measure } {
+    let .Some(hwnd) = h.s.window else { return }
+    let at: Option<win.Rect> = .None
+    if h.s.window_active {
+        if h.s.caret_place() is .Some(r) {
+            let k = h.s.scale
+            at = .Some(win.Rect { left: pixels(r.x * k), top: pixels(r.y * k), right: pixels((r.x + r.w) * k), bottom: pixels((r.y + r.h) * k) })
+        } else {
+            at = win.Desktop.box_caret(hwnd)
+        }
+    }
+    if at == w.caret { return }
+    w.caret = at
+    win.Desktop.report_caret(hwnd, at)
 }
 
 priv fn save_settings(mut h: app.Host, mut w: app.Window) needs { std.sys.Fs } {
@@ -416,6 +436,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                     dirty = true
                 }
             }
+            tell_caret(mut h, mut w)
             if dirty { r.invalidate(ui.app.MAIN) }
             // Unchanged cursors cost nothing: the window remembers the last one.
             if h.s.over {

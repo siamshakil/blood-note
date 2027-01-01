@@ -40,6 +40,10 @@ pub service Desktop {
     fn pointer(window: win.Hwnd) -> Option<win.Pointer>;
     /// It sticks to other windows of ours while it is moved, and those that touch move together.
     fn magnetic(window: win.Hwnd);
+    /// Where the cursor of the toolkit's text box with the focus is, in physical pixels.
+    fn box_caret(window: win.Hwnd) -> Option<win.Rect>;
+    /// Tells other programs where the text cursor is, in physical pixels of the window.
+    fn report_caret(window: win.Hwnd, at: Option<win.Rect>);
     fn now() -> win.LocalTime fails { win.Error };
     fn process_id() -> u32;
 }
@@ -87,6 +91,8 @@ pub layer Live: win.Desktop needs { win.Api, win.Com, std.sys.Clock } {
     fn set_on_top(window: win.Hwnd, on: bool) fails { win.Error } { win.set_window_on_top(window, on)? }
     fn pointer(window: win.Hwnd) -> Option<win.Pointer> { win.window_pointer(window) }
     fn magnetic(window: win.Hwnd) { win.make_magnetic(window) }
+    fn box_caret(window: win.Hwnd) -> Option<win.Rect> { win.box_caret(window) }
+    fn report_caret(window: win.Hwnd, at: Option<win.Rect>) { win.report_caret(window, at) }
     fn now() -> win.LocalTime fails { win.Error } { local_now()? }
     fn process_id() -> u32 { win.Api.process_id() }
 }

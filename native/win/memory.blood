@@ -190,6 +190,8 @@ pub layer Memory: win.Desktop, win.Control needs { std.sys.Fs } {
     }
     fn process_id() -> u32 { 1u32 }
     fn magnetic(_window: win.Hwnd) {}
+    fn box_caret(_window: win.Hwnd) -> Option<win.Rect> { .None }
+    fn report_caret(_window: win.Hwnd, _at: Option<win.Rect>) {}
 
     fn add_window(title: str, window: win.Hwnd) {
         std.sync.Shared.with_mutex<win.MemoryState, ()>(state, |mut st: win.MemoryState| -> () { st.windows.push((title.clone(), window)) })
