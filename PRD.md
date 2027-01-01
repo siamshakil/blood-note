@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | 1.6.2 |
+| Version | 1.6.3 |
 | Date | 2027-01-01 |
 | Platform | Windows 10/11, 64-bit, processor with AVX2 (tested on Windows 11) |
 | Program files | `BloodNote.exe`, and `rg.exe` beside it for searching all notes. No installer |
@@ -410,7 +410,7 @@ blood build app.main -o out/BloodNote.exe
 Copy-Item tools/ripgrep/* out/
 ```
 
-Version 1.2.0 had 323 tests. Version 1.3.0 has 370, 1.3.1 has 374, 1.4.0 has 393, 1.5.0 has 397, 1.6.0 has 406, 1.6.1 has 424, and 1.6.2 has 425.
+Version 1.2.0 had 323 tests. Version 1.3.0 has 370, 1.3.1 has 374, 1.4.0 has 393, 1.5.0 has 397, 1.6.0 has 406, 1.6.1 has 424, 1.6.2 has 425, and 1.6.3 has 429.
 
 ## 8. Future ideas
 
@@ -420,6 +420,7 @@ Several cursors at once (paused). A preview of what a search found, and a smalle
 
 | Version | Date | What changed |
 |---|---|---|
+| 1.6.3 | 2027-01-01 | **Bangla:** joined letters such as ল্টু stay joined, Backspace takes one sign, and keyboards such as phonetic ones show their suggestions at the cursor |
 | 1.6.2 | 2027-01-01 | **A dot after a link** to a note or sheet in the text shows the values there, and choosing one adds the `{ }`. Named cells without a number are listed too, and marked |
 | 1.6.1 | Not released | **Saving is safer:** no damaged or missing note after a crash or with a full disk, and windows take turns. **Zip it** works in the background, also with very large files. Readable Sunset and Jade, and a calmer toolbar. |
 | 1.6.0 | Not released | **Calc follows:** other open notes, and changes by other programs. **Search** shows folders, says when a note has more, and leaves out files that can't be opened. **Merging** works word by word. **Versions** are found again after a rename elsewhere. Renaming a tab allows a slower second click. |

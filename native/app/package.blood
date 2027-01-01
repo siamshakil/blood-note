@@ -1,6 +1,6 @@
 Package {
     name: "app"
-    version: "1.6.2"
+    version: "1.6.3"
     entry: "app.main"
     windows: Windows {
         icon: "icon.ico"
