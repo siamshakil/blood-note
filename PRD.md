@@ -420,7 +420,7 @@ Several cursors at once (paused). A preview of what a search found, and a smalle
 
 | Version | Date | What changed |
 |---|---|---|
-| 1.6.2 | Not released | **A dot after a link** to a note or sheet in the text shows the values there, and choosing one adds the `{ }`. Named cells without a number are listed too, and marked |
+| 1.6.2 | 2027-01-01 | **A dot after a link** to a note or sheet in the text shows the values there, and choosing one adds the `{ }`. Named cells without a number are listed too, and marked |
 | 1.6.1 | Not released | **Saving is safer:** no damaged or missing note after a crash or with a full disk, and windows take turns. **Zip it** works in the background, also with very large files. Readable Sunset and Jade, and a calmer toolbar. |
 | 1.6.0 | Not released | **Calc follows:** other open notes, and changes by other programs. **Search** shows folders, says when a note has more, and leaves out files that can't be opened. **Merging** works word by word. **Versions** are found again after a rename elsewhere. Renaming a tab allows a slower second click. |
 | 1.5.1 | Not released | The **column letters and row numbers** of a sheet preview stay in place. The hint of zen mode goes away on leaving it. |

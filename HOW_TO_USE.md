@@ -292,7 +292,20 @@ Notes are also calculated when you open them, and about half a second after you 
 - `[[note|other text]]` and `[[note#heading]]` work too. The heading is ignored.
 - Ctrl+E shows the folders and notes on the left. Click a note to open it.
 
-Notes are found in the same folder, or anywhere in your Obsidian vault if the note is in one. Outside a vault, `[[folder/name]]` starts at the note's own folder.
+**Where links look.** You don't need Obsidian. Blood Note only looks whether there is a folder called `.obsidian` beside the note, or in a folder above it:
+
+| | With `.obsidian` | Without |
+|---|---|---|
+| `[[name]]` finds | Files anywhere below the folder that has it | Files in the note's own folder |
+| A file in a folder below | The name is enough, unless two files have the same one | Write the folder too: `[[folder/name]]` |
+
+**Notes in several folders, but no Obsidian?** Make an empty folder called `.obsidian` in the top one. Links then work across all folders in it:
+
+```powershell
+New-Item -ItemType Directory "D:\my notes\.obsidian"
+```
+
+Put your own folder in place of `D:\my notes`. Blood Sheet uses the same folder.
 
 ## Images
 

@@ -66,7 +66,7 @@ window with real mouse and keys: all of them except Ctrl+click on a missing note
 1.6.0 (task 35) is built on this computer and not released. All 406 tests pass. Seen in the real window.
 1.6.1 (tasks 36 to 38) is built on this computer and not released. All 424 tests pass. Saving was also tried with
 real programs that were stopped in the middle of it, and zipping with a 6 GB picture in the real window.
-1.6.2 (task 39) is built on this computer and not released. All 425 tests pass. Seen in the real window.
+1.6.2 (task 39) was released on 2027-01-01, with everything since 1.3.0. All 425 tests pass. Seen in the real window.
 Waiting for the user: a preview of search results, and a smaller text size in the versions pane.
 
 The user has tried Ctrl+click on versions with a real mouse, and it works. Nothing is open.
