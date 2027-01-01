@@ -13,6 +13,11 @@ priv fn font(size: f32, face: u8, align: ui.TextAlign) -> ui.Font {
     ui.Font { size_pt: size, face, explicit_face: true, align }
 }
 
+// Words with Bangla in them are drawn in the Bangla font as a whole. It has Latin letters too.
+priv fn font_for(f: ui.Font, text: str) -> ui.Font {
+    if editor.has_bangla(text) { ui.Font { face: editor.bangla_face(f.face), ..f } } else { f }
+}
+
 priv fn pad_to(x: f32, y: f32) -> ui.Insets {
     ui.Insets { left: std.f32.max(x, 0.0), top: std.f32.max(y, 0.0), right: 0.0, bottom: 0.0, specified: true }
 }
@@ -36,7 +41,15 @@ priv fn ink_color(p: app.Palette, ink: app.Ink) -> ui.Color {
 }
 
 priv fn put_text(mut v: ui.View<app.Msg>, key: str, text: str, w: f32, h: f32, f: ui.Font, color: ui.Color) {
-    let st = v.style(ui.Style { font: f, color: .Some(color), text_align: .Some(f.align) })
+    let st = v.style(ui.Style { font: font_for(f, text), color: .Some(color), text_align: .Some(f.align) })
+    if editor.has_bangla(text) {
+        // Beside the font of the system, the Bangla one stands too high.
+        v.col_at(key, 0, layer(rect(0.0, f.size_pt * 0.148, 0.0, 0.0)), { mut v =>
+            v.text_box("t", text, ui.Sizing.Fixed { pt: w }, ui.Sizing.Fixed { pt: h }, st)
+            v.decorative()
+        })
+        return
+    }
     v.text_box(key, text, ui.Sizing.Fixed { pt: w }, ui.Sizing.Fixed { pt: h }, st)
     v.decorative()
 }
@@ -172,7 +185,7 @@ priv fn pair(mut v: ui.View<app.Msg>, b: app.Btn, ink: ui.Color) {
 priv fn marked(s: app.App, mut v: ui.View<app.Msg>, text: str, mark: (u64, u64), w: f32, ink: ui.Color) {
     let p = s.theme.palette()
     let cut = v.style(ui.Style { clip_children: true })
-    let plain = v.style(ui.Style { font: font(13.5, ui.FACE_REGULAR, .Left), color: .Some(ink) })
+    let plain = v.style(ui.Style { font: font_for(font(13.5, ui.FACE_REGULAR, .Left), text), color: .Some(ink) })
     let back = v.style(ui.Style { bg: .Some(p.found.color()), radius: 3.0, clip_children: true })
     let line = ui.Box.row(0.0).with_size(ui.Sizing.Fixed { pt: w }, ui.Sizing.Fixed { pt: 18.0 })
     line.style = cut
@@ -394,10 +407,11 @@ priv fn field(s: app.App, mut v: ui.View<app.Msg>, entry: app.Entry, at: ui.Rect
         radius: 8.0
         border_w: 1.0
         border: .Some(p.border.color())
-        pad: ui.Insets.xy(8.0, 4.0)
+        // Letters are cut off at the padding, and Bangla ones are higher.
+        pad: ui.Insets.xy(8.0, if editor.has_bangla(value) { 1.0 } else { 4.0 })
     })
     v.stack("box", fixed(at.w, at.h, ui.StyleId.none()), { mut v =>
-        v.text_field("field", hint, field_of(s, entry), ui.FieldSpec { w: ui.Sizing.Fixed { pt: at.w }, h: ui.Sizing.Fixed { pt: at.h }, font: .Some(font(13.5, ui.FACE_REGULAR, .Left)), style: st }, { move change => app.Msg.Field { entry, change: move change } })
+        v.text_field("field", hint, field_of(s, entry), ui.FieldSpec { w: ui.Sizing.Fixed { pt: at.w }, h: ui.Sizing.Fixed { pt: at.h }, font: .Some(font_for(font(13.5, ui.FACE_REGULAR, .Left), value)), style: st }, { move change => app.Msg.Field { entry, change: move change } })
         let enter: app.Command = match entry {
             .Find => .FindNext,
             .Replace => .Replace,
@@ -658,7 +672,7 @@ priv fn item(s: app.App, mut v: ui.View<app.Msg>, it: app.Item, i: u64, mut tips
             let color = ink_color(p, ink)
             if align == 3u8 {
                 // Wrapped text.
-                let st = v.style(ui.Style { font: font(size, weight, .Left), color: .Some(color) })
+                let st = v.style(ui.Style { font: font_for(font(size, weight, .Left), text), color: .Some(color) })
                 v.col_at("words", i, layer(at), { mut v => v.text_box("t", text, ui.Sizing.Fixed { pt: at.w }, ui.Sizing.Fixed { pt: at.h }, st) })
             } else {
                 v.col_at("words", i, layer(at), { mut v => put_text(mut v, "t", text, at.w, at.h, font(size, weight, how), color) })

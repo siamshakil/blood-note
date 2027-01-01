@@ -310,6 +310,8 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
     if host == 0 { return }
     let icons = if win.Desktop.font_file("Segoe Fluent Icons").is_some() { "Segoe Fluent Icons" } else { "Segoe MDL2 Assets" }
     r.font(ICON_FACE, icons)
+    r.font(editor.BANGLA_FACE, editor.BANGLA_FONT)
+    r.font(editor.BANGLA_BOLD, editor.BANGLA_FONT, ui.FACE_BOLD)
     h.s.focus = .Some(.Editor)
     provide { editor.Measure.Live(host) } {
         let jobs: std.sync.Channel<str> = std.sync.Channel.new(0)

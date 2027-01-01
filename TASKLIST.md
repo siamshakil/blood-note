@@ -492,3 +492,10 @@ the text into the note.
 - [x] Backspace takes one Bangla sign, as elsewhere in Windows, also in the boxes. It took the
       letter with all its signs, so a keyboard that replaced "শি" also deleted the space before it.
 - [x] Windows is told where the cursor is, so the suggestions appear there and not in a corner.
+
+## 41. Joined Bangla letters
+
+**Files:** `editor/measure.blood`, `editor/view.blood`, `app/view/draw.blood`, `app/main.blood`, `vault/page.blood`
+
+- [x] ল্টু, ন্টু and স্টু are drawn joined. The font Windows chooses for Bangla, Nirmala UI, takes
+      them apart before a vowel sign. Nirmala Text does not, so notes, names, boxes and PDF use it.

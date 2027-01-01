@@ -112,7 +112,7 @@ A note can be worked on with what belongs to it: images are shown next to the te
 - **Gliding cursor:** moves smoothly to its new place and stretches into a trail on the way, like in Neovide. Short steps are quicker, so it keeps up with typing.
 - Page Up and Page Down move the cursor and the text by one screen, less one line. With Shift, they select.
 - A file opens with the cursor at the start, or below its metadata.
-- Characters missing from the chosen font, such as Bangla, are shown with a Windows font.
+- Characters missing from the chosen font, such as Bangla, are shown with a Windows font. For Bangla that is Nirmala Text.
 
 ### 3.7 Files and tabs
 - Opens and saves `.txt` and `.md` files. Apart from headings, separating lines and code blocks (see 3.6), Markdown is shown as plain text.

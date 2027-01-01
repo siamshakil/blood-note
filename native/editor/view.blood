@@ -4,6 +4,8 @@ namespace editor
 
 // How far below its top a font's baseline is, in parts of its size.
 const ASCENT: f32 = 1.08
+// The toolkit puts the Bangla font this much too high, for a size of 1.
+const BANGLA_DROP: f32 = 0.048
 
 /// The id to give `Cmds.focus` for a widget drawn with `key` at the root; nested, use the same path.
 pub fn focus_id(key: str) -> ui.Id { ui.key(key) }
@@ -73,7 +75,7 @@ priv fn row_text<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow
     let n = f.stops.len()
     let kind = ed.paras[f.row.p].kind
     let size = kind.size(look.size)
-    let font = ui.Font { size_pt: size, face: kind.face(look.face, look.bold), explicit_face: true }
+    let face = kind.face(look.face, look.bold)
     // Larger text stands on the same line as the usual size would.
     let lift = (size - look.size) * ASCENT
     let colors: Vec<editor.Colored> = []
@@ -88,6 +90,7 @@ priv fn row_text<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow
     }
     let from: u64 = 0
     let color = look.text
+    let bangla = false
     // Without wrapping, only what is inside the column is drawn.
     if !ed.wrap {
         while from + 1 < n && f.xs[from] < ed.scroll_x - 0.5 { from += 1 }
@@ -109,9 +112,14 @@ priv fn row_text<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow
             }
             if f.stops[i] >= arrow { next = look.result }
         }
-        if i == first { color = next }
+        // Measured the same way, in measure_run.
+        let script = i + 1 < n && is_bangla(f.text, f.stops[i] - base)
+        if i == first {
+            color = next
+            bangla = script
+        }
         let jump = i > first && i + 1 < n && f.stops[i] == arrow
-        if i + 1 == n || next != color || jump || tab {
+        if i + 1 == n || next != color || jump || tab || script != bangla {
             if i > from {
                 // Right to left text has its first cluster on the right.
                 let x0 = f.xs[from]
@@ -121,11 +129,14 @@ priv fn row_text<Msg>(mut v: ui.View<Msg>, ed: editor.Editor, f: editor.FrameRow
                     x0 = std.f32.min(x0, x)
                     x1 = std.f32.max(x1, x)
                 }
-                let at = ui.Rect.new(ed.left + x0 - ed.scroll_x, f.y - lift, x1 - x0 + 40.0, look.line_h + lift)
+                let drop = if bangla { size * BANGLA_DROP } else { 0.0 }
+                let at = ui.Rect.new(ed.left + x0 - ed.scroll_x, f.y - lift + drop, x1 - x0 + 40.0, look.line_h + lift)
+                let font = ui.Font { size_pt: size, face: if bangla { bangla_face(face) } else { face }, explicit_face: true }
                 let _ = v.paint_text(f.text[f.stops[from] - base..f.stops[i] - base], ui.PaintText { at, color, font })
             }
             from = if tab { i + 1 } else { i }
             color = next
+            bangla = script
         }
     }
 }

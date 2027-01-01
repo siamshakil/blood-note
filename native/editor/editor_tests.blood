@@ -690,3 +690,25 @@ test "the size, text colours and backgrounds can be read back" {
         assert ed.backgrounds().len() == 1 && ed.backgrounds()[0].range.end == 2
     }
 }
+
+test "Bangla is measured in its own font, and the letters around it are not" {
+    provide { Measure.ByFace } {
+        // Each face is as wide as its number.
+        let run = measure_run("a এল্টু ।\tখ", 16u8, 1.0, 5.0)
+        std.test.assert_eq("stops", run.stops, [0u32, 1u32, 2u32, 5u32, 17u32, 18u32, 21u32, 22u32, 25u32])
+        std.test.assert_eq("places", run.xs, [0.0f32, 16.0f32, 32.0f32, 56.0f32, 80.0f32, 96.0f32, 120.0f32, 125.0f32, 149.0f32])
+        std.test.assert_eq("bold", measure_run("কa", 20u8, 1.0, 5.0).xs, [0.0f32, 25.0f32, 45.0f32])
+    }
+    assert !is_bangla("aক", 0) && is_bangla("aক", 1) && !is_bangla("é", 0) && !is_bangla("नऀ", 0)
+    assert has_bangla("note ক") && !has_bangla("note é") && !has_bangla("")
+    assert bangla_face(ui.FACE_BOLD) == BANGLA_BOLD && bangla_face(18u8) == BANGLA_FACE
+}
+
+// Every cluster is as wide as the number of its face.
+layer Measure.ByFace: Measure {
+    fn stops_x(text: str, face: u8, size: f32, stops: Vec<u64>, mut out: Vec<f32>) -> bool {
+        out.clear()
+        for i in 0..stops.len() { out.push(i.to_f64().to_f32() * face.to_u64().to_f64().to_f32()) }
+        true
+    }
+}

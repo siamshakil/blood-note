@@ -40,6 +40,34 @@ pub fn tab_width(face: u8, size: f32) -> f32 needs { editor.Measure } {
     if ok && out.len() == 2 && out[1] > 0.0 { out[1] * 4.0 } else { size * 2.0 }
 }
 
+/// The font that Windows uses for Bangla, Nirmala UI, takes some joined letters apart before a
+/// vowel sign, such as ল্টু. Nirmala Text, in the same file, does not, so Bangla has faces of
+/// its own. Where that font is missing, Windows chooses, as before.
+pub const BANGLA_FONT: str = "Nirmala Text"
+pub const BANGLA_FACE: u8 = 24u8
+pub const BANGLA_BOLD: u8 = 25u8
+
+/// Whether the letter at `at` is Bangla, or the full stop that goes with it.
+pub fn is_bangla(text: str, at: u64) -> bool {
+    if at + 2 >= text.len() || text.byte(at) != 0xe0u8 { return false }
+    let next = text.byte(at + 1)
+    if next == 0xa5u8 { return text.byte(at + 2) == 0xa4u8 || text.byte(at + 2) == 0xa5u8 }
+    next == 0xa6u8 || next == 0xa7u8
+}
+
+/// Whether there is any Bangla in `text`.
+pub fn has_bangla(text: str) -> bool {
+    for i in 0..text.len() {
+        if is_bangla(text, i) { return true }
+    }
+    false
+}
+
+/// The Bangla face as bold as `face`. The app's own bold faces are 20 to 23.
+pub fn bangla_face(face: u8) -> u8 {
+    if face == ui.FACE_BOLD || (face >= 20u8 && face <= 23u8) { BANGLA_BOLD } else { BANGLA_FACE }
+}
+
 /// Measures `text`; tabs get `tab_w`, and text the host refuses is measured in smaller pieces.
 pub fn measure_run(text: str, face: u8, size: f32, tab_w: f32) -> editor.Run needs { editor.Measure } {
     let stops: Vec<u32> = [0]
@@ -47,11 +75,23 @@ pub fn measure_run(text: str, face: u8, size: f32, tab_w: f32) -> editor.Run nee
     let at: u64 = 0
     let seg: u64 = 0
     let bounds: Vec<u64> = [0]
+    let bangla = is_bangla(text, 0)
     while at <= text.len() {
         let tab = at < text.len() && text.byte(at) == '\t'
-        if at == text.len() || tab {
-            if at > seg { measure_piece(text[seg..at], seg, bounds.view_of(), face, size, mut stops, mut xs) }
-            if !tab { break }
+        let other = at < text.len() && is_bangla(text, at) != bangla
+        if at == text.len() || tab || other {
+            let own = if bangla { bangla_face(face) } else { face }
+            if at > seg { measure_piece(text[seg..at], seg, bounds.view_of(), own, size, mut stops, mut xs) }
+            if at == text.len() { break }
+            if other { bangla = !bangla }
+            if !tab {
+                seg = at
+                bounds.clear()
+                bounds.push(0)
+                bounds.push(std.text.next_grapheme(text, at) - seg)
+                at = std.text.next_grapheme(text, at)
+                continue
+            }
             let last = xs[xs.len() - 1]
             stops.push((at + 1).to_u32())
             xs.push(last + tab_w)
