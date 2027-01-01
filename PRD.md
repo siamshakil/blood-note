@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Version | 1.6.1 |
-| Date | 2026-12-30 |
+| Date | 2027-01-01 |
 | Platform | Windows 10/11, 64-bit, processor with AVX2 (tested on Windows 11) |
 | Program files | `BloodNote.exe`, and `rg.exe` beside it for searching all notes. No installer |
 | Internet | Not required |
@@ -419,11 +419,11 @@ Several cursors at once (paused). A preview of what a search found, and a smalle
 
 | Version | Date | What changed |
 |---|---|---|
-| 1.4.0 | Not released | **Metadata card**, boxes for **quotes**, a **menu for the right mouse button**, **more windows**, **printing and PDF**, **commands** without a window, results **while typing**, `{set 8+9}`, **sheets** in links and in Calc, windows that **stick together**, and Ctrl+click that makes a missing note |
-| 1.5.0 | Not released | **Previews of notes and sheets** over their links, which scroll. A quick move onto a preview no longer closes it. |
 | 1.6.1 | Not released | **Saving is safer:** no damaged or missing note after a crash or with a full disk, and windows take turns. **Zip it** works in the background, also with very large files. Readable Sunset and Jade, and a calmer toolbar. |
 | 1.6.0 | Not released | **Calc follows:** other open notes, and changes by other programs. **Search** shows folders, says when a note has more, and leaves out files that can't be opened. **Merging** works word by word. **Versions** are found again after a rename elsewhere. Renaming a tab allows a slower second click. |
 | 1.5.1 | Not released | The **column letters and row numbers** of a sheet preview stay in place. The hint of zen mode goes away on leaving it. |
+| 1.5.0 | Not released | **Previews of notes and sheets** over their links, which scroll. A quick move onto a preview no longer closes it. |
+| 1.4.0 | Not released | **Metadata card**, boxes for **quotes**, a **menu for the right mouse button**, **more windows**, **printing and PDF**, **commands** without a window, results **while typing**, `{set 8+9}`, **sheets** in links and in Calc, windows that **stick together**, and Ctrl+click that makes a missing note |
 | 1.3.1 | Not released | **Values in texts:** `{name}` in a text variable gets its value where the text is placed |
 | 1.3.0 | 2026-12-31 | **Pinned notes**, **tags**, **snippets**, **text variables**, selecting, moving and indenting lines with the keyboard, brackets and quotes in pairs, enclosing a selection, Ctrl+click to open a note at the right, submenus that open by resting on them, quicker pasting, **changes by other programs** shown at once, and a button for a **sheet app** |
 | 1.2.0 | 2026-12-30 | **Versions** are branches that saving writes to, and can be merged and detached. **Outline**, **scratchpad**, **own shortcuts**, decimal places, boxes for code blocks, swapping panes, web and Markdown links, and more buttons |

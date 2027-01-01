@@ -1,4 +1,4 @@
-# Blood Note 1.2 task list
+# Blood Note task list
 
 Work through the tasks from top to bottom. Read `AGENTS.md` first. One commit per task.
 Tick a task only when everything under **Done when** is true. If something here is wrong or
@@ -7,8 +7,8 @@ impossible, write that under the task and stop; do not guess.
 | # | Task | Depends on | State |
 |---|---|---|---|
 | 1 | Versioning core | – | [x] |
-| 3 | Merge versions | 1 | [x] |
 | 2 | Versioning UI | 1 | [x] |
+| 3 | Merge versions | 1 | [x] |
 | 4 | Detach a version | 1, 2 | [x] |
 | 5 | Lower bar buttons | – | [x] |
 | 6 | Decimal places | – | [x] |
@@ -41,6 +41,9 @@ impossible, write that under the task and stop; do not guess.
 | 33 | Commands without a window | – | [x] |
 | 34 | Previews of notes and sheets | 26 | [x] |
 | 35 | Ten improvements from the feature list | – | [x] |
+| 36 | Fixes from the audit | – | [x] |
+| 37 | The rest of the audit, and an independent one | – | [x] |
+| 38 | Saving when something goes wrong, and large zip files | – | [x] |
 
 ## Where this stands
 
@@ -60,17 +63,17 @@ Alt+S, enclosing a selection, and Ctrl+click in the file tree and the search are
 window with real mouse and keys: all of them except Ctrl+click on a missing note, which is only tested automatically.
 1.5.0 and 1.5.1 (task 34) are built on this computer and not released. All 397 tests pass. Seen in the real window with a real mouse.
 1.6.0 (task 35) is built on this computer and not released. All 406 tests pass. Seen in the real window.
+1.6.1 (tasks 36 to 38) is built on this computer and not released. All 424 tests pass. Saving was also tried with
+real programs that were stopped in the middle of it, and zipping with a 6 GB picture in the real window.
 Waiting for the user: a preview of search results, and a smaller text size in the versions pane.
 
 The user has tried Ctrl+click on versions with a real mouse, and it works. Nothing is open.
 
-**Known limits**, only to be changed if the user asks: merging works by whole lines, so two
-changes in one long paragraph are a conflict. The outline has levels 1 to 3, like the editor.
+**Known limits**, only to be changed if the user asks: the outline has levels 1 to 3, like the editor.
 The version name in the bottom bar is hidden in a narrow window.
 
 After each new build that passes the tests, copy `native/out/BloodNote.exe` to the user's Apps
-folder as `BloodNote.exe`, so that links to it keep working. Move the one before to `archive` there as
-`BloodNote_<its version>.exe`. Ask where that is if you don't know.
+folder as `BloodNote.exe`, so that links to it keep working. Only the latest one is kept there. Ask where that is if you don't know.
 
 ## Rules for every task
 
@@ -114,6 +117,26 @@ open the app: C is active. Every version has its own text.
 
 **Done when:** all tests pass, and the check works on a note with versions from 1.1.1.
 
+## 2. Versioning UI
+
+**Files:** `app/view/side.blood`, `app/view/bars.blood`, `app/versions.blood`, `app/tabs.blood`, `app/layout.blood`
+
+- [ ] The versions pane is always on the right, side by side, also when a split is open or
+      stacked, and whichever pane is active.
+- [ ] Double-click on a version in the tree switches to it. One click still only selects.
+- [ ] The button in the pane says *New version*. *Continue from here* says *Open version*.
+- [ ] A versions button in the lower bar (tooltip `Versions (F6)`), lit when the pane is open.
+- [ ] The bottom status shows the active version's name for the active note, also when the
+      pane is closed. Nothing for a note without versions. Long names are cut. Clicking it
+      opens the pane.
+- [ ] The name follows switching, creating, renaming and changing tabs. Do not read
+      `versions.json` on every frame: keep it per tab, and refresh on those events.
+
+**Automated tests:** pane position in four cases (no split, split, stacked, second pane
+active); double-click; slow second click; name shown after each event.
+
+**Manual check:** window at 500 px and 1400 px wide; nothing overlaps.
+
 ## 3. Merge versions
 
 **Files:** new `core/merge.blood`, `vault/versions.blood`, `app/versions.blood`, `app/view/side.blood`
@@ -135,26 +158,6 @@ empty texts; no final new line; three versions; parent with child; base edited a
 the same line in both, merge, both texts are there with marks.
 
 **Done when:** tests pass and no picked version's file changed.
-
-## 2. Versioning UI
-
-**Files:** `app/view/side.blood`, `app/view/bars.blood`, `app/versions.blood`, `app/tabs.blood`, `app/layout.blood`
-
-- [ ] The versions pane is always on the right, side by side, also when a split is open or
-      stacked, and whichever pane is active.
-- [ ] Double-click on a version in the tree switches to it. One click still only selects.
-- [ ] The button in the pane says *New version*. *Continue from here* says *Open version*.
-- [ ] A versions button in the lower bar (tooltip `Versions (F6)`), lit when the pane is open.
-- [ ] The bottom status shows the active version's name for the active note, also when the
-      pane is closed. Nothing for a note without versions. Long names are cut. Clicking it
-      opens the pane.
-- [ ] The name follows switching, creating, renaming and changing tabs. Do not read
-      `versions.json` on every frame: keep it per tab, and refresh on those events.
-
-**Automated tests:** pane position in four cases (no split, split, stacked, second pane
-active); double-click; slow second click; name shown after each event.
-
-**Manual check:** window at 500 px and 1400 px wide; nothing overlaps.
 
 ## 4. Detach a version
 
@@ -316,7 +319,7 @@ and the vault. Not in code blocks, and not a heading.
 `{set name = "text"}`, also over several lines, and `{place name}`, after which calculating writes
 the text into the note.
 
-## 19. Changes by other programs come in by themselves
+## Changes by other programs come in by themselves
 
 **Files:** new `app/reload.blood`, `core/document.blood`
 
@@ -325,7 +328,7 @@ the text into the note.
 - [x] Unsaved text is joined with it. If both changed the same lines, the note stays as it is and
   saving asks: *Save as*, *Overwrite*, *Load file* or *Cancel*.
 
-## 20. A button for sheets
+## A button for sheets
 
 **Files:** new `app/sheet_app.blood`
 

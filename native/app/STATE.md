@@ -17,7 +17,7 @@
 
 ## Known differences
 - Timer and goal boxes start empty with the value shown dim: the toolkit drops a selection on click.
-- Tab rename needs a quick double click (about 100 ms apart worked, about 400 ms did not).
+- Tab rename takes a second click up to 1.2 s after the first, since 1.6.0.
 - When recovered text and a failed recovery write coincide, only "recovered" shows, as TempoWriter.
 
 ## Not tried in the real program
