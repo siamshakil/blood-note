@@ -18,7 +18,7 @@ A file with the name of a command opens as .\\get.
 
 """
 
-const VERSION: str = "1.6.0"
+const VERSION: str = "1.6.1"
 const WORDS: [str; 8] = ["names", "get", "set", "calc", "check", "help", "--help", "--version"]
 
 pub fn is_command(args: [str]) -> bool {

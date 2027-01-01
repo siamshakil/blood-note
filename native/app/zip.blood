@@ -59,7 +59,45 @@ pub fn file_time(t: win.LocalTime) -> str {
     "${t.year}-${two(t.month.to_u64())}-${two(t.day.to_u64())}-${two(t.hour.to_u64())}${two(t.minute.to_u64())}${two(t.second.to_u64())}"
 }
 
-/// Saves the note, writes the zip file next to it and shows it.
+/// A zip file to write, for the worker.
+pub struct ZipJob {
+    pub bundle: vault.bundle.Bundle
+    pub parts: vault.bundle.Parts
+    pub time: str
+    pub utc_offset: i64
+}
+
+pub struct ZipDone {
+    pub note: str
+    pub path: str = ""
+    pub error: str = ""
+}
+
+pub fn write_zip(job: app.ZipJob, goes_on: || -> bool) -> app.ZipDone needs { std.sys.Fs } {
+    let done = app.ZipDone { note: job.bundle.name() }
+    try {
+        done.path = job.bundle.write(job.parts, job.time, job.utc_offset, goes_on)?
+    } catch {
+        vault.bundle.Failed { message } => { done.error = message }
+    }
+    done
+}
+
+pub fn App.zip_done(mut s: app.App, done: app.ZipDone) needs { win.Desktop } {
+    if !done.error.is_empty() {
+        s.dialog = .Some(.Error { message: "Could not zip ${done.note}: ${done.error}" })
+        return
+    }
+    s.tree.refresh()
+    s.notify("Saved as ${vault.util.file_name(done.path) ?? done.path.clone()}")
+    try {
+        win.Desktop.reveal(done.path)?
+    } catch {
+        e => { s.notify("Saved, but Windows could not show it: $e") }
+    }
+}
+
+/// Saves the note, and has the zip file written next to it while you go on.
 pub fn App.zip_now(mut s: app.App) needs { std.sys.Fs, win.Desktop, std.sys.Clock } {
     let .Some(z) = std.mem.take(mut s.zipping) else { return }
     s.dialog = .None
@@ -86,24 +124,6 @@ pub fn App.zip_now(mut s: app.App) needs { std.sys.Fs, win.Desktop, std.sys.Cloc
         return
     }
     let now = win.Desktop.now() catch { e => { s.dialog = .Some(.Error { message: "Could not make the zip file: $e" }); return } }
-    let failed = ""
-    let made = ""
-    try {
-        made = z.bundle.write(z.parts(), file_time(now), now.utc_offset)?
-    } catch {
-        vault.bundle.Failed { message } => { failed = "Could not make the zip file: $message" }
-    }
-    if !failed.is_empty() {
-        z.error = failed
-        s.zipping = .Some(move z)
-        s.dialog = .Some(.Zip)
-        return
-    }
-    s.tree.refresh()
-    s.notify("Saved as ${vault.util.file_name(made) ?? made.clone()}")
-    try {
-        win.Desktop.reveal(made)?
-    } catch {
-        e => { s.notify("Saved, but Windows could not show it: $e") }
-    }
+    s.zips.push(app.ZipJob { bundle: move z.bundle, parts: z.parts(), time: file_time(now), utc_offset: now.utc_offset })
+    s.notify("Zipping ${s.tabs[i].doc.name()}…")
 }

@@ -1,6 +1,6 @@
 # How to use Blood Note
 
-User manual for version 1.6.0.
+User manual for version 1.6.1.
 
 Everything Blood Note can do, and how to do it. For a short overview, see the [README](README.md). The exact rules are in the [product document](PRD.md).
 
@@ -328,7 +328,7 @@ Versions are plain text files in the folder `.versions` next to the note. If you
 
 ## Zip it
 
-**Zip it…** in the menu puts a note into one zip file, to hand it over or keep it. Choose what goes in: images, linked notes and versions. Versions are off at first, so that you don't give old drafts away by accident. The zip is saved next to the note, and the links still work after unzipping.
+**Zip it…** in the menu puts a note into one zip file, to hand it over or keep it. You can go on writing meanwhile, and a notice says when it is done. Choose what goes in: images, linked notes and versions. Versions are off at first, so that you don't give old drafts away by accident. The zip is saved next to the note, and the links still work after unzipping.
 
 ## Print and PDF
 

@@ -466,4 +466,6 @@ the text into the note.
       going, and the text of the note says whether it got there.
 - [x] A note that can't be read is not taken for unchanged when saving.
 - [x] Zip looks at the note and its links again before it writes.
-- [ ] A zip file is still made in memory, which is slow with very large attachments.
+- [x] A zip file is written file by file while you go on writing, with little memory however large
+      the attachments are. Until it is complete, its name ends in `.part`. Closing the window
+      stops it, after a question.

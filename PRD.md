@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Version | 1.6.0 |
+| Version | 1.6.1 |
 | Date | 2026-12-30 |
 | Platform | Windows 10/11, 64-bit, processor with AVX2 (tested on Windows 11) |
 | Program files | `BloodNote.exe`, and `rg.exe` beside it for searching all notes. No installer |
@@ -294,6 +294,7 @@ We need {var2 = 50} hours. The plate is {thk = 6} mm, the motor side {[[motor-pl
 - **Linked notes:** the notes it links to, but not the ones those link to, as that could be the whole vault. Notes with values for Calc are followed all the way.
 - **Versions:** off at first, so that old drafts are not given away by accident.
 - Files that are not found are listed. An unsaved note is saved first. Other open notes are not, and are named if they have changes.
+- It is written in the background, a part at a time, so large attachments need little memory. Files that are packed already, such as JPG or PDF, and files above 64 MB go in as they are.
 - **Result:** `<note>-<yyyy-mm-dd>-<hhmmss>.zip` next to the note, shown in its folder. An existing file is never replaced.
 - Folders are kept, so the links still work after unzipping. For a note in a vault, there is an empty `.obsidian` folder in it, which marks where links start.
 
@@ -408,7 +409,7 @@ blood build app.main -o out/BloodNote.exe
 Copy-Item tools/ripgrep/* out/
 ```
 
-Version 1.2.0 had 323 tests. Version 1.3.0 has 370, 1.3.1 has 374, 1.4.0 has 393, 1.5.0 has 397, and 1.6.0 has 406.
+Version 1.2.0 had 323 tests. Version 1.3.0 has 370, 1.3.1 has 374, 1.4.0 has 393, 1.5.0 has 397, 1.6.0 has 406, and 1.6.1 has 424.
 
 ## 8. Future ideas
 
@@ -420,6 +421,7 @@ Several cursors at once (paused). A preview of what a search found, and a smalle
 |---|---|---|
 | 1.4.0 | Not released | **Metadata card**, boxes for **quotes**, a **menu for the right mouse button**, **more windows**, **printing and PDF**, **commands** without a window, results **while typing**, `{set 8+9}`, **sheets** in links and in Calc, windows that **stick together**, and Ctrl+click that makes a missing note |
 | 1.5.0 | Not released | **Previews of notes and sheets** over their links, which scroll. A quick move onto a preview no longer closes it. |
+| 1.6.1 | Not released | **Saving is safer:** no damaged or missing note after a crash or with a full disk, and windows take turns. **Zip it** works in the background, also with very large files. Readable Sunset and Jade, and a calmer toolbar. |
 | 1.6.0 | Not released | **Calc follows:** other open notes, and changes by other programs. **Search** shows folders, says when a note has more, and leaves out files that can't be opened. **Merging** works word by word. **Versions** are found again after a rename elsewhere. Renaming a tab allows a slower second click. |
 | 1.5.1 | Not released | The **column letters and row numbers** of a sheet preview stay in place. The hint of zen mode goes away on leaving it. |
 | 1.3.1 | Not released | **Values in texts:** `{name}` in a text variable gets its value where the text is placed |

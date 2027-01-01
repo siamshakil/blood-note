@@ -219,6 +219,22 @@ priv fn printer(jobs: std.sync.Channel<app.PdfJob>, out: std.sync.Channel<app.Pd
     }
 }
 
+// Writes zip files, one after the other, until the window closes.
+priv fn zipper(jobs: std.sync.Channel<app.ZipJob>, out: std.sync.Channel<app.ZipDone>) needs { std.sys.Fs } {
+    let running = true
+    while running {
+        try {
+            let done = app.write_zip(jobs.recv()?, { => !std.sync.Channel.is_closed(jobs) })
+            match move out.try_send(move done) {
+                .Ok(_) => {}
+                .Err(_) => {}
+            }
+        } catch {
+            std.sync.ChannelClosed { .. } => { running = false }
+        }
+    }
+}
+
 // Has sheets printed for their preview.
 priv fn sheeter(jobs: std.sync.Channel<app.SheetJob>, out: std.sync.Channel<app.SheetRead>) needs { std.sys.Process } {
     let running = true
@@ -284,7 +300,10 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
         let printed: std.sync.Channel<app.PdfDone> = std.sync.Channel.new(0)
         let tables: std.sync.Channel<app.SheetJob> = std.sync.Channel.new(0)
         let shown: std.sync.Channel<app.SheetRead> = std.sync.Channel.new(0)
+        let packing: std.sync.Channel<app.ZipJob> = std.sync.Channel.new(0)
+        let packed: std.sync.Channel<app.ZipDone> = std.sync.Channel.new(0)
         scope {
+        let packer = fork { zipper(packing, packed) }
         let showing = fork { sheeter(tables, shown) }
         let press = fork { printer(papers, printed) }
         let worker = fork { reader(jobs, out) }
@@ -331,6 +350,17 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                 match move caught.try_recv() {
                     .Ok(done) => {
                         h.s.hunt_done(move done)
+                        dirty = true
+                    }
+                    .Err(_) => break,
+                }
+            }
+            while true {
+                match move packed.try_recv() {
+                    .Ok(done) => {
+                        if h.s.zips_waiting > 0 { h.s.zips_waiting -= 1 }
+                        if h.s.zips_waiting == 0 { h.s.zips_told = false }
+                        h.s.zip_done(done)
                         dirty = true
                     }
                     .Err(_) => break,
@@ -418,6 +448,14 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
                     .Err(_) => h.s.pdf_done(app.PdfDone { pdf, error: "the worker is gone" }),
                 }
             }
+            while h.s.zips.len() > 0 {
+                let .Ok(job) = move (try h.s.zips.remove(0)) else { break }
+                let note: str = job.bundle.name()
+                match move packing.try_send(move job) {
+                    .Ok(_) => h.s.zips_waiting += 1,
+                    .Err(_) => h.s.zip_done(app.ZipDone { note, error: "the worker is gone" }),
+                }
+            }
             textures(mut r, mut h)
             if h.s.focus is .Some(what) {
                 h.s.focus = .None
@@ -471,7 +509,7 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
             let wait = if h.s.sliding() { 15u64 } else if busy || moving { 1u64 } else if until > h.s.now_ns { (until - h.s.now_ns) / 1000000 + 1 } else { 1u64 }
             // The workers can't wake the window, so look for their answers often.
             if h.s.sheets_waiting > 0 { wait = std.num.min(wait, 15) }
-            if h.s.pdfs_waiting > 0 { wait = std.num.min(wait, 100) }
+            if h.s.pdfs_waiting + h.s.zips_waiting > 0 { wait = std.num.min(wait, 100) }
             r.set_idle_wait_ms(if pending > 0 || h.s.hunt.waiting || h.s.tags.waiting { std.num.min(wait, 15) } else { wait })
             running = turn(mut r, mut h)
         }
@@ -493,9 +531,11 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
         std.sync.Channel.close(jobs)
         std.sync.Channel.close(hunts)
         std.sync.Channel.close(papers)
+        std.sync.Channel.close(packing)
         std.sync.Channel.close(tables)
         let _ = showing.join_ok()
         let _ = press.join_ok()
+        let _ = packer.join_ok()
         let _ = worker.join_ok()
         let _ = searcher.join_ok()
         }
@@ -507,6 +547,8 @@ priv fn run(mut r: ui.app.Runner<ui.app.Main, app.Msg>, mut h: app.Host, save: |
         std.sync.Channel.release(move tables)
         std.sync.Channel.release(move shown)
         std.sync.Channel.release(move printed)
+        std.sync.Channel.release(move packing)
+        std.sync.Channel.release(move packed)
     }
 }
 

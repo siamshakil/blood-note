@@ -252,6 +252,11 @@ pub fn App.may_quit(mut s: app.App) -> bool needs { std.sys.Fs, win.Desktop, std
             return false
         }
     }
+    if s.zips_waiting + s.zips.len() > 0 && !s.zips_told {
+        s.zips_told = true
+        s.notify("The zip file isn't finished. Close again to stop it")
+        return false
+    }
     true
 }
 

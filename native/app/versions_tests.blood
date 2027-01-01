@@ -560,7 +560,13 @@ priv fn zips(folder: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
-priv fn made(s: app.App) -> str {
+// What the worker does.
+priv fn write_zips(mut s: app.App) needs { std.sys.Fs, win.Desktop } {
+    for job in std.mem.take(mut s.zips) { s.zip_done(app.write_zip(job, { => true })) }
+}
+
+priv fn made(mut s: app.App) -> str needs { std.sys.Fs, win.Desktop } {
+    write_zips(mut s)
     if s.notice.starts_with("Saved as ") { return s.notice[9..s.notice.len()].clone() }
     ""
 }
@@ -591,7 +597,7 @@ test "a_note_is_zipped_with_what_it_needs" {
         assert shows(s, "•  Note \"gone\" not found")
         assert shows(s, "•  Image \"lost.png\" not found")
         click(mut s, "Save and zip")
-        let name = made(s)
+        let name = made(mut s)
         assert name.ends_with(".zip")
         let top: str = "${name[0..name.len() - 4]}/"
         let names = zip_names("/vault/work/$name")
@@ -607,7 +613,7 @@ test "a_note_is_zipped_with_what_it_needs" {
         click(mut s, "Zip it…")
         for part in ["Images", "Linked notes", "Versions"] { click(mut s, part) }
         click(mut s, "Zip it")
-        let second = made(s)
+        let second = made(mut s)
         assert second.ends_with(".zip") && second != name
         let kept = zip_names("/vault/work/$second")
         let versions: u64 = 0
@@ -635,6 +641,7 @@ test "zipping_can_be_cancelled_and_needs_a_file" {
             click(mut s, "Menu")
             click(mut s, "Zip it…")
             click(mut s, "Zip it")
+            write_zips(mut s)
             assert zips("/vault").len() == count
         }
         click(mut s, "New tab")
@@ -747,6 +754,9 @@ test "a zip file is not made from an old list of links" {
         click(mut s, "Zip it")
         assert s.zipping.is_some() && zips("/vault").len() == 0
         click(mut s, "Zip it")
+        // Meanwhile, closing the window has to be asked for twice.
+        assert s.zips.len() == 1 && !s.may_quit() && s.may_quit()
+        write_zips(mut s)
         assert zips("/vault").len() == 1
         click(mut s, "Menu")
         click(mut s, "Zip it…")

@@ -405,6 +405,10 @@ pub struct App {
     /// For the main loop to hand to the worker, and how many are on their way.
     pub pdfs: Vec<app.PdfJob> = []
     pub pdfs_waiting: u64 = 0
+    pub zips: Vec<app.ZipJob> = []
+    pub zips_waiting: u64 = 0
+    /// Closing the window again stops them.
+    pub zips_told: bool = false
     /// The file of this program, to start it again.
     pub own_path: str = ""
     /// The part of the menu the mouse rests on, and since when.

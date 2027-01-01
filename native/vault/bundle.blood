@@ -148,9 +148,16 @@ priv fn beside(note: str, name: str) -> str {
     vault.util.join(vault.util.parent(note) ?? "", name)
 }
 
+/// The name of the note, for messages.
+pub fn Bundle.name(b: Bundle) -> str { vault.util.file_name(b.note) ?? b.note.clone() }
+
+/// Why there is no zip file if `goes_on` said no.
+pub const STOPPED: str = "stopped"
+
 /// Writes the zip file next to the note, and returns where it is. Never replaces a file. `time`
-/// goes into the name, and `utc_offset` in seconds turns the file times into local ones.
-pub fn Bundle.write(b: Bundle, parts: Parts, time: str, utc_offset: i64) -> str needs { std.sys.Fs } fails { Failed } {
+/// goes into the name, and `utc_offset` in seconds turns the file times into local ones. Until all
+/// is in it, its name ends in `.part`. `goes_on` is asked again and again.
+pub fn Bundle.write(b: Bundle, parts: Parts, time: str, utc_offset: i64, goes_on: || -> bool) -> str needs { std.sys.Fs } fails { Failed } {
     let note: str = vault.util.tidy(b.note)
     let files: Vec<str> = [note.clone()]
     if parts.images {
@@ -184,10 +191,19 @@ pub fn Bundle.write(b: Bundle, parts: Parts, time: str, utc_offset: i64) -> str 
     let number: u64 = 1
     loop {
         let path: str = beside(note, "$top.zip")
-        match try std.sys.Fs.open(path, .CreateNew) {
+        let there: Option<bool> = try std.sys.Fs.exists(path)
+        if there == .Some(true) {
+            number += 1
+            top = "$name-$time-$number"
+            continue
+        }
+        let part: str = "$path.part"
+        match try std.sys.Fs.open(part, .CreateNew) {
             .Ok(fd) => {
-                let result = try write_files(fd, top, root, files, found.is_some(), utc_offset)
-                let closed = try std.sys.Fs.close(move fd)
+                let out = Out { fd: move fd, list: std.bytes.Bytes.new() }
+                let result = try write_files(mut out, top, root, files, found.is_some(), utc_offset, goes_on)
+                let Out { fd: written, .. } = move out
+                let closed = try std.sys.Fs.close(move written)
                 let error: Option<str> = .None
                 match result {
                     .Ok(_) => {},
@@ -196,9 +212,13 @@ pub fn Bundle.write(b: Bundle, parts: Parts, time: str, utc_offset: i64) -> str 
                 if error.is_none() && closed is .Err(e) {
                     error = .Some(std.text.show(e))
                 }
+                if error.is_none() {
+                    let renamed = try std.sys.Fs.rename(part, path)
+                    if renamed is .Err(e) { error = .Some(std.text.show(e)) }
+                }
                 if error is .Some(message) {
                     // The half zip file. The error that matters is reported below, as in TempoWriter.
-                    let _ = try std.sys.Fs.remove(path)
+                    let _ = try std.sys.Fs.remove(part)
                     fail Failed { message: message.clone() }
                 }
                 return path
@@ -237,66 +257,200 @@ priv fn dos_time(path: str, utc_offset: i64) -> Option<DosTime> needs { std.sys.
     .Some(DosTime { time: (time & 65535).to_u16(), date: (date & 65535).to_u16() })
 }
 
-priv fn write_files(fd: std.os.Fd, top: str, root: str, files: [str], is_vault: bool, utc_offset: i64) needs { std.sys.Fs } fails { Failed } {
-    let archive = zip.Archive.new()
-    let times: Vec<Option<DosTime>> = []
+/// A zip file while it is written. Only one file, or a part of a large one, is in memory.
+priv struct Out {
+    fd: std.os.Fd
+    at: u64 = 0
+    /// The list at the end of the zip file.
+    list: std.bytes.Bytes
+    count: u64 = 0
+}
+
+/// What the zip file says about one file in it.
+priv struct Entry {
+    path: str
+    time: Option<DosTime> = .None
+    packed: bool = false
+    crc: u32 = 0
+    size: u64 = 0
+    inside: u64 = 0
+}
+
+priv const PART: u64 = 1048576
+// Larger ones go in as they are, a part at a time.
+priv const LARGEST_PACKED: u64 = 67108864
+// From here on, zip files need larger fields.
+priv const LARGE: u64 = 4294967295
+// These hardly get smaller.
+priv const PACKED_KINDS: [str; 24] = [
+    "jpg", "jpeg", "png", "gif", "webp", "heic", "avif", "mp4", "mov", "mkv", "webm", "mp3",
+    "m4a", "ogg", "flac", "zip", "7z", "rar", "gz", "docx", "xlsx", "pptx", "pdf", "epub",
+]
+
+priv fn is_packed_kind(path: str) -> bool {
+    let name: str = vault.util.file_name(path) ?? ""
+    let parts: Vec<str> = name.split(".")
+    let kind: str = std.text.ascii_lower_str(parts[parts.len() - 1])
+    for known in PACKED_KINDS {
+        if kind == known { return true }
+    }
+    false
+}
+
+priv fn put_at(fd: std.os.Fd, at: u64, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let done: u64 = 0
+    while done < bytes.len() {
+        let count: u64 = std.sys.Fs.write_at(fd, at + done, bytes[done..bytes.len()])?
+        if count == 0 { fail std.sys.io_of(std.os.ENOSPC, "the zip file") }
+        done += count
+    }
+}
+
+priv fn Out.add(mut out: Out, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_at(out.fd, out.at, bytes)?
+    out.at += bytes.len()
+}
+
+// The part that is the same in both places where a file is described.
+priv fn describe(mut to: std.bytes.Bytes, entry: Entry, large: bool) {
+    to.push_u16_le(2048)
+    to.push_u16_le(if entry.packed { 8 } else { 0 })
+    let time = entry.time ?? DosTime { time: 0, date: 33 }
+    to.push_u16_le(time.time)
+    to.push_u16_le(time.date)
+    to.push_u32_le(entry.crc)
+    to.push_u32_le(if large { LARGE.to_u32() } else { entry.inside.to_u32() })
+    to.push_u32_le(if large { LARGE.to_u32() } else { entry.size.to_u32() })
+    to.push_u16_le(entry.path.len().to_u16())
+}
+
+priv fn is_large(entry: Entry) -> bool { entry.size >= LARGE || entry.inside >= LARGE }
+
+priv fn head_of(entry: Entry) -> std.bytes.Bytes {
+    let large = is_large(entry)
+    let head = std.bytes.Bytes.new()
+    head.push_u32_le(0x04034b50)
+    head.push_u16_le(if large { 45 } else { 20 })
+    describe(mut head, entry, large)
+    head.push_u16_le(if large { 20 } else { 0 })
+    head.push_str(entry.path)
+    if large {
+        head.push_u16_le(1)
+        head.push_u16_le(16)
+        head.push_u64_le(entry.size)
+        head.push_u64_le(entry.inside)
+    }
+    head
+}
+
+priv fn Out.list_it(mut out: Out, entry: Entry, start: u64) {
+    let large = is_large(entry)
+    let far = start >= LARGE
+    let extra: u64 = (if large { 16 } else { 0 }) + (if far { 8 } else { 0 })
+    out.list.push_u32_le(0x02014b50)
+    out.list.push_u16_le(if extra > 0 { 45 } else { 20 })
+    out.list.push_u16_le(if extra > 0 { 45 } else { 20 })
+    describe(mut out.list, entry, large)
+    out.list.push_u16_le(if extra > 0 { (extra + 4).to_u16() } else { 0 })
+    // No comment, all on one disk, and no attributes.
+    for _ in 0..5 { out.list.push_u16_le(0) }
+    out.list.push_u32_le(if far { LARGE.to_u32() } else { start.to_u32() })
+    out.list.push_str(entry.path)
+    if extra > 0 {
+        out.list.push_u16_le(1)
+        out.list.push_u16_le(extra.to_u16())
+        if large {
+            out.list.push_u64_le(entry.size)
+            out.list.push_u64_le(entry.inside)
+        }
+        if far { out.list.push_u64_le(start) }
+    }
+    out.count += 1
+}
+
+priv fn Out.finish(mut out: Out) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let start = out.at
+    let size = out.list.len()
+    let count = out.count
+    put_at(out.fd, start, out.list.view_of())?
+    let end = std.bytes.Bytes.new()
+    if count >= 65535 || start >= LARGE || size >= LARGE {
+        end.push_u32_le(0x06064b50)
+        end.push_u64_le(44)
+        end.push_u16_le(45)
+        end.push_u16_le(45)
+        end.push_u32_le(0)
+        end.push_u32_le(0)
+        end.push_u64_le(count)
+        end.push_u64_le(count)
+        end.push_u64_le(size)
+        end.push_u64_le(start)
+        end.push_u32_le(0x07064b50)
+        end.push_u32_le(0)
+        end.push_u64_le(start + size)
+        end.push_u32_le(1)
+    }
+    end.push_u32_le(0x06054b50)
+    end.push_u32_le(0)
+    end.push_u16_le(std.num.min(count, 65535).to_u16())
+    end.push_u16_le(std.num.min(count, 65535).to_u16())
+    end.push_u32_le(std.num.min(size, LARGE).to_u32())
+    end.push_u32_le(std.num.min(start, LARGE).to_u32())
+    end.push_u16_le(0)
+    put_at(out.fd, start + size, end.view_of())?
+    out.at = start + size + end.len()
+}
+
+// Puts one file in. The checksum is only known at the end, so the head is written again then.
+priv fn Out.put(mut out: Out, path: str, inside: str, time: Option<DosTime>, goes_on: || -> bool) needs { std.sys.Fs } fails { std.sys.IoError, Failed } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size: u64 = std.sys.Fs.size(fd)?
+    let start = out.at
+    let entry = Entry { path: inside.clone(), time, size, inside: size }
+    if size <= LARGEST_PACKED && !is_packed_kind(path) {
+        let plain: Vec<u8> = std.sys.Fs.read_exact_at(fd, 0, size)?
+        entry.crc = std.hash.crc32(plain)
+        let small: Vec<u8> = std.compress.deflate.deflate(plain)
+        entry.packed = small.len() < size
+        if entry.packed { entry.inside = small.len() }
+        out.add(head_of(entry).view_of())?
+        out.add(if entry.packed { small.view_of() } else { plain.view_of() })?
+    } else {
+        out.add(head_of(entry).view_of())?
+        let done: u64 = 0
+        while done < size {
+            if !goes_on() { fail Failed { message: STOPPED } }
+            let part: Vec<u8> = std.sys.Fs.read_exact_at(fd, done, std.num.min(PART, size - done))?
+            entry.crc = std.hash.crc32_from(entry.crc, part)
+            out.add(part)?
+            done += part.len()
+        }
+        put_at(out.fd, start, head_of(entry).view_of())?
+    }
+    out.list_it(entry, start)
+}
+
+priv fn write_files(mut out: Out, top: str, root: str, files: [str], is_vault: bool, utc_offset: i64, goes_on: || -> bool) needs { std.sys.Fs } fails { Failed } {
     if is_vault {
         // Marks the top folder, so that links are found from there.
-        archive.put("$top/.obsidian/", [], .Stored) catch { e => fail Failed { message: std.text.show(e) } }
-        times.push(.None)
+        let marker = Entry { path: "$top/.obsidian/" }
+        out.add(head_of(marker).view_of()) catch { e => fail Failed { message: std.text.show(e) } }
+        out.list_it(marker, 0)
     }
+    let known: Set<str> = Set.new()
     for path in files {
+        if !goes_on() { fail Failed { message: STOPPED } }
         let relative: str = vault.util.relative_to(path, root) ?? path.clone()
-        let inside: str = relative.replace("\\", "/")
-        let data = try std.sys.Fs.read(path)
-        match data {
-            .Ok(bytes) => {
-                archive.put("$top/$inside", bytes, .Deflated) catch { e => fail Failed { message: "$path: ${std.text.show(e)}" } }
-                times.push(dos_time(path, utc_offset))
-            },
-            .Err(e) => fail Failed { message: std.text.show(e) },
+        let inside: str = "$top/${relative.replace("\\", "/")}"
+        if inside.len() > 65535 { fail Failed { message: "$path: the name is too long" } }
+        if !known.insert(inside.clone()) { continue }
+        out.put(path, inside, dos_time(path, utc_offset), goes_on) catch {
+            Failed { message } => fail Failed { message }
+            e => fail Failed { message: std.text.show(e) }
         }
     }
-    let out: Vec<u8> = archive.to_bytes()
-    set_times(mut out, times)
-    std.sys.Fs.write_all(fd, out) catch { e => fail Failed { message: std.text.show(e) } }
-}
-
-priv fn read_le(bytes: [u8], at: u64, count: u64) -> u64 {
-    let out: u64 = 0
-    for i in 0..count {
-        out += bytes[at + i].to_u64() << (8 * i)
-    }
-    out
-}
-
-priv fn put_le16(mut bytes: Vec<u8>, at: u64, value: u16) {
-    bytes[at] = (value & 255).to_u8()
-    bytes[at + 1] = (value >> 8).to_u8()
-}
-
-// The package writes one fixed time for every entry, so the file times are filled in here. They
-// are not part of any checksum.
-priv fn set_times(mut bytes: Vec<u8>, times: [Option<DosTime>]) {
-    if bytes.len() < 22 { return }
-    let end: u64 = bytes.len() - 22
-    while end > 0 && read_le(bytes, end, 4) != 0x06054b50 {
-        end -= 1
-    }
-    if read_le(bytes, end, 4) != 0x06054b50 { return }
-    let at: u64 = read_le(bytes, end + 16, 4)
-    for i in 0..times.len() {
-        // A very large archive keeps the fixed times.
-        if at + 46 > bytes.len() || read_le(bytes, at, 4) != 0x02014b50 { return }
-        let local: u64 = read_le(bytes, at + 42, 4)
-        if times[i] is .Some(t) && local + 30 <= bytes.len() && read_le(bytes, local, 4) == 0x04034b50 {
-            put_le16(mut bytes, at + 12, t.time)
-            put_le16(mut bytes, at + 14, t.date)
-            put_le16(mut bytes, local + 10, t.time)
-            put_le16(mut bytes, local + 12, t.date)
-        }
-        at += 46 + read_le(bytes, at + 28, 2) + read_le(bytes, at + 30, 2) + read_le(bytes, at + 32, 2)
-    }
+    out.finish() catch { e => fail Failed { message: std.text.show(e) } }
 }
 
 /// Such as "18 KB" or "2.1 MB".

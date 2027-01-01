@@ -58,7 +58,7 @@ test "bundle: a note is zipped with what it needs" {
         std.test.assert_eq("all images", bundle.images(Parts { images: true, notes: true, versions: false }).paths.len(), 3)
         std.test.assert_eq("versions", bundle.versions.bytes, 6)
 
-        let path: str = bundle.write(Parts { images: true, notes: true, versions: false }, "2026-12-28-170409", 0)?
+        let path: str = bundle.write(Parts { images: true, notes: true, versions: false }, "2026-12-28-170409", 0, { => true })?
         std.test.assert_eq("name", path, "/v/work/main-2026-12-28-170409.zip")
         let top: str = "main-2026-12-28-170409/"
         let names: Vec<str> = []
@@ -90,7 +90,7 @@ test "bundle: a note is zipped with what it needs" {
 
         // Only the note and its versions. A second one in the same second gets another name.
         let only = Parts { images: false, notes: false, versions: true }
-        let second: str = bundle.write(only, "2026-12-28-170409", 0)?
+        let second: str = bundle.write(only, "2026-12-28-170409", 0, { => true })?
         std.test.assert_eq("second", second, "/v/work/main-2026-12-28-170409-2.zip")
         let top2: str = "main-2026-12-28-170409-2/"
         let kept: Vec<str> = []
@@ -107,7 +107,7 @@ test "bundle: without a vault there is no marker and a linked note alone is zipp
         put("/p/b.md", "b")?
         let finder = vault.links.Finder.new()
         let bundle = Bundle.find("/p/a.md", "text [[b]]", [], mut finder)
-        let path: str = bundle.write(Parts { images: true, notes: true, versions: false }, "t", 0)?
+        let path: str = bundle.write(Parts { images: true, notes: true, versions: false }, "t", 0, { => true })?
         std.test.assert_eq("names", zipped(path)?, strs(["a-t/a.md", "a-t/b.md"]))
     }
 }
@@ -120,13 +120,71 @@ test "bundle: file times are kept" {
         std.sys.Fs.set_times("/p/a.md", .At(when), .At(when))?
         let finder = vault.links.Finder.new()
         let bundle = Bundle.find("/p/a.md", "text", [], mut finder)
-        let path: str = bundle.write(Parts { images: false, notes: false, versions: false }, "t", 3600)?
+        let path: str = bundle.write(Parts { images: false, notes: false, versions: false }, "t", 3600, { => true })?
         let bytes: Vec<u8> = std.sys.Fs.read(path)?
         // The first local header: 18:04:10 local time on 28 December 2026.
         std.test.assert_eq("time", read_le(bytes, 10, 2), 18 * 2048 + 4 * 32 + 5)
         std.test.assert_eq("date", read_le(bytes, 12, 2), 46 * 512 + 12 * 32 + 28)
         std.test.assert_eq("still readable", unzipped(path, "a-t/a.md")?, "text")
     }
+}
+
+priv fn read_le(bytes: [u8], at: u64, count: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0..count {
+        out += bytes[at + i].to_u64() << (8 * i)
+    }
+    out
+}
+
+test "bundle: each file goes in as it is" {
+    provide { std.sys.MemFs } {
+        // Two parts and a bit, so that the large way is taken for a kind that is packed already.
+        let large: Vec<u8> = Vec.with_capacity<u8>(PART * 2 + 7)
+        for i in 0..PART * 2 + 7 { large.push((i * 31 % 251).to_u8()) }
+        let text = "![[b.jpg]] ![[empty.jpg]] ![[c.bmp]] [[Größe]]"
+        put("/p/a.md", text)?
+        std.sys.Fs.write("/p/b.jpg", large.clone())?
+        std.sys.Fs.write("/p/c.bmp", large.clone())?
+        put("/p/empty.jpg", "")?
+        put("/p/Größe.md", "")?
+        let finder = vault.links.Finder.new()
+        let bundle = Bundle.find("/p/a.md", text, [], mut finder)
+        let path: str = bundle.write(Parts { images: true, notes: true, versions: false }, "t", 0, { => true })?
+        let bytes: Vec<u8> = std.sys.Fs.read(path)?
+        let archive = zip.Archive.from_bytes(bytes)?
+        assert archive.entries().len() == 5
+        // Reading them compares the checksums too.
+        assert archive.bytes("a-t/b.jpg", zip.Options.default())? == large
+        assert archive.bytes("a-t/c.bmp", zip.Options.default())? == large
+        assert archive.bytes("a-t/empty.jpg", zip.Options.default())?.is_empty()
+        assert archive.bytes("a-t/Größe.md", zip.Options.default())?.is_empty()
+    }
+}
+
+test "bundle: a zip that is stopped or fails leaves nothing" {
+    provide { std.sys.MemFs } {
+        put("/p/a.md", "[[b]]")?
+        put("/p/b.md", "b")?
+        let finder = vault.links.Finder.new()
+        let bundle = Bundle.find("/p/a.md", "[[b]]", [], mut finder)
+        let parts = Parts { images: true, notes: true, versions: false }
+        let stopped = try bundle.write(parts, "t", 0, { => false })
+        assert stopped is .Err(_)
+        assert std.sys.Fs.list("/p")?.len() == 2
+        std.sys.Fs.remove("/p/b.md")?
+        let failed = try bundle.write(parts, "t", 0, { => true })
+        assert failed is .Err(_)
+        assert std.sys.Fs.list("/p")?.len() == 1
+    }
+}
+
+test "bundle: sizes of 4 GB and more are written in the larger fields" {
+    let entry = Entry { path: "a", size: 5000000000, inside: 5000000000 }
+    let head = head_of(entry)
+    assert read_le(head.view_of(), 18, 4) == LARGE && read_le(head.view_of(), 22, 4) == LARGE
+    assert read_le(head.view_of(), 28, 2) == 20 && head.len() == 30 + 1 + 20
+    assert read_le(head.view_of(), 35, 8) == 5000000000
 }
 
 test "bundle: sizes" {
@@ -146,7 +204,7 @@ test "bundle: dots in a path are not part of the names in the zip" {
         put("/v/work/other.md", "o")?
         let finder = vault.links.Finder.new()
         let bundle = Bundle.find("/v/work/main.md", text, [], mut finder)
-        let path: str = bundle.write(Parts { images: true, notes: true, versions: false }, "t", 0)?
+        let path: str = bundle.write(Parts { images: true, notes: true, versions: false }, "t", 0, { => true })?
         std.test.assert_eq("names", zipped(path)?, strs(["main-t/.obsidian/", "main-t/work/main.md", "main-t/work/other.md", "main-t/work/pic.png"]))
     }
 }
