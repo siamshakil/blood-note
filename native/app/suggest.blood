@@ -83,7 +83,12 @@ pub fn App.suggests_for(s: app.App, id: u64) -> bool {
 pub fn App.select_suggestion(mut s: app.App, down: bool) {
     let .Some(found) = std.mem.take(mut s.suggestions) else { return }
     let n = found.items.len()
-    found.selected = (found.selected + if down { 1u64 } else { n - 1 }) % n
+    if found.offered {
+        found.offered = false
+        found.selected = if down { 0u64 } else { n - 1 }
+    } else {
+        found.selected = (found.selected + if down { 1u64 } else { n - 1 }) % n
+    }
     s.suggestions = .Some(found)
 }
 
@@ -91,6 +96,7 @@ pub fn App.select_suggestion(mut s: app.App, down: bool) {
 pub fn App.suggestion_is_new(mut s: app.App) -> bool {
     let docs = open_docs(mut s)
     let .Some(found) = s.suggestions else { return false }
+    if found.offered { return false }
     vault.suggest.is_new(docs.view_of(), found)
 }
 
@@ -154,7 +160,7 @@ pub fn suggestion_items(s: app.App, mut out: Vec<app.Item>) {
         let y = at.y + 5.0 + i.to_f64().to_f32() * SUGGEST_ROW
         out.push(Item.Press { button: app.Btn {
             at: rect(at.x + 5.0, y, at.w - 10.0, SUGGEST_ROW), label: "${item.label} ${item.detail}", text: item.label.clone(), hint: item.detail.clone(), hint_w: 90.0,
-            command: .Some(.AcceptSuggestion { index: i }), style: .TreeRow, on: i == found.selected,
+            command: .Some(.AcceptSuggestion { index: i }), style: .TreeRow, on: i == found.selected && !found.offered,
         } })
     }
 }

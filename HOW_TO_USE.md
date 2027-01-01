@@ -1,6 +1,6 @@
 # How to use Blood Note
 
-User manual for version 1.6.1.
+User manual for version 1.6.2.
 
 Everything Blood Note can do, and how to do it. For a short overview, see the [README](README.md). The exact rules are in the [product document](PRD.md).
 
@@ -80,13 +80,15 @@ A note and a sheet can use each other's values and open each other:
 | `[[gears.bsheet]]` | Ctrl+click opens the sheet. After `[[`, sheets are suggested too |
 | `{[[gears.bsheet]].thk}` | The value of the cell named `thk` in the sheet |
 | `{set half = [[gears.bsheet]].thk / 2}` | The same in a formula |
+| `[[gears.bsheet]].` | A box shows the named cells. Choose one, and it becomes `{[[gears.bsheet]].thk}` |
 
 | In a Blood Sheet cell | What it does |
 |---|---|
 | `[[motor-plate]]` | Ctrl+click opens the note |
-| `=NOTE("motor-plate","thk")` | The value of `{set thk = 12.5}` in the note |
+| `=NOTE("motor-plate","thk")` | The value of `{set thk = 12.5}` in the note. The note and the name are suggested while you type |
+| `[[motor-plate]].` | A box shows what the note sets. Choose one, and the cell becomes the formula above |
 
-Name a cell in Blood Sheet with Ctrl+F3. Values are read from the saved file, so save the sheet or note first. A note takes new values with F9, while you type, when the other note changes in Blood Note, and when you come back to the window.
+Cells with *no number* beside their name in the box are empty or hold a text, so a note can't calculate with them. Name a cell in Blood Sheet with Ctrl+F3. Values are read from the saved file, so save the sheet or note first. A note takes new values with F9, while you type, when the other note changes in Blood Note, and when you come back to the window.
 
 **Windows that stick:** drag a Blood Note or Blood Sheet window near another one, and it is drawn to its edge. Windows that touch then move together. Hold Ctrl to move one alone, and press Esc while dragging to put them back.
 
@@ -272,7 +274,7 @@ The plate is {width = 120} x {length = 240} mm, so {area = 28800} mm2.
 - **From a word:** select it and press Alt+S. `width` becomes `{set width = }`, with the cursor where the value goes.
 - **Text instead of a number:** `{set FN_1 = "any text"}`, also over several lines. Write `{place FN_1}` where you want it, and F9 writes the text after it: `{place FN_1} : any text`. Change the text and press F9, and it is replaced everywhere in the note. If you change what was written by hand, or change the `{set}` without pressing F9 before you close the note, Blood Note can't tell where the old text ends. It then leaves it alone and tells you; delete the old text and press F9. After `{`, your texts are in the list of suggestions, and choosing one writes `{place FN_1}`.
 - **Values in a text:** write a name in brackets, such as `{set note_1 = "Cut {b} pieces"}`. With `b` at 300, `{place note_1}` gives `Cut 300 pieces`, and F9 updates it when `b` changes. `{[[motor-plate]].thickness}` works too. A name that isn't defined stays as `{b}`. Don't change such a number by hand where the text is placed, as F9 replaces it.
-- **From another note:** `[[motor-plate]].thickness` in a formula, or `{[[motor-plate]].thickness}` in the text.
+- **From another note:** `[[motor-plate]].thickness` in a formula, or `{[[motor-plate]].thickness}` in the text. In the text, you can also type a dot after a link, `[[motor-plate]].`, and choose a value with the arrow keys or Tab, or by typing a part of its name. The `{ }` are added for you. If you choose nothing, Enter starts a new line as usual.
 - **Units** aren't calculated. Put them in the name, such as `thk_mm`.
 - **Names that aren't defined** count as 0, and a message tells you which ones they are.
 - **Errors** are listed with their line numbers, and nothing is changed until they are fixed.

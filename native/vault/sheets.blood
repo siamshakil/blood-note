@@ -11,15 +11,38 @@ pub fn as_note(text: str) -> str {
         let line: str = vault.util.trim(whole)
         // The cells come after this.
         if line == "---" { break }
-        if !line.starts_with("name ") { continue }
-        let (at, _) = split_at(line, "=") ?? continue
-        let name: str = vault.util.trim(line[5..at].clone())
-        let (_, after) = split_at(line, " -> ") ?? continue
-        let value: str = vault.util.trim(line[after..line.len()].clone())
-        if name.contains(".") || name.contains("\\") || name.is_empty() || !is_plain(value) { continue }
-        out.push("{set $name = $value}\n")
+        let .Some(name) = name_in(line) else { continue }
+        let value: str = value_in(line)
+        if is_plain(value) { out.push("{set $name = $value}\n") }
     }
     out
+}
+
+/// The names of cells that are empty or hold a text, so that a note can't calculate with them.
+pub fn without_number(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for whole in text.lines() {
+        let line: str = vault.util.trim(whole)
+        if line == "---" { break }
+        let .Some(name) = name_in(line) else { continue }
+        if !is_plain(value_in(line)) { out.push(name) }
+    }
+    out
+}
+
+// The name that a line gives to cells, if a note can use it.
+priv fn name_in(line: str) -> Option<str> {
+    if !line.starts_with("name ") { return .None }
+    let .Some((at, _)) = split_at(line, "=") else { return .None }
+    let name: str = vault.util.trim(line[5..at].clone())
+    if name.contains(".") || name.contains("\\") || name.is_empty() { return .None }
+    .Some(name)
+}
+
+// What the cells had when the sheet was saved. Empty if there was nothing.
+priv fn value_in(line: str) -> str {
+    let .Some((_, after)) = split_at(line, " -> ") else { return "" }
+    vault.util.trim(line[after..line.len()].clone())
 }
 
 priv fn split_at(line: str, sign: str) -> Option<(u64, u64)> {
@@ -41,6 +64,8 @@ test "the names of a sheet are read with their values" {
     let text = "bsheet 1\nname thk = B3 -> 12.5\nname n_holes = B4:B6 -> 4\nname kind = B7 -> steel\nname old = C1\nname low = C2 -> -3\nstyle A1 = bold\n---\nname x = A1 -> 5\n"
     assert vault.sheets.as_note(text) == "{set thk = 12.5}\n{set n_holes = 4}\n{set low = -3}\n"
     assert vault.sheets.as_note("a\tb\n") == ""
+    let others = vault.sheets.without_number(text)
+    assert others.len() == 2 && others[0] == "kind" && others[1] == "old"
     assert vault.sheets.is_sheet("C:\\x\\Gears.BSheet") && !vault.sheets.is_sheet("a.md")
 }
 

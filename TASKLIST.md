@@ -44,6 +44,7 @@ impossible, write that under the task and stop; do not guess.
 | 36 | Fixes from the audit | – | [x] |
 | 37 | The rest of the audit, and an independent one | – | [x] |
 | 38 | Saving when something goes wrong, and large zip files | – | [x] |
+| 39 | Values after a dot behind a link | 26 | [x] |
 
 ## Where this stands
 
@@ -65,6 +66,7 @@ window with real mouse and keys: all of them except Ctrl+click on a missing note
 1.6.0 (task 35) is built on this computer and not released. All 406 tests pass. Seen in the real window.
 1.6.1 (tasks 36 to 38) is built on this computer and not released. All 424 tests pass. Saving was also tried with
 real programs that were stopped in the middle of it, and zipping with a 6 GB picture in the real window.
+1.6.2 (task 39) is built on this computer and not released. All 425 tests pass. Seen in the real window.
 Waiting for the user: a preview of search results, and a smaller text size in the versions pane.
 
 The user has tried Ctrl+click on versions with a real mouse, and it works. Nothing is open.
@@ -472,3 +474,13 @@ the text into the note.
 - [x] A zip file is written file by file while you go on writing, with little memory however large
       the attachments are. Until it is complete, its name ends in `.part`. Closing the window
       stops it, after a question.
+
+## 39. Values after a dot behind a link
+
+**Files:** `vault/calc_run.blood`, `vault/suggest.blood`, `vault/sheets.blood`, `app/suggest.blood`
+
+- [x] `[[note]].` or `[[gears.bsheet]].` in the text shows the values there. Choosing one writes
+      `{[[gears.bsheet]].thk}`. Blood Sheet does the same with `=NOTE("note","thk")`.
+- [x] The dot may end a sentence: nothing is chosen at first, and Enter is a new line until an
+      arrow key or a letter of a name is pressed.
+- [x] Named cells that are empty or hold a text are listed with "no number".

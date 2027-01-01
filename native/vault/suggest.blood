@@ -33,6 +33,8 @@ pub struct Suggestions {
     pub range: vault.util.Span
     pub items: Vec<Suggestion>
     pub selected: u64 = 0
+    /// Nothing is chosen yet, and Enter is a new line until the arrow keys choose something.
+    pub offered: bool = false
 }
 
 /// What accepting a suggestion does.
@@ -137,6 +139,12 @@ priv fn variable_items(docs: [Doc], index: u64, typing: vault.calc.Typing, link:
         for found in vault.calc.variable_names(text_of(docs, path)) {
             items.push(variable_suggestion(found, "", .None, typing.ending))
         }
+        if vault.sheets.is_sheet(path) {
+            let text: Option<str> = try vault.util.read_note(path)
+            for found in vault.sheets.without_number(text ?? "") {
+                items.push(variable_suggestion(found, "no number", .None, typing.ending))
+            }
+        }
     } else {
         for name in vault.calc.variable_names(docs[index].text) {
             if typing.defines is .Some(defined) && defined == name { continue }
@@ -192,7 +200,15 @@ pub fn suggest(docs: [Doc], index: u64, at: u64, was_open: bool, mut finder: vau
         .Note => items = link_items(docs, index, typing, typed, was_open, mut finder),
         .Variable { link } => items = variable_items(docs, index, typing, link, typed, mut finder),
     }
-    boxed(docs[index], typing.range, move items)
+    let .Some(open) = typing.open_at else { return boxed(docs[index], typing.range, move items) }
+    // `[[note]].` in the text becomes `{[[note]].name}`.
+    let link: str = docs[index].text[open..typing.range.start].clone()
+    let whole: Vec<Suggestion> = []
+    for item in items { whole.push(Suggestion { insert: "{$link${item.insert}", label: item.label.clone(), detail: item.detail.clone() }) }
+    let .Some(found) = boxed(docs[index], vault.util.Span { start: open, end: typing.range.end }, move whole) else { return .None }
+    // The dot may just as well end a sentence.
+    found.offered = typed.is_empty()
+    .Some(found)
 }
 
 priv fn boxed(doc: Doc, range: vault.util.Span, move items: Vec<Suggestion>) -> Option<Suggestions> {

@@ -656,6 +656,8 @@ pub struct Typing {
     pub defines: Option<str>
     /// In a formula or after `{`, so only what has a value makes sense.
     pub is_formula: bool
+    /// For a name after `[[note]].` in plain text: where the link starts. It needs a `{` there.
+    pub open_at: Option<u64> = .None
 }
 
 // The name that ends a line, with the `[[note]].` before it.
@@ -689,6 +691,17 @@ priv fn last_name(mut letters: vault.util.Letters, before: str) -> LastName {
         }
     }
     LastName { start: name_start, name_start, link: .None }
+}
+
+// Whether a `{` is still open at the end of this.
+priv fn is_in_braces(lead: str) -> bool {
+    let i: u64 = lead.len()
+    while i > 0 {
+        i -= 1
+        if lead.byte(i) == '}' { return false }
+        if lead.byte(i) == '{' { return true }
+    }
+    false
 }
 
 // What follows the name in `{name = value}`.
@@ -728,7 +741,12 @@ pub fn typing_at(text: str, at: u64) -> Option<Typing> {
     }
     let after_bracket: bool = bracket > 0 && lead.byte(bracket - 1) == '{'
     let setting: Option<vault.util.Span> = open_setting(before)
-    if link.is_none() && !after_bracket && setting.is_none() && !lead.contains("=") { return .None }
+    // `[[note]].` in the text, where a value of that note can go. Not after an image.
+    let after_link: bool = false
+    if last.link is .Some(of) {
+        after_link = link.is_none() && !after_bracket && !lead.ends_with("!") && !of.contains("|") && !of.contains("#") && !is_in_braces(lead)
+    }
+    if link.is_none() && !after_bracket && setting.is_none() && !after_link && !lead.contains("=") { return .None }
 
     let in_region: Option<bool> = .None
     for r in regions(text) {
@@ -770,10 +788,20 @@ pub fn typing_at(text: str, at: u64) -> Option<Typing> {
             in_word = c == '.' || c == '_' || std.text.is_alphanumeric(std.text.Char(c))
         }
         if in_word || (last.link.is_none() && last.name_start == before.len()) { return .None }
-    } else if !after_bracket {
+    } else if !after_bracket && !after_link {
         return .None
     }
     let end: u64 = vault.util.word_end(text, at)
+    if !in_formula && after_link {
+        return .Some(Typing {
+            wanted: .Variable(last.link.clone()),
+            range: vault.util.Span { start: line + last.name_start, end },
+            ending: "}",
+            defines,
+            is_formula,
+            open_at: .Some(line + last.start),
+        })
+    }
     let closed: bool = in_formula || is_rest_of_reference(text, end)
     .Some(Typing {
         wanted: .Variable(last.link.clone()),

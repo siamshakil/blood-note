@@ -145,3 +145,43 @@ test "a choice goes past the signs that were added" {
         assert text_of(s) == "[[part]] {[[part]].bend}!"
     }
 }
+
+test "a dot after a link offers the values there" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, win.Memory, editor.Measure.Fixed } {
+        put("/vault/.obsidian/app.json", "{}")
+        put("/vault/part.md", "{set bend = 3}{set thk = 2}\n")
+        put("/vault/gears.bsheet", "bsheet 1\nname total = B4 -> 120\nname siam = B6\nname kind = B7 -> steel\n---\n1\n")
+        put("/vault/plate.md", "")
+        let s = start()
+        s.open_path("/vault/plate.md")
+        s.settle()
+        slowly(mut s, "[[gea")
+        press_key(mut s, .Enter)
+        slowly(mut s, ".")
+        let found = labels(s)
+        assert found.len() == 3 && found[0] == "total" && found[1] == "siam" && found[2] == "kind"
+        assert s.suggestions is .Some(open) && open.items[1].detail == "no number" && open.items[0].detail == ""
+        // It may be the end of a sentence, so Enter is still a new line.
+        press_key(mut s, .Enter)
+        assert text_of(s) == "[[gears.bsheet]].\n" && s.suggestions.is_none()
+        // The arrow keys choose, and the signs around it are added.
+        slowly(mut s, "Is [[gears.bsheet]].")
+        press_key(mut s, .Down)
+        press_key(mut s, .Enter)
+        slowly(mut s, "!")
+        assert text_of(s) == "[[gears.bsheet]].\nIs {[[gears.bsheet]].total}!"
+        press_key(mut s, .F { n: 9u8 })
+        assert text_of(s) == "[[gears.bsheet]].\nIs {[[gears.bsheet]].total = 120}!"
+        // With a letter of the name, Enter takes it. Tab always does.
+        press_key(mut s, .Enter)
+        slowly(mut s, "[[part]].th")
+        press_key(mut s, .Enter)
+        assert text_of(s).ends_with("\n{[[part]].thk}")
+        slowly(mut s, " [[part]].")
+        press_key(mut s, .Tab)
+        assert text_of(s).ends_with("\n{[[part]].thk} {[[part]].bend}")
+        // Nothing for the next sentence.
+        slowly(mut s, " [[part]]. Be")
+        assert s.suggestions.is_none()
+    }
+}
